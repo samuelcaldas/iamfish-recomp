@@ -3,6 +3,7 @@
 - **Status**: `draft`
 - **Related ADR**: [ADR 0002: Unity Project Reconstruction & Android-First Strategy](../../adr/0002-unity-project-reconstruction-strategy.md)
 - **Reference Inventory**: [Game Stack & Technical Inventory](../../sot/game-stack.md)
+- **Blocker Analysis**: [Decompilation Scope & Blocker Inventory](../../sot/decompilation-blockers.md)
 
 ## 1. Goal & Why
 Extract *I Am Fish* (Unity `2020.3.9f1`, Mono backend) from `original/I Am Fish/` into a compilable Unity project, adapt PC-only plugins/rendering for **Android (`arm64-v8a`, IL2CPP)**, and produce a clean Android build that:
@@ -11,7 +12,8 @@ Extract *I Am Fish* (Unity `2020.3.9f1`, Mono backend) from `original/I Am Fish/
 
 ## 2. Requirements
 1. **Asset & Script Extraction**:
-   - Use **AssetRipper** (and `ilspycmd` where needed for clean C# inspection) against `original/I Am Fish/`.
+   - **Initial Managed Decompilation Pass (Completed)**: All **7** Tier 1 core assemblies and **20** Tier 2 middleware/rendering assemblies (`4,629` `.cs` files, `23,562,260` bytes) have been decompiled into gitignored `generated/decompiled_cs/` via `scripts/decompile_all_managed.py` (`0` errors) and inventoried in `generated/blocker-inventory.json` via `scripts/inventory_blockers.py` (see [Decompilation Scope & Blocker Inventory](../../sot/decompilation-blockers.md)). For Unity `2020.3.9f1` Roslyn C# 8.0 compilation, re-decompile Tier 1 with `ilspycmd -lv CSharp8_0` (verified `0` errors across all 7 Tier 1 DLLs) and use official UPM packages for Unity packages (`Burst`, `HDRP`/`URP`, `InputSystem`, etc.).
+   - **Full Scene/Asset Extraction (`AssetRipper 2.0.0`, Deferred)**: Extraction of `level0`–`level20`, prefabs, shaders, materials, meshes, textures, and `ProjectSettings/` via `docker/Dockerfile.extract` (`iamfish-extract`) is currently **deferred** to the asset/scene reconstruction phase due to host disk headroom (`~11 GB` packed -> `15–30+ GB` unpacked vs ~45 GB free) and unbuilt `iamfish-extract` image.
    - Keep extracted/generated Unity project files gitignored (`generated/` or dedicated gitignored workspace) so copyrighted game assets/code are never committed.
 2. **Unity Editor Target**:
    - Open and validate the reconstructed project in **Unity `2020.3.9f1`** (matching `globalgamemanagers`).

@@ -1,6 +1,6 @@
 # Game Stack & Technical Inventory — *I Am Fish*
 
-Observed directly from `original/I Am Fish/` (see [port.json](../../port.json) for PE hashes and base addresses).
+Observed directly from `original/I Am Fish/` (see [port.json](../../port.json) for PE hashes and base addresses, and [Decompilation Scope & Blocker Inventory](decompilation-blockers.md) for the full 9-category blocker audit).
 
 ## 1. Build Identity
 - **Title / Studio**: `IAmFish` / `Bossa Studios` (`IAmFish_Data/app.info`)
@@ -17,7 +17,9 @@ Observed directly from `original/I Am Fish/` (see [port.json](../../port.json) f
   - `UnityPlayer.dll` (28,057,480 bytes, base `0x180000000`, entry `0x152f6b4`, 8 sections) — compiled Unity engine (rendering, PhysX, job system, asset loading, Mono host).
   - `UnityCrashHandler64.exe` (1,249,672 bytes) — crash reporter (out of scope for ports).
 - **Boot Config (`IAmFish_Data/boot.config`)**:
-  - `gfx-enable-gfx-jobs=1`, `gfx-enable-native-gfx-jobs=1`, `hdr-display-enabled=0`, `gc-max-time-slice=3`, `single-instance=`.
+  - `gfx-enable-gfx-jobs=1`, `gfx-enable-native-gfx-jobs=1`, `wait-for-native-debugger=0`, `hdr-display-enabled=0`, `gc-max-time-slice=3`, `single-instance=`.
+- **Startup Initializers (`IAmFish_Data/RuntimeInitializeOnLoads.json`)**:
+  - **17** registered `[RuntimeInitializeOnLoadMethod]` hooks across `Assembly-CSharp` (`SRDebugger.AutoInitialize`), `Unity.InputSystem`, `Cinemachine` (6), `Unity.XR.Management` (`XRGeneralSettings`), `Bossa` (`NoticeKeys`), `Unity.MemoryProfiler`, `Unity.RenderPipelines.HighDefinition.Runtime`, `Unity.RenderPipelines.Core.Runtime`, and `Rewired_Android` (`Rewired.Platforms.Android.AndroidUnityInputHelper`).
 
 ## 3. Render Pipeline & Graphics Stack
 - **Pipeline**: **HDRP (High Definition Render Pipeline)** — confirmed by:
@@ -30,7 +32,9 @@ Observed directly from `original/I Am Fish/` (see [port.json](../../port.json) f
 - **Porting Implication**: HDRP requires compute shaders and Vulkan/Metal/DX11+ (does not support OpenGL ES 3.x). For Android and Switch targets, either target **Vulkan** (high-end Android) or migrate materials/lighting/shaders to **URP (Universal Render Pipeline)** for broad compatibility and performance.
 
 ## 4. Managed Assemblies (`IAmFish_Data/Managed/`)
-All managed DLLs are **unobfuscated** .NET CIL assemblies:
+`IAmFish_Data/Managed/` contains **155 DLLs** total. `ScriptingAssemblies.json` indexes **116** runtime assemblies (**65** `type: 2` `UnityEngine*.dll` modules + **51** `type: 16` game/middleware/package assemblies), alongside **39** Mono BCL/framework DLLs (including 9 desktop-oriented BCL assemblies such as `System.Windows.Forms.dll`, `System.Drawing.dll`, `Mono.Data.Sqlite.dll`, `Mono.Posix.dll`, and `Novell.Directory.Ldap.dll`). All game and middleware DLLs are **unobfuscated** .NET CIL assemblies except `Rewired_Core.dll` / `Rewired_Windows.dll` (internal obfuscation behind public `Rewired.*` APIs).
+
+An initial decompilation pass (`ilspycmd 11.1.0.9782`, `-lv Latest` default) across **27** Tier 1 + Tier 2 assemblies produced **4,629** `.cs` files (`23,562,260` bytes) with **0** inline decompiler errors, plus a clean ECMA-335 `ImplMap` scan (`0` P/Invokes) across the remaining **24** Tier 3 `type: 16` assemblies (see [Decompilation Scope & Blocker Inventory](decompilation-blockers.md)).
 
 ### Game & Studio Code
 - `Assembly-CSharp.dll` (1,160,192 bytes) — core gameplay, fish controllers (`Goldfish_*`, `Puffer_*`, `Piranha_*`, `Flying_*`), level logic, achievements, collectibles.
@@ -62,17 +66,17 @@ PC-only native DLLs that must be replaced with Android/Switch equivalents, recom
 | `AkSoundEngine.dll` (+ `AkGuitarDistortion.dll`, `AkPitchShifter.dll`, `AkStereoDelay.dll`, `AkWaapiClient.dll`) | Audiokinetic **Wwise** sound engine & DSP | Replace with Wwise Android SDK (`.so`/`.aar`) or stub/map to Unity Audio |
 | `Rewired_DirectInput.dll` | **Rewired** Windows DirectInput backend | Disable Windows DLL; use Rewired Android/touch/gamepad backend |
 | `abci.dll` | **Alembic** importer/playback | Replace with Android `.so` or bake Alembic caches into standard Unity meshes/animations |
-| `lib_burst_generated.dll` | **Unity Burst** AOT-compiled jobs (`x86_64`) | Recompiled automatically by Unity Burst for `arm64-v8a` during Android IL2CPP build |
-| `steam_api64.dll` | **Steamworks.NET** (`Steamworks.NET.txt`) | Stub achievements/stats/cloud calls (`Steamworks` no-op shim) |
+| `lib_burst_generated.dll` | **Unity Burst** AOT-compiled jobs (`x86_64`, `lib_burst_generated.txt`: `--platform=Windows --backend=burst-llvm-10 --target=X64_SSE2`) | Recompiled automatically by Unity Burst for `arm64-v8a` during Android IL2CPP build |
+| `steam_api64.dll` | **Steamworks.NET** (`Plugins/Steamworks.NET.txt`: v14.0.0, SDK 1.48) | Stub achievements/stats/cloud calls (`Steamworks` no-op shim) |
 
 ## 6. Assets & Data Layout (`IAmFish_Data/`)
 Total data size is ~9.8 GB:
 - **Managers & Config**: `globalgamemanagers`, `globalgamemanagers.assets` (+ `.resS`), `resources.assets` (+ `.resS`), `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`.
 - **Scenes & Shared Assets**: `level0` through `level20` (with `.resS` streaming files) and `sharedassets0.assets` through `sharedassets20.assets` (with `.resS` / `.resource`).
 - **StreamingAssets**:
-  - `StreamingAssets/Audio/` — Wwise soundbanks (`.bnk` / `.wem`).
+  - `StreamingAssets/Audio/GeneratedSoundBanks/` — Wwise soundbanks (**106** files, **447,588,620 bytes / ~426.9 MiB** total: `Windows/` holds **105** files / **447,518,699 bytes** across 22 `.bnk`, 37 `.wem`, 24 `.xml`, 22 `.txt`, plus `Wwise_IDs.h` [69,921 B] in `GeneratedSoundBanks/`).
   - `StreamingAssets/VersionInfo/` — build metadata (`commitHash.txt`, `defaultScenes.txt`, `lastBuildTime.txt`, `configSettings.txt`, `buildScenes.txt`).
-  - `StreamingAssets/telemetry/` — telemetry configuration.
+  - `StreamingAssets/telemetry/` — telemetry configuration (`config.json`, `AWS-Analytics`).
 
 ## 7. Required Tooling
 - **Extraction & Decompilation**:

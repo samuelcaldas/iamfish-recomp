@@ -27,4 +27,4 @@ We pivot from `x86_64 -> C` static recompilation of `UnityPlayer.dll` to a **Uni
 
 ## Consequences
 - Orders of magnitude less reverse engineering: C# gameplay code and Unity scenes are recovered almost losslessly.
-- Engineering effort shifts to: (a) fixing C# decompilation artifacts, (b) plugin/SDK replacement (Wwise, Rewired, Steamworks, Alembic, Burst), and (c) HDRP-to-mobile/Switch rendering adaptation (see [Game Stack]( ../sot/game-stack.md) and [Unity Extraction Spec](../specs/unity-extraction-android/spec.md)).
+- Engineering effort shifts to: (a) fixing C# decompilation artifacts, (b) plugin/SDK replacement (Wwise, Rewired, Steamworks, Alembic, Burst), and (c) HDRP-to-mobile/Switch rendering adaptation (see [Game Stack](../sot/game-stack.md) and [Unity Extraction Spec](../specs/unity-extraction-android/spec.md)).
