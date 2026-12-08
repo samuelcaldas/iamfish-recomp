@@ -1,23 +1,42 @@
+# Secrets & environment
 .env
 .env.*
 !.env.example
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
-*.swp
-*.swo
-*.tmp
-*.log
-.cache/
-tmp/*
-!tmp/.gitkeep
-coverage/
-dist/
+*.key
+*.pem
+prod.keys
+title.keys
+
+# Game binaries & data (never commit)
+original/*
+!original/README.md
+installer/
+*.exe
+*.dll
+*.so
+*.nro
+*.nso
+*.nsp
+*.xci
+*.apk
+*.aab
+*.ipa
+
+# Generated & build outputs
 build/
-node_modules/
-vendor/
+generated/*
+!generated/README.md
+port.json
+
+# Python & IDE
 .venv/
-venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.vscode/
+.idea/
+
+# Screenshots & temp
+.playwright-mcp/
+tmp/
+*.log

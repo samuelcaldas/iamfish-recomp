@@ -1,0 +1,25 @@
+# Asset & C# extraction environment: AssetRipper 2.0.0 + ILSpy CLI (ilspycmd).
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    TZ=America/Sao_Paulo \
+    LC_ALL=C.UTF-8 \
+    DOTNET_ROOT=/usr/share/dotnet \
+    PATH="/root/.dotnet/tools:/opt/AssetRipper:${PATH}"
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl xz-utils libicu74 libssl3 dotnet-sdk-8.0 tzdata \
+ && rm -rf /var/lib/apt/lists/*
+
+ARG ASSETRIPPER_VERSION=2.0.0
+ARG ASSETRIPPER_URL=https://github.com/AssetRipper/AssetRipper/releases/download/${ASSETRIPPER_VERSION}/AssetRipper_linux_x64.tar.xz
+RUN mkdir -p /opt/AssetRipper \
+ && curl -fsSL --retry 3 "${ASSETRIPPER_URL}" -o /tmp/assetripper.tar.xz \
+ && tar -xJf /tmp/assetripper.tar.xz -C /opt/AssetRipper \
+ && rm -f /tmp/assetripper.tar.xz
+
+RUN dotnet tool install --global ilspycmd
+
+WORKDIR /src
+HEALTHCHECK NONE

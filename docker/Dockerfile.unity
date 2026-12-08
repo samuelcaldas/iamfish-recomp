@@ -1,0 +1,9 @@
+# Unity 2020.3.9f1 LTS Editor + Android Build Support (IL2CPP, ARM64, NDK/SDK).
+# Matches I Am Fish's exact engine version (2020.3.9f1 from globalgamemanagers).
+FROM unityci/editor:ubuntu-2020.3.9f1-android-3.2.2
+
+ENV TZ=America/Sao_Paulo \
+    LC_ALL=C.UTF-8
+
+WORKDIR /src
+HEALTHCHECK NONE

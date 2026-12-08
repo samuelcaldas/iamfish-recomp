@@ -1,0 +1,31 @@
+{
+  "game_name": "I Am Fish",
+  "arch": "x86_64",
+  "modules": [
+    {
+      "name": "IAmFish",
+      "prefix": "iamfish",
+      "file": "original/IAmFish.exe",
+      "sha256": "",
+      "base": "0x140000000",
+      "ida_catalog": "research/ida/IAmFish.ida.json",
+      "ida_switches": "research/ida/IAmFish.switches.json"
+    },
+    {
+      "name": "UnityPlayer",
+      "prefix": "unityplayer",
+      "file": "original/UnityPlayer.dll",
+      "sha256": "",
+      "base": "0x180000000",
+      "ida_catalog": "research/ida/UnityPlayer.ida.json"
+    },
+    {
+      "name": "GameAssembly",
+      "prefix": "gameassembly",
+      "file": "original/GameAssembly.dll",
+      "sha256": "",
+      "base": "0x180000000",
+      "ida_catalog": "research/ida/GameAssembly.ida.json"
+    }
+  ]
+}

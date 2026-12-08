@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Build and verify Docker toolchains for iamfish (unity, extract, android, switch)."""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DOCKER_DIR = ROOT / "docker"
+
+TARGETS = {
+    "unity": ("iamfish-unity:2020.3.9f1", DOCKER_DIR / "Dockerfile.unity"),
+    "extract": ("iamfish-extract:latest", DOCKER_DIR / "Dockerfile.extract"),
+    "android": ("iamfish-android:latest", DOCKER_DIR / "Dockerfile.android"),
+    "switch": ("iamfish-switch:latest", DOCKER_DIR / "Dockerfile.switch"),
+    "switch-emulator": ("iamfish-switch-emulator:latest", DOCKER_DIR / "Dockerfile.switch-emulator"),
+}
+
+
+def build_image(name: str, context: str) -> int:
+    tag, dockerfile = TARGETS[name]
+    cmd = ["docker", "--context", context, "build", "-t", tag, "-f", str(dockerfile), str(ROOT)]
+    print(f"[docker_tools] building {tag} from {dockerfile.name} (context={context})")
+    return subprocess.call(cmd)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build iamfish Docker toolchain images.")
+    parser.add_argument("targets", nargs="+", choices=[*TARGETS.keys(), "all"], help="Target image(s) to build")
+    parser.add_argument("--context", default="docker-dev", help="Docker context (default: docker-dev)")
+    args = parser.parse_args()
+
+    selected = list(TARGETS.keys()) if "all" in args.targets else args.targets
+    for name in selected:
+        rc = build_image(name, args.context)
+        if rc != 0:
+            return rc
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
