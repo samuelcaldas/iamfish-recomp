@@ -69,21 +69,24 @@ PC-only native DLLs that must be replaced with Android/Switch equivalents, recom
 | `lib_burst_generated.dll` | **Unity Burst** AOT-compiled jobs (`x86_64`, `lib_burst_generated.txt`: `--platform=Windows --backend=burst-llvm-10 --target=X64_SSE2`) | Recompiled automatically by Unity Burst for `arm64-v8a` during Android IL2CPP build |
 | `steam_api64.dll` | **Steamworks.NET** (`Plugins/Steamworks.NET.txt`: v14.0.0, SDK 1.48) | Stub achievements/stats/cloud calls (`Steamworks` no-op shim) |
 
-## 6. Assets & Data Layout (`IAmFish_Data/`)
-Total data size is ~9.8 GB:
+## 6. Assets & Extracted Unity Project (`IAmFish_Data/` -> `generated/unity_project/`)
+Total packed PC data size is ~9.8 GB:
 - **Managers & Config**: `globalgamemanagers`, `globalgamemanagers.assets` (+ `.resS`), `resources.assets` (+ `.resS`), `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`.
 - **Scenes & Shared Assets**: `level0` through `level20` (with `.resS` streaming files) and `sharedassets0.assets` through `sharedassets20.assets` (with `.resS` / `.resource`).
+- **Extracted Unity `2020.3.9f1` Workspace (`generated/unity_project/` -> `/mnt/svn/iamfish_unity_project`, gitignored)**:
+  - `scripts/extract_unity_project.py` (`AssetRipper 2.0.0`) recovered `Assets/`, `ProjectSettings/` (`m_EditorVersion: 2020.3.9f1`), `Packages/`, **21** scene files (`Bootstrap.unity`, `Gold_{1,2,3}_Master.unity`, `Flying_{1,2,3}_Master.unity`, `Piranha_{1,2,3}_Master.unity`, `Puffer_{1,2,3}_Master.unity`, `Aquarium_Master.unity`, `SpaceShuttle_Master.unity`, `GameIntro.unity`, `Cut_scene_reunion.unity`, `DefaultLoadingScreen.unity`, `MainMenuEnvironment.unity`, `MapScene.unity`, `UIPanels.unity`), `51` `.asmdef` files, and `5,808` initial `.cs` files.
+  - `scripts/prepare_unity_project.py` remapped `114` UPM `m_Script` GUIDs (`14,534` refs across `642` YAML files), configured `Packages/manifest.json` (`20` UPM packages + `31` built-in modules), removed `31` UPM-replaced + `5` unused optional script folders, and retained `16` script directories (**3,376** `.cs` files: `2,983` active cross-platform/Editor + `393` Windows-only `Rewired_Windows`).
 - **StreamingAssets**:
   - `StreamingAssets/Audio/GeneratedSoundBanks/` — Wwise soundbanks (**106** files, **447,588,620 bytes / ~426.9 MiB** total: `Windows/` holds **105** files / **447,518,699 bytes** across 22 `.bnk`, 37 `.wem`, 24 `.xml`, 22 `.txt`, plus `Wwise_IDs.h` [69,921 B] in `GeneratedSoundBanks/`).
   - `StreamingAssets/VersionInfo/` — build metadata (`commitHash.txt`, `defaultScenes.txt`, `lastBuildTime.txt`, `configSettings.txt`, `buildScenes.txt`).
   - `StreamingAssets/telemetry/` — telemetry configuration (`config.json`, `AWS-Analytics`).
 
 ## 7. Required Tooling
-- **Extraction & Decompilation**:
-  - **AssetRipper (`2.0.0`)** + **ILSpy (`ilspycmd`)** (`docker/Dockerfile.extract`, plus `ilspycmd` on host via `dotnet tool`): extracts scenes, prefabs, meshes, textures, shaders, `ProjectSettings/`, and managed C# scripts (`tools/decompile_managed.py` -> `generated/decompiled_cs/`).
+- **Extraction, Decompilation & Remediation**:
+  - **AssetRipper (`2.0.0`)** + **ILSpy (`ilspycmd`)** (`docker/Dockerfile.extract` / `iamfish-extract:latest`, plus `ilspycmd` on host via `dotnet tool`): `scripts/extract_unity_project.py` extracts scenes, prefabs, meshes, textures, shaders, `ProjectSettings/`, and managed C# scripts (`generated/unity_project/`); `tools/decompile_managed.py` / `scripts/decompile_all_managed.py` decompile standalone C# (`generated/decompiled_cs/`); `scripts/prepare_unity_project.py` prepares the Unity project for C# 8.0 and cross-platform compilation.
   - **Python `.venv`** (`pefile`, `capstone`, `unicorn`, `pyelftools`, `Pillow`) — PE/ELF inspection (`tools/inspect_game.py`) and static checks (`tools/check_all.py`).
 - **Unity & Android Toolchain**:
-  - **Docker Unity Editor** (`docker/Dockerfile.unity`, `unityci/editor:ubuntu-2020.3.9f1-android-3.2.2`): exact **Unity `2020.3.9f1` LTS** with **Android Build Support** (IL2CPP + `arm64-v8a` + OpenJDK + Android NDK/SDK).
+  - **Docker Unity Editor** (`docker/Dockerfile.unity`, `unityci/editor:ubuntu-2020.3.9f1-android-3.2.2`, image `iamfish-unity:2020.3.9f1`): exact **Unity `2020.3.9f1` LTS** with **Android Build Support** (IL2CPP + `arm64-v8a` + OpenJDK + Android NDK/SDK). Driven by `scripts/verify_unity_compile.py`: **Gate A** (offline `unity_csc.sh` Roslyn C# 8.0 pre-gate) **PASSED** (`17/17` active assemblies, `0` errors); **Gate B** (official Unity Editor `-batchmode -nographics -quit`) is currently **`BLOCKED_NO_LICENSE`** awaiting a `.ulf` license or Unity credentials (`generated/logs/Unity_v2020.3.9f1.alf` generated for manual activation at `https://license.unity3d.com/manual`).
   - **Docker Android Environment** (`docker/Dockerfile.android`): Ubuntu 24.04 + Android SDK (`platforms;android-34`, `build-tools;34.0.0`), NDK `27.2.12479018`, CMake `3.22.1`, Gradle `8.9`, and headless `x86_64` Android Emulator (`/dev/kvm` + Xvfb/noVNC).
   - **Docker Build Helper** (`tools/docker_tools.py`): builds `unity`, `extract`, `android`, `switch`, `switch-emulator`, or `all` images in the `docker-dev` context.
 - **Nintendo Switch Toolchain & Validation**:

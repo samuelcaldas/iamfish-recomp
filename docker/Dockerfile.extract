@@ -9,7 +9,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl xz-utils libicu74 libssl3 dotnet-sdk-8.0 tzdata \
+      ca-certificates curl xz-utils libicu74 libssl3 dotnet-sdk-8.0 python3 tzdata \
  && rm -rf /var/lib/apt/lists/*
 
 ARG ASSETRIPPER_VERSION=2.0.0
@@ -19,7 +19,8 @@ RUN mkdir -p /opt/AssetRipper \
  && tar -xJf /tmp/assetripper.tar.xz -C /opt/AssetRipper \
  && rm -f /tmp/assetripper.tar.xz
 
-RUN dotnet tool install --global ilspycmd
+ARG ILSPYCMD_VERSION=9.1.0.7988
+RUN dotnet tool install --global ilspycmd --version "${ILSPYCMD_VERSION}"
 
 WORKDIR /src
 HEALTHCHECK NONE

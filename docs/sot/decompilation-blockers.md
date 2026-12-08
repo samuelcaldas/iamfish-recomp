@@ -1,8 +1,8 @@
 # Decompilation Scope & Blocker Inventory — *I Am Fish*
 
-Empirical findings from the initial managed decompilation and static blocker inventory pass over `original/I Am Fish/`, synthesized from `generated/decompilation-report.json` and `generated/blocker-inventory.json` (both gitignored under `generated/`).
+Empirical findings from the managed decompilation, static blocker inventory, full AssetRipper `2.0.0` project extraction, and Unity `2020.3.9f1` C# 8.0 remediation/compilation passes over `original/I Am Fish/`, synthesized from `generated/decompilation-report.json`, `generated/blocker-inventory.json`, `generated/extraction-report.json`, `generated/prepare-report.json`, and `generated/unity-compile-report.json` (all gitignored under `generated/`).
 
-See also: [Game Stack & Technical Inventory](game-stack.md), [Architecture](architecture.md), [ADR 0002](../adr/0002-unity-project-reconstruction-strategy.md), and [Unity Project Extraction & Android Build Spec](../specs/unity-extraction-android/spec.md).
+See also: [Game Stack & Technical Inventory](game-stack.md), [Architecture](architecture.md), [ADR 0002](../adr/0002-unity-project-reconstruction-strategy.md), [Unity Project Extraction & Android Build Spec](../specs/unity-extraction-android/spec.md), and [Implementation Plan](../specs/unity-extraction-android/plan.md).
 
 ---
 
@@ -17,15 +17,21 @@ See also: [Game Stack & Technical Inventory](game-stack.md), [Architecture](arch
 | **Tier 2** | Middleware, native-wrapper & render-pipeline assemblies | `scripts/decompile_all_managed.py` -> `tools/decompile_managed.py` | **20** | Full `.csproj` + `.cs` recovery of input (`Rewired_*`, `Unity.InputSystem`), telemetry, Alembic/FBX, Burst, vegetation/terrain/geometry, and HDRP/VFX/PostProcessing. |
 | **Tier 3** | Remaining `type: 16` package assemblies (`Cinemachine`, `Unity.Collections`, `Unity.Jobs`, `Unity.Mathematics`, `Unity.ProBuilder*`, `Unity.TextMeshPro`, `Unity.Timeline`, `Newtonsoft.Json`, `UnityEngine.UI`, etc.) + 65 `type: 2` Unity modules + 39 BCL DLLs | `scripts/decompile_all_managed.py` (`ilspycmd --dump-table ImplMap` + `ModuleRef` scan) | **24** `type: 16` scanned (plus 104 engine/BCL excluded) | Excluded from full `.cs` emission to avoid redundant Unity/BCL noise; **100% of the 24 `type: 16` assemblies** were scanned at the ECMA-335 metadata level to verify zero unrecorded `[DllImport]` / P/Invoke dependencies. |
 
-### 1.2 Explicit Deferral of `AssetRipper` (`docker/Dockerfile.extract`)
-Full `AssetRipper 2.0.0` extraction of `original/I Am Fish/IAmFish_Data/` (scenes `level0`–`level20`, prefabs, shaders, materials, meshes, textures, `ProjectSettings/`) is **explicitly deferred** to the Unity project reconstruction execution phase in [the Unity Extraction & Android Spec](../specs/unity-extraction-android/spec.md):
+### 1.2 Full `AssetRipper 2.0.0` Extraction, UPM Remediation & Dual-Gate Verification (Completed for Phase 1 / Gate A; Gate B `BLOCKED_NO_LICENSE`)
+Full `AssetRipper 2.0.0` extraction and Unity `2020.3.9f1` C# 8.0 remediation have now been executed under Phase 1 of [the Unity Extraction & Android Spec](../specs/unity-extraction-android/spec.md):
 
-1. **Docker & Disk-Space Constraints**: The `iamfish-extract` image (`docker/Dockerfile.extract`) is not yet built on the host (`docker-dev`), and `original/I Am Fish/` is **~11 GB** (`IAmFish_Data/` is **~9.8 GB** packed). Unpacking Unity assets typically expands 1.5–3x (**15–30+ GB**), which would pressure the observed host headroom (**45 GB** free on `/dev/sda1`, **43 GB** free on Docker root `/`).
-2. **Managed & Native Observability**: All C# compilation errors, C# language-version mismatches, native `x86_64` P/Invoke surfaces, SDK integrations, OS/threading hazards, and HDRP/compute/middleware code references are completely observable from `Managed/`, `Plugins/x86_64/`, and host-readable `IAmFish_Data/` metadata using `ilspycmd` on the host.
-3. **Details Pending `AssetRipper` Extraction**: The following asset-level questions cannot be answered from managed CIL alone and remain queued for the `AssetRipper` pass:
-   - Exact shader variant counts, ShaderGraph / HDRP custom pass assets, and material GUID bindings across `level0`–`level20`.
-   - Whether `AlembicStreamPlayer` (`Unity.Formats.Alembic.Runtime.dll`), `FbxPrefab`, `TerrainToMesh`, `ZFTrack`, or `VisualEffect` components are actually instantiated inside scene/prefab YAML despite having zero or minimal direct `Assembly-CSharp.dll` script references.
-   - Texture compression formats, mesh vertex budgets, and per-level memory footprints required for Android `.apk` sizing and Switch ~3.28–3.5 GB RAM budgeting.
+1. **Extraction (`scripts/extract_unity_project.py` + `iamfish-extract:latest`)**:
+   - Extracted `original/I Am Fish/` (~9.8 GB `IAmFish_Data/`) into gitignored `generated/unity_project/` (symlinked to `/mnt/svn/iamfish_unity_project` with 378.9 GB free to preserve root NVMe headroom).
+   - Recovered `Assets/`, `Packages/`, `ProjectSettings/` (`m_EditorVersion: 2020.3.9f1`), **21** scene files (`Bootstrap.unity`, `Gold_{1,2,3}_Master.unity`, `Flying_{1,2,3}_Master.unity`, `Piranha_{1,2,3}_Master.unity`, `Puffer_{1,2,3}_Master.unity`, `Aquarium_Master.unity`, `SpaceShuttle_Master.unity`, `GameIntro.unity`, `Cut_scene_reunion.unity`, `DefaultLoadingScreen.unity`, `MainMenuEnvironment.unity`, `MapScene.unity`, `UIPanels.unity`), `51` `.asmdef` files, and `5,808` initial `.cs` files (`0` errors, `"Export : Finished post-export"`).
+2. **UPM Remediation, C# 8.0 Fixes & Shims (`scripts/prepare_unity_project.py`)**:
+   - Remapped **114** unique UPM `m_Script` GUIDs (**14,534** references across **642** YAML files) to official Unity `2020.3.9f1` UPM `.cs.meta` GUIDs, configured `Packages/manifest.json` (**20** UPM packages + **31** built-in modules = `51` dependencies), and removed **31** UPM-replaced script directories + **5** unused optional directories (`Autodesk.Fbx`, `FbxBuildTestAssets`, `System.Runtime.CompilerServices.Unsafe`, `Unity.Formats.Alembic.Runtime`, `Unity.Formats.Fbx.Runtime`).
+   - Retained **16** script directories (**2,983** active cross-platform/Editor `.cs` files across **15** dirs + **393** Windows-only `Rewired_Windows` `.cs` files = **3,376** total retained `.cs` files, `0` C# > 8.0 syntax markers).
+   - **3** pre-existing unresolved `m_Script` GUIDs remain across `Assets/` (`ef4defbfc9a3e4cd4668b6651fa1239d`, `554464af1205ce4d7a0bcaedb22f0356`, `29cbc25e15b0c220b4dfd07439ba9de0` — non-retained/non-UPM missing scripts from the original build).
+3. **Compilation Verification (`scripts/verify_unity_compile.py`)**:
+   - **Gate A** (offline `unity_csc.sh` Roslyn C# 8.0 pre-gate inside `iamfish-unity:2020.3.9f1`): **PASSED** (`17/17` Linux-Editor-active assemblies compiled with `0` errors; `Rewired_Windows` platform-skipped).
+   - **Gate B** (official Unity `2020.3.9f1` Editor `-batchmode -nographics -quit`): **`BLOCKED_NO_LICENSE`** — no `.ulf` license or Unity credentials on host; generated `generated/logs/Unity_v2020.3.9f1.alf` (`901` B) for manual activation at `https://license.unity3d.com/manual`.
+4. **Remaining Asset-Level Details Pending Licensed Unity Editor Import (Gate B / Phase 2)**:
+   - Unity Editor shader/material import diagnostics, HDRP -> URP evaluation, and per-level texture/mesh memory budgets against Android `.apk` and Switch ~3.28–3.5 GB RAM limits.
 
 ---
 
@@ -193,19 +199,16 @@ Summarizing the remaining cross-cutting defects from `generated/blocker-inventor
 
 ## 4. Prioritized Remediation Roadmap
 
-Aligned with [Unity Project Extraction & Android Build Spec](../specs/unity-extraction-android/spec.md):
+Aligned with [Unity Project Extraction & Android Build Spec](../specs/unity-extraction-android/spec.md) and [Implementation Plan](../specs/unity-extraction-android/plan.md):
 
-1. **P0 — Re-decompile Tier 1 with `-lv CSharp8_0` & Use UPM Packages for Unity Packages**:
-   - Re-run `ilspycmd -lv CSharp8_0` on the **7** Tier 1 assemblies (or strip C# 10/12 syntax), enable `allowUnsafeCode` where needed, and install official Unity `2020.3.9f1` UPM packages (`Burst`, `Collections`, `Jobs`, `Mathematics`, `InputSystem`, `TextMeshPro`, `Timeline`, `Cinemachine`, `HDRP`/`URP`) instead of compiling decompiled package DLLs.
-2. **P0 — Run `AssetRipper` (`docker/Dockerfile.extract`)**:
-   - Provision disk headroom and run `AssetRipper 2.0.0` to extract `level0`–`level20`, prefabs, shaders, materials, and `ProjectSettings/`, resolving the pending Alembic/FBX/TerrainToMesh/ZFTrack/shader-variant unknowns.
-3. **P0 — Implement `LocalPlatform` & Disable PC Telemetry / Win32 P/Invokes**:
-   - Replace `new SteamPlatform()` in `PlatformService.cs` with a cross-platform `LocalPlatform : IPlatform` (and guard `Bootstrap.SetLocalizedImage()`).
-   - Replace `new PCGraphicsSettings()` (`user32.dll`) in `GraphicsService.cs` with a `MobileGraphicsSettings : IGraphicsSettings` stub/implementation.
-   - Disable `TELEMETRY_ENABLED`, `telemetry.dll`, `telemetry-analytics.dll`, `SRDebugger`, `AutoPerf`, and `Bossa/RuntimeProcessRunner.cs` on Android/Switch.
-4. **P1 — Replace / Adapt Input, Audio & `StreamingAssets` I/O**:
-   - Drop `Rewired_Windows.dll` and `Rewired_DirectInput.dll`; wire Rewired Android (`AndroidUnityInputHelper`) + touch/gamepad bindings or migrate `IInputSystem` to `Unity.InputSystem`.
-   - Stub `AkSoundEngine` for initial Android smoke boot, then integrate Wwise Android (`libAkSoundEngine.so`) and fix `AkBasePathGetter` / `VersioningUtil` for Android `jar:file://` `StreamingAssets` access.
-   - Drop `abci.dll` / `Autodesk.Fbx.dll` unless `AssetRipper` reveals active runtime Alembic scenes.
-5. **P1/P2 — Rendering & Memory Adaptation (Vulkan HDRP -> URP + ASTC + Burst Cap)**:
+1. **Completed (Phase 1 / Gate A) — AssetRipper Extraction, UPM Replacement & C# 8.0 Compilation Remediation**:
+   - `scripts/extract_unity_project.py` extracted `Assets/`, `Packages/`, `ProjectSettings/` (`2020.3.9f1`), and all **21** scenes into `generated/unity_project/` (`-> /mnt/svn/iamfish_unity_project`).
+   - `scripts/prepare_unity_project.py` remapped `114` UPM `m_Script` GUIDs (`14,534` YAML refs across `642` files), installed `20` UPM packages + `31` built-in modules in `Packages/manifest.json`, removed `31` UPM-replaced + `5` unused optional script folders (including Alembic/FBX wrappers), configured `.asmdef` `allowUnsafeCode` and `Rewired_Windows` platform gating, fixed `Rewired_Core`/ILSpy C# 8.0 artifacts, and applied shims/guards for `LocalPlatform` (Steamworks), `TelemetryService`, `FallbackGraphicsSettings` (`PCGraphicsSettings` `user32.dll`), `UnityEditor` reflection, `RuntimeProcessRunner`, and `AkBasePathGetter` Android `StreamingAssets`.
+   - `scripts/verify_unity_compile.py` **Gate A** (offline `unity_csc.sh` Roslyn C# 8.0) **PASSED** (`17/17` active assemblies, `0` errors).
+2. **Next Immediate Step (Gate B) — Licensed Unity `2020.3.9f1` Editor Batchmode Verification**:
+   - Provide a `.ulf` license (`generated/logs/Unity_v2020.3.9f1.alf` -> `https://license.unity3d.com/manual`) or Unity credentials in `.env` and re-run `scripts/verify_unity_compile.py` to unblock Gate B and audit the `3` pre-existing unresolved `m_Script` GUIDs.
+3. **Phase 2 (Pending Gate B) — Android Input, Audio & `StreamingAssets` I/O**:
+   - Wire Rewired Android (`AndroidUnityInputHelper`) + touch/gamepad bindings or `Unity.InputSystem` fallback (without `Rewired_Windows.dll`/`Rewired_DirectInput.dll`).
+   - Stub `AkSoundEngine` for initial Android smoke boot, then integrate Wwise Android (`libAkSoundEngine.so`) and complete Android `jar:file://` `StreamingAssets` bank loading.
+4. **Phase 2 (Pending Gate B) — Rendering & Memory Adaptation (Vulkan HDRP -> URP + ASTC + Burst Cap)**:
    - Test HDRP under Android Vulkan (`arm64-v8a`); if compute shaders, `CustomPass` water (`Liquid`, `VehicleWaterSurface`, `WaterDepthPrePass`), or performance fail on target GPUs/Switch, migrate materials and custom water passes to **URP** with ASTC textures and cap Burst workers to `2–3` for downstream Nintendo Switch `.nro` bring-up.

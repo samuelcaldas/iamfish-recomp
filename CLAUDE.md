@@ -1,28 +1,27 @@
 # iamfish
 
-Statically recompiled port of *I Am Fish* (PC x86_64 -> C).
-Targets:
-- Linux desktop test build (`-DIAMFISH_DESKTOP_TEST`) for decomp/recomp validation only.
-- Android (`arm64-v8a`, `armeabi-v7a`).
-- Nintendo Switch homebrew (`.nro` via `devkitA64` / `libnx`).
+Unity `2020.3.9f1` project reconstruction and cross-platform port of *I Am Fish* (PC Mono/HDRP -> Android `arm64-v8a` IL2CPP first, then Nintendo Switch `.nro` via `devkitA64`/`libnx`), with a Linux desktop C11 test harness (`-DIAMFISH_DESKTOP_TEST`) for runtime shim validation. See [ADR 0002](docs/adr/0002-unity-project-reconstruction-strategy.md) and [Architecture](docs/sot/architecture.md).
 
 ## Workflow
-- **Spec-Driven Development**: All new features, lifting passes, and platform changes start with a written spec/ADR under `docs/adr/` or `docs/specs/` before implementation.
+- **Spec-Driven Development**: All new features, remediation passes, and platform changes start with a written spec/plan/ADR under `docs/adr/` or `docs/specs/` before implementation.
 
 ## Documentation
 - [README](README.md): Read when onboarding, setting up `.venv`/Docker toolchains, or running quick-start commands.
-- [docs/README.md](docs/README.md): Read when locating any architecture, game-stack, decompilation-blocker, spec, or ADR document (documentation chain root).
+- [docs/README.md](docs/README.md): Read when locating any architecture, game-stack, decompilation-blocker, spec, plan, or ADR document (documentation chain root).
 
 ## Key Commands
 - Inspect game binaries in `original/`: `python3 tools/inspect_game.py`
 - Decompile core Tier 1 managed assemblies: `python3 tools/decompile_managed.py`
 - Decompile all 27 Tier 1 + Tier 2 assemblies & scan Tier 3 `ImplMap` P/Invokes: `python3 scripts/decompile_all_managed.py [--strict]` (outputs to gitignored `generated/decompiled_cs/`, `generated/decompiled_cs_partial/`, `generated/logs/`, and `generated/decompilation-report.json`)
-- Inventory compilation & portability blockers across decompiled C# and `IAmFish_Data/`: `python3 scripts/inventory_blockers.py` (reads `generated/decompilation-report.json` + `generated/decompiled_cs*` + `original/I Am Fish/IAmFish_Data/`, writes gitignored `generated/blocker-inventory.json`)
+- Inventory compilation & portability blockers: `python3 scripts/inventory_blockers.py` (writes gitignored `generated/blocker-inventory.json`)
+- Extract full Unity `2020.3.9f1` project via `AssetRipper 2.0.0` (`docker-dev`): `python3 scripts/extract_unity_project.py` (outputs to gitignored `generated/unity_project/` -> `/mnt/svn/iamfish_unity_project`, `generated/logs/extract_unity_project.log`, `generated/extraction-report.json`)
+- Prepare extracted project for C# 8.0 / Unity `2020.3.9f1` (UPM remap, `.asmdef`, shims): `python3 scripts/prepare_unity_project.py` (updates `generated/unity_project/`, writes gitignored `generated/upm-guid-map.json`, `generated/prepare-report.json`, `generated/logs/prepare_unity_project.log`)
+- Verify Unity `2020.3.9f1` C# compilation (Gate A offline Roslyn + Gate B headless Unity Editor): `python3 scripts/verify_unity_compile.py [--gate-a-only | --license-file PATH]` (writes gitignored `generated/unity-compile-report.json`, `generated/logs/unity_roslyn_check.log`, `generated/logs/unity_editor_compile.log`, and `generated/logs/Unity_v2020.3.9f1.alf` when unlicensed)
 - All static checks: `python3 tools/check_all.py`
 - Desktop validation build & run: `python3 tools/build_desktop.py`
 - Android build: `python3 tools/build_android.py`
 - Switch `.nro` build: `python3 tools/build_switch.py`
 
 ## Security & Repo Rules
-- Never commit game binaries (`*.exe`, `*.dll`, `original/*`), keys, `.nro`, or `.apk`.
-- Keep `docs/README.md` and `docs/sot/architecture.md` updated when architecture changes.
+- Never commit game binaries (`*.exe`, `*.dll`, `original/*`), extracted Unity assets/scripts (`generated/unity_project/*`), Unity `.ulf` licenses, `.env`, keys, `.nro`, or `.apk`.
+- Keep `AGENTS.md` and `GEMINI.md` as symlinks to `CLAUDE.md`, and keep `docs/README.md` and `docs/sot/architecture.md` updated when architecture changes.
