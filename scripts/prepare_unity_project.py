@@ -51,12 +51,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -307,10 +309,33 @@ def deterministic_guid(seed: str) -> str:
     return hashlib.md5(f"iamfish:{seed}".encode("utf-8")).hexdigest()
 
 
+def ensure_folder_meta(folder_path: Path, seed: str | None = None) -> bool:
+    """Ensure a Unity folder `.meta` file exists with a deterministic GUID."""
+    folder_path.mkdir(parents=True, exist_ok=True)
+    meta_path = folder_path.parent / f"{folder_path.name}.meta"
+    if meta_path.is_file():
+        return False
+    guid = deterministic_guid(seed or f"folder:{folder_path.name}")
+    meta_text = (
+        "fileFormatVersion: 2\n"
+        f"guid: {guid}\n"
+        "folderAsset: yes\n"
+        "DefaultImporter:\n"
+        "  externalObjects: {}\n"
+        "  userData: \n"
+        "  assetBundleName: \n"
+        "  assetBundleVariant: \n"
+    )
+    meta_path.write_text(meta_text, encoding="utf-8")
+    return True
+
+
 def ensure_cs_with_meta(cs_path: Path, content: str) -> tuple[bool, str]:
     """Create/update a `.cs` script and ensure a deterministic `.cs.meta` exists."""
+    cs_path.parent.mkdir(parents=True, exist_ok=True)
     guid = deterministic_guid(cs_path.name)
     meta_path = cs_path.with_suffix(".cs.meta")
+    meta_created = False
     if meta_path.is_file():
         match = GUID_LINE_RE.search(meta_path.read_text(encoding="utf-8", errors="replace"))
         if match:
@@ -330,8 +355,9 @@ def ensure_cs_with_meta(cs_path: Path, content: str) -> tuple[bool, str]:
             "  assetBundleVariant: \n"
         )
         meta_path.write_text(meta_text, encoding="utf-8")
+        meta_created = True
     changed = write_text_if_changed(cs_path, content)
-    return changed, guid
+    return (changed or meta_created), guid
 
 
 def query_official_upm_script_guids(docker_context: str, unity_image: str) -> dict[str, dict[str, list[list[str]]]]:
@@ -1279,6 +1305,94 @@ def fix_rewired_core(scripts_dir: Path, log: LogBuffer) -> list[str]:
             if write_text_if_changed(p, "// [iamfish-rewired-hoisted]\n" + "".join(out_lines)):
                 modified.append(f"Rewired_Core/{rel}")
 
+    # 11. Hoist block-level `Type var = default;` declarations placed after used `IL_xxxx:` labels
+    # (prevents `goto IL_xxxx;` from re-zeroing state-machine locals, e.g. ADictionary infinite loop).
+    il_def_re = re.compile(
+        r"^(\t+)([A-Za-z_][A-Za-z0-9_.<>?,\[\]*\s]*?)\s+(@?[A-Za-z_][A-Za-z0-9_]*)\s*=\s*default;\n$"
+    )
+    il_lbl_re = re.compile(r"^(\t+)(IL_[0-9a-fA-F]+):\s*\n$")
+    skip_kw = {
+        "return", "throw", "goto", "yield", "using", "await",
+        "else", "case", "break", "continue", "new", "ref", "out", "in", "as", "is",
+    }
+    for p in sorted(rw_dir.rglob("*.cs")):
+        rel = p.relative_to(rw_dir).as_posix()
+        txt = p.read_text(encoding="utf-8", errors="replace")
+        if "// [iamfish-rewired-il-hoisted]" in txt or "goto IL_" not in txt:
+            continue
+        lines = txt.splitlines(keepends=True)
+        out_lines = list(lines)
+        stack: list[tuple[int, str]] = []
+        blocks: list[tuple[int, int, str]] = []
+        for idx, line in enumerate(lines):
+            if re.match(r"^\t+\{\n$", line):
+                stack.append((idx, line[:-2]))
+            elif re.match(r"^\t+\}", line) and stack:
+                open_i, encl_ind = stack.pop()
+                if open_i > 0 and lines[open_i - 1].strip().startswith(
+                    ("namespace ", "class ", "struct ", "interface ", "enum ")
+                ):
+                    continue
+                blocks.append((open_i, idx, encl_ind + "\t"))
+
+        file_changed = False
+        for open_i, close_i, body_ind in reversed(blocks):
+            seen_used_lbl = False
+            already_top: set[str] = set()
+            candidates: list[tuple[int, str, str]] = []
+            for k in range(open_i + 1, close_i):
+                lk = out_lines[k]
+                lm = il_lbl_re.match(lk)
+                if lm and lm.group(1) == body_ind and f"goto {lm.group(2)};" in txt:
+                    seen_used_lbl = True
+                    continue
+                dm = il_def_re.match(lk)
+                if dm and dm.group(1) == body_ind:
+                    typ, vname = dm.group(2), dm.group(3)
+                    if typ.split()[0] in skip_kw or any(
+                        tok in typ for tok in ("=", "(", ")", "=>", "+", "-", "!", "&", "|")
+                    ):
+                        continue
+                    if seen_used_lbl:
+                        candidates.append((k, typ, vname))
+                    else:
+                        already_top.add(vname)
+            if not candidates:
+                continue
+            cand_indices = {c[0] for c in candidates}
+            inits: list[str] = []
+            for k, typ, vname in candidates:
+                coll = False
+                for m_idx in range(open_i + 1, close_i):
+                    if m_idx == k or m_idx in cand_indices:
+                        continue
+                    m_decl = re.match(
+                        r"^\t+([A-Za-z_][A-Za-z0-9_.<>?,\[\]*\s]*?)\s+"
+                        + re.escape(vname)
+                        + r"\b\s*(?:=|;)",
+                        out_lines[m_idx],
+                    )
+                    if m_decl:
+                        t0 = m_decl.group(1).strip().split()[0]
+                        if t0 not in skip_kw and not any(
+                            tok in m_decl.group(1) for tok in ("=", "(", ")", "=>", "+", "-", "!", "&", "|")
+                        ):
+                            coll = True
+                            break
+                if coll:
+                    continue
+                if vname not in already_top:
+                    inits.append(f"{body_ind}{typ} {vname} = default;\n")
+                    already_top.add(vname)
+                out_lines[k] = f"{body_ind}// il-hoisted {vname}\n"
+                file_changed = True
+            if inits:
+                out_lines[open_i] = out_lines[open_i] + "".join(inits)
+
+        if file_changed:
+            if write_text_if_changed(p, "// [iamfish-rewired-il-hoisted]\n" + "".join(out_lines)):
+                modified.append(f"Rewired_Core/{rel}")
+
     log.info(f"Rewired_Core fixes applied ({len(modified)} file updates).")
     return modified
 
@@ -1581,11 +1695,925 @@ public class FallbackGraphicsSettings : IGraphicsSettings
 """
 
 
+OLD_STEAMWORKS_GUARD = "!DISABLESTEAMWORKS && (UNITY_STANDALONE || STEAMWORKS_NET)"
+STEAMWORKS_GUARD = "!DISABLESTEAMWORKS && (UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || STEAMWORKS_NET)"
+WWISE_NATIVE_GUARD = "!UNITY_STANDALONE_LINUX && !UNITY_EDITOR_LINUX && (UNITY_STANDALONE_WIN || UNITY_ANDROID || UNITY_SWITCH)"
+
+IAMFISH_LINUX_BUILD_CS = """using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+public static class IamFishLinuxBuild
+{
+\tpublic static void BuildLinuxPlayer()
+\t{
+\t\ttry
+\t\t{
+\t\t\tstring[] args = Environment.GetCommandLineArgs();
+\t\t\tstring outputPath = Path.GetFullPath("Build/Linux/IAmFish.x86_64");
+\t\t\tbool development = false;
+\t\t\tbool disableBurst = false;
+\t\t\tstring scenesFilter = null;
+
+\t\t\tfor (int i = 0; i < args.Length; i++)
+\t\t\t{
+\t\t\t\tif (args[i] == "-iamfishBuildOutput" && i + 1 < args.Length)
+\t\t\t\t{
+\t\t\t\t\toutputPath = Path.GetFullPath(args[++i]);
+\t\t\t\t}
+\t\t\t\telse if (args[i] == "-iamfishDevelopment")
+\t\t\t\t{
+\t\t\t\t\tdevelopment = true;
+\t\t\t\t}
+\t\t\t\telse if (args[i] == "-iamfishDisableBurst")
+\t\t\t\t{
+\t\t\t\t\tdisableBurst = true;
+\t\t\t\t}
+\t\t\t\telse if (args[i] == "-iamfishBuildScenes" && i + 1 < args.Length)
+\t\t\t\t{
+\t\t\t\t\tscenesFilter = args[++i];
+\t\t\t\t}
+\t\t\t}
+
+\t\t\tstring outputDir = Path.GetDirectoryName(outputPath);
+\t\t\tif (!string.IsNullOrEmpty(outputDir))
+\t\t\t{
+\t\t\t\tDirectory.CreateDirectory(outputDir);
+\t\t\t}
+
+\t\t\tvar allScenes = new List<string>();
+\t\t\tforeach (EditorBuildSettingsScene scene in EditorBuildSettings.scenes)
+\t\t\t{
+\t\t\t\tif (scene != null && scene.enabled && !string.IsNullOrEmpty(scene.path))
+\t\t\t\t{
+\t\t\t\t\tallScenes.Add(scene.path);
+\t\t\t\t}
+\t\t\t}
+\t\t\tvar scenes = new List<string>();
+\t\t\tif (string.IsNullOrWhiteSpace(scenesFilter) || string.Equals(scenesFilter.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+\t\t\t{
+\t\t\t\tscenes.AddRange(allScenes);
+\t\t\t}
+\t\t\telse
+\t\t\t{
+\t\t\t\tforeach (string tok in scenesFilter.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+\t\t\t\t{
+\t\t\t\t\tif (int.TryParse(tok.Trim(), out int idx) && idx >= 0 && idx < allScenes.Count)
+\t\t\t\t\t{
+\t\t\t\t\t\tscenes.Add(allScenes[idx]);
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t}
+\t\t\tif (scenes.Count == 0)
+\t\t\t{
+\t\t\t\tDebug.LogError("[IamFishLinuxBuild] No enabled scenes in EditorBuildSettings.scenes.");
+\t\t\t\tEditorApplication.Exit(1);
+\t\t\t\treturn;
+\t\t\t}
+
+\t\t\tif (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneLinux64)
+\t\t\t{
+\t\t\t\tEditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneLinux64);
+\t\t\t}
+
+\t\t\tif (PlayerSettings.GetScriptingBackend(BuildTargetGroup.Standalone) != ScriptingImplementation.Mono2x)
+\t\t\t{
+\t\t\t\tPlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.Mono2x);
+\t\t\t}
+\t\t\tif (PlayerSettings.GetApiCompatibilityLevel(BuildTargetGroup.Standalone) != ApiCompatibilityLevel.NET_4_6)
+\t\t\t{
+\t\t\t\tPlayerSettings.SetApiCompatibilityLevel(BuildTargetGroup.Standalone, ApiCompatibilityLevel.NET_4_6);
+\t\t\t}
+\t\t\tif (PlayerSettings.GetUseDefaultGraphicsAPIs(BuildTarget.StandaloneLinux64))
+\t\t\t{
+\t\t\t\tPlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneLinux64, false);
+\t\t\t}
+\t\t\tGraphicsDeviceType[] currentApis = PlayerSettings.GetGraphicsAPIs(BuildTarget.StandaloneLinux64);
+\t\t\tif (currentApis == null || currentApis.Length != 1 || currentApis[0] != GraphicsDeviceType.Vulkan)
+\t\t\t{
+\t\t\t\tPlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneLinux64, new[] { GraphicsDeviceType.Vulkan });
+\t\t\t}
+
+\t\t\tif (disableBurst)
+\t\t\t{
+\t\t\t\tDebug.Log("[IamFishLinuxBuild] Burst AOT disable requested via -iamfishDisableBurst.");
+\t\t\t}
+
+\t\t\tDebug.Log($"[IamFishLinuxBuild] Building StandaloneLinux64 -> {outputPath} (scenes={scenes.Count}, development={development})");
+
+\t\t\tvar options = new BuildPlayerOptions
+\t\t\t{
+\t\t\t\tscenes = scenes.ToArray(),
+\t\t\t\tlocationPathName = outputPath,
+\t\t\t\ttarget = BuildTarget.StandaloneLinux64,
+\t\t\t\ttargetGroup = BuildTargetGroup.Standalone,
+\t\t\t\toptions = development ? BuildOptions.Development : BuildOptions.None,
+\t\t\t\textraScriptingDefines = new[] { "DISABLESTEAMWORKS" }
+\t\t\t};
+
+\t\t\tBuildReport report = BuildPipeline.BuildPlayer(options);
+\t\t\tBuildSummary summary = report.summary;
+\t\t\tDebug.Log($"[IamFishLinuxBuild] BuildSummary result={summary.result} totalErrors={summary.totalErrors} totalWarnings={summary.totalWarnings} totalSize={summary.totalSize} outputPath={summary.outputPath}");
+\t\t\tif (summary.totalErrors > 0 && report.steps != null)
+\t\t\t{
+\t\t\t\tforeach (BuildStep step in report.steps)
+\t\t\t\t{
+\t\t\t\t\tif (step.messages == null)
+\t\t\t\t\t{
+\t\t\t\t\t\tcontinue;
+\t\t\t\t\t}
+\t\t\t\t\tforeach (BuildStepMessage msg in step.messages)
+\t\t\t\t\t{
+\t\t\t\t\t\tif (msg.type == LogType.Error || msg.type == LogType.Exception || msg.type == LogType.Assert)
+\t\t\t\t\t\t{
+\t\t\t\t\t\t\tDebug.LogError($"[IamFishLinuxBuild] BuildStepError step={step.name} type={msg.type}: {msg.content}");
+\t\t\t\t\t\t}
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t}
+
+\t\t\tint exitCode = (summary.result == BuildResult.Succeeded && summary.totalErrors == 0) ? 0 : 1;
+\t\t\tEditorApplication.Exit(exitCode);
+\t\t}
+\t\tcatch (Exception ex)
+\t\t{
+\t\t\tDebug.LogError($"[IamFishLinuxBuild] Unhandled build exception: {ex}");
+\t\t\tEditorApplication.Exit(1);
+\t\t}
+\t}
+}
+"""
+
+LINUX_SMOKE_TEST_RUNNER_CS = """using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using IAmFish.Core.Services;
+using IAmFish.Input;
+using Rewired;
+using TMPro;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+
+namespace IAmFish.Core.Bootstrap
+{
+\tpublic class LinuxSmokeTestRunner : MonoBehaviour
+\t{
+\t\tprivate const float BootTimeoutSeconds = 300f;
+\t\tprivate const int MaxExceptionSamples = 25;
+
+\t\tprivate static LinuxSmokeTestRunner _instance;
+\t\tprivate static string _scenesSpec = "all";
+
+\t\tpublic static bool IsSmokeTestActive => _instance != null;
+\t\tpublic static bool IsSceneTraversalActive { get; private set; }
+
+\t\tprivate static int _dllNotFoundCount;
+\t\tprivate static int _nullReferenceCount;
+\t\tprivate static int _exceptionsCount;
+\t\tprivate static readonly List<string> _exceptionSamples = new List<string>();
+\t\tprivate static readonly HashSet<int> _observedBootSceneIndices = new HashSet<int>();
+\t\tprivate static readonly HashSet<string> _observedBootSceneNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+\t\tprivate static readonly HashSet<int> _observedStepSceneIndices = new HashSet<int>();
+
+\t\t[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+\t\tprivate static void InitOnCommandLine()
+\t\t{
+\t\t\tstring[] args = Environment.GetCommandLineArgs();
+\t\t\tbool enabled = false;
+\t\t\t_scenesSpec = "all";
+
+\t\t\tfor (int i = 0; i < args.Length; i++)
+\t\t\t{
+\t\t\t\tif (args[i] == "-iamfish-smoke-test")
+\t\t\t\t{
+\t\t\t\t\tenabled = true;
+\t\t\t\t}
+\t\t\t\telse if (args[i].StartsWith("-iamfish-smoke-scenes=", StringComparison.Ordinal))
+\t\t\t\t{
+\t\t\t\t\t_scenesSpec = args[i].Substring("-iamfish-smoke-scenes=".Length);
+\t\t\t\t}
+\t\t\t\telse if (args[i] == "-iamfish-smoke-scenes" && i + 1 < args.Length)
+\t\t\t\t{
+\t\t\t\t\t_scenesSpec = args[++i];
+\t\t\t\t}
+\t\t\t}
+
+\t\t\tif (!enabled || _instance != null)
+\t\t\t{
+\t\t\t\treturn;
+\t\t\t}
+
+\t\t\t_dllNotFoundCount = 0;
+\t\t\t_nullReferenceCount = 0;
+\t\t\t_exceptionsCount = 0;
+\t\t\t_exceptionSamples.Clear();
+\t\t\t_observedBootSceneIndices.Clear();
+\t\t\t_observedBootSceneNames.Clear();
+\t\t\t_observedStepSceneIndices.Clear();
+
+\t\t\tApplication.logMessageReceived += HandleLogMessage;
+\t\t\tSceneManager.sceneLoaded += HandleSceneLoaded;
+
+\t\t\tvar go = new GameObject("LinuxSmokeTestRunner");
+\t\t\tDontDestroyOnLoad(go);
+\t\t\t_instance = go.AddComponent<LinuxSmokeTestRunner>();
+\t\t}
+
+\t\tprivate static void HandleLogMessage(string condition, string stackTrace, LogType type)
+\t\t{
+\t\t\tstring combined = string.IsNullOrEmpty(stackTrace) ? condition : (condition + "\\n" + stackTrace);
+\t\t\tbool isDllNotFound = combined.IndexOf("DllNotFoundException", StringComparison.OrdinalIgnoreCase) >= 0;
+\t\t\tbool isNullRef = combined.IndexOf("NullReferenceException", StringComparison.OrdinalIgnoreCase) >= 0;
+
+\t\t\tif (isDllNotFound)
+\t\t\t{
+\t\t\t\t_dllNotFoundCount++;
+\t\t\t}
+\t\t\tif (isNullRef)
+\t\t\t{
+\t\t\t\t_nullReferenceCount++;
+\t\t\t}
+\t\t\tif (type == LogType.Exception)
+\t\t\t{
+\t\t\t\t_exceptionsCount++;
+\t\t\t}
+
+\t\t\tif ((type == LogType.Exception || isDllNotFound || isNullRef) && _exceptionSamples.Count < MaxExceptionSamples)
+\t\t\t{
+\t\t\t\t_exceptionSamples.Add($"[{type}] {condition}");
+\t\t\t}
+\t\t}
+
+\t\tprivate static void HandleSceneLoaded(Scene scene, LoadSceneMode mode)
+\t\t{
+\t\t\tif (scene.buildIndex >= 0)
+\t\t\t{
+\t\t\t\t_observedBootSceneIndices.Add(scene.buildIndex);
+\t\t\t\t_observedStepSceneIndices.Add(scene.buildIndex);
+\t\t\t}
+\t\t\tif (!string.IsNullOrEmpty(scene.name))
+\t\t\t{
+\t\t\t\t_observedBootSceneNames.Add(scene.name);
+\t\t\t}
+\t\t}
+
+\t\tprivate void Start()
+\t\t{
+\t\t\tStartCoroutine(RunSmokeSuite());
+\t\t}
+
+\t\tprivate void OnDestroy()
+\t\t{
+\t\t\tif (_instance == this)
+\t\t\t{
+\t\t\t\tApplication.logMessageReceived -= HandleLogMessage;
+\t\t\t\tSceneManager.sceneLoaded -= HandleSceneLoaded;
+\t\t\t\t_instance = null;
+\t\t\t}
+\t\t}
+
+\t\tprivate IEnumerator RunSmokeSuite()
+\t\t{
+\t\t\tApplication.backgroundLoadingPriority = UnityEngine.ThreadPriority.High;
+\t\t\tQualitySettings.vSyncCount = 0;
+\t\t\tDebug.Log($"[SmokeTest] START scenes={_scenesSpec}");
+
+\t\t\tfloat startTime = Time.realtimeSinceStartup;
+\t\t\tbool bootReady = false;
+\t\t\twhile (Time.realtimeSinceStartup - startTime < BootTimeoutSeconds)
+\t\t\t{
+\t\t\t\tif (IsBootReady())
+\t\t\t\t{
+\t\t\t\t\tbootReady = true;
+\t\t\t\t\tbreak;
+\t\t\t\t}
+\t\t\t\tyield return null;
+\t\t\t}
+
+\t\t\t// Allow a couple of frames and wait for DefaultLoadingScreen / IAFSceneManager async unload to finish cleanly.
+\t\t\tfor (int i = 0; i < 5; i++)
+\t\t\t{
+\t\t\t\tyield return null;
+\t\t\t}
+\t\t\tyield return WaitForSceneTransitionsToSettle(30f);
+
+\t\t\tstring rpName = GraphicsSettings.currentRenderPipeline != null ? GraphicsSettings.currentRenderPipeline.GetType().Name : "None";
+\t\t\tDebug.Log($"[SmokeTest] GRAPHICS deviceType={SystemInfo.graphicsDeviceType} deviceName={SystemInfo.graphicsDeviceName} vendor={SystemInfo.graphicsDeviceVendor} version={SystemInfo.graphicsDeviceVersion} rp={rpName}");
+
+\t\t\tbool graphicsOk = SystemInfo.graphicsDeviceType == GraphicsDeviceType.Vulkan
+\t\t\t\t&& !string.IsNullOrEmpty(SystemInfo.graphicsDeviceName)
+\t\t\t\t&& SystemInfo.graphicsDeviceName.IndexOf("llvmpipe", StringComparison.OrdinalIgnoreCase) < 0
+\t\t\t\t&& SystemInfo.graphicsDeviceName.IndexOf("null", StringComparison.OrdinalIgnoreCase) < 0
+\t\t\t\t&& GraphicsSettings.currentRenderPipeline != null;
+
+\t\t\tbool localPlatformOk = CheckLocalPlatform();
+\t\t\tbool telemetryOk = CheckTelemetryService();
+\t\t\tbool fallbackGfxOk = CheckFallbackGraphicsSettings();
+\t\t\tbool rewiredOk = CheckRewired();
+\t\t\tbool tmpFontsOk = CheckTmpFonts();
+
+\t\t\tDebug.Log($"[SmokeTest] SHIM LocalPlatform={(localPlatformOk ? "OK" : "FAIL")}");
+\t\t\tDebug.Log($"[SmokeTest] SHIM TelemetryService={(telemetryOk ? "OK" : "FAIL")}");
+\t\t\tDebug.Log($"[SmokeTest] SHIM FallbackGraphicsSettings={(fallbackGfxOk ? "OK" : "FAIL")}");
+\t\t\tDebug.Log($"[SmokeTest] SHIM Rewired={(rewiredOk ? "OK" : "FAIL")} isReady={ReInput.isReady}");
+
+\t\t\tbool shimsOk = localPlatformOk && telemetryOk && fallbackGfxOk && rewiredOk;
+
+\t\t\tint totalScenes = SceneManager.sceneCountInBuildSettings;
+\t\t\tList<int> requestedIndices = ResolveRequestedScenes(_scenesSpec, totalScenes);
+\t\t\tvar verifiedIndices = new HashSet<int>();
+
+\t\t\t// Verify boot-managed scenes (0=Bootstrap, 3=UIPanels, 4=DefaultLoadingScreen, 1=MainMenuEnvironment) without reloading Bootstrap.
+\t\t\tforeach (int idx in requestedIndices)
+\t\t\t{
+\t\t\t\tif (idx == 0 || idx == 1 || idx == 3 || idx == 4)
+\t\t\t\t{
+\t\t\t\t\tstring sceneName = GetBuildSceneName(idx);
+\t\t\t\t\tbool seen = _observedBootSceneIndices.Contains(idx) || _observedBootSceneNames.Contains(sceneName) || SceneManager.GetSceneByBuildIndex(idx).isLoaded;
+\t\t\t\t\tif (idx == 3 && !seen && Shell.Instance != null && Shell.Instance.UIService != null)
+\t\t\t\t\t{
+\t\t\t\t\t\tseen = Shell.Instance.UIService.IsServiceReady();
+\t\t\t\t\t}
+\t\t\t\t\tif (seen)
+\t\t\t\t\t{
+\t\t\t\t\t\tverifiedIndices.Add(idx);
+\t\t\t\t\t\tDebug.Log($"[SmokeTest] SCENE_LOADED index={idx} name={sceneName} mode=boot");
+\t\t\t\t\t}
+\t\t\t\t\telse
+\t\t\t\t\t{
+\t\t\t\t\t\tDebug.LogError($"[SmokeTest] SCENE_FAILED index={idx} name={sceneName} reason=not_observed_at_boot");
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t}
+
+\t\t\t// Sequentially load remaining requested build scenes.
+\t\t\tIsSceneTraversalActive = true;
+\t\t\tforeach (int idx in requestedIndices)
+\t\t\t{
+\t\t\t\tif (idx == 0 || idx == 1 || idx == 3 || idx == 4)
+\t\t\t\t{
+\t\t\t\t\tcontinue;
+\t\t\t\t}
+
+\t\t\t\tstring sceneName = GetBuildSceneName(idx);
+\t\t\t\tyield return WaitForSceneTransitionsToSettle(30f);
+\t\t\t\t_observedStepSceneIndices.Clear();
+\t\t\t\tTime.timeScale = 1f;
+\t\t\t\tAsyncOperation op = SceneManager.LoadSceneAsync(idx, LoadSceneMode.Single);
+\t\t\t\tif (op == null)
+\t\t\t\t{
+\t\t\t\t\tDebug.LogError($"[SmokeTest] SCENE_FAILED index={idx} name={sceneName} reason=null_async_op");
+\t\t\t\t\tcontinue;
+\t\t\t\t}
+
+\t\t\t\top.priority = 100;
+\t\t\t\tDebug.Log($"[SmokeTest] SCENE_LOADING index={idx} name={sceneName}");
+\t\t\t\twhile (!op.isDone)
+\t\t\t\t{
+\t\t\t\t\tyield return null;
+\t\t\t\t}
+
+\t\t\t\tTime.timeScale = 1f;
+\t\t\t\tfor (int f = 0; f < 5; f++)
+\t\t\t\t{
+\t\t\t\t\tyield return null;
+\t\t\t\t}
+
+\t\t\t\tScene loadedScene = SceneManager.GetSceneByBuildIndex(idx);
+\t\t\t\tif (loadedScene.isLoaded || _observedStepSceneIndices.Contains(idx))
+\t\t\t\t{
+\t\t\t\t\tverifiedIndices.Add(idx);
+\t\t\t\t\tDebug.Log($"[SmokeTest] SCENE_LOADED index={idx} name={sceneName} mode=single");
+\t\t\t\t}
+\t\t\t\telse
+\t\t\t\t{
+\t\t\t\t\tDebug.LogError($"[SmokeTest] SCENE_FAILED index={idx} name={sceneName} reason=not_loaded_after_async");
+\t\t\t\t}
+
+\t\t\t\tyield return WaitForSceneTransitionsToSettle(30f);
+\t\t\t\tyield return Resources.UnloadUnusedAssets();
+\t\t\t\tGC.Collect();
+\t\t\t}
+\t\t\tIsSceneTraversalActive = false;
+
+\t\t\tbool scenesOk = requestedIndices.Count > 0 && verifiedIndices.Count == requestedIndices.Count;
+\t\t\tbool passed = bootReady && graphicsOk && shimsOk && tmpFontsOk && scenesOk
+\t\t\t\t&& _dllNotFoundCount == 0 && _nullReferenceCount == 0 && _exceptionsCount == 0;
+
+\t\t\tDebug.Log($"[SmokeTest] SUMMARY status={(passed ? "PASSED" : "FAILED")} bootReady={bootReady} graphicsOk={graphicsOk} shimsOk={shimsOk} tmpFontsOk={tmpFontsOk} scenesLoaded={verifiedIndices.Count}/{requestedIndices.Count} dllNotFound={_dllNotFoundCount} nullRef={_nullReferenceCount} exceptions={_exceptionsCount}");
+
+\t\t\tfor (int i = 0; i < _exceptionSamples.Count; i++)
+\t\t\t{
+\t\t\t\tDebug.LogError($"[SmokeTest] EXCEPTION_SAMPLE[{i}] {_exceptionSamples[i]}");
+\t\t\t}
+
+\t\t\tint exitCode = passed ? 0 : 1;
+\t\t\tApplication.Quit(exitCode);
+\t\t\tyield return null;
+\t\t}
+
+\t\tprivate static IEnumerator WaitForSceneTransitionsToSettle(float timeoutSeconds)
+\t\t{
+\t\t\tfloat waitStart = Time.realtimeSinceStartup;
+\t\t\twhile (Time.realtimeSinceStartup - waitStart < timeoutSeconds)
+\t\t\t{
+\t\t\t\tbool loadingScreenLoaded = SceneManager.GetSceneByName("DefaultLoadingScreen").isLoaded;
+\t\t\t\tbool shellLoading = Shell.Instance != null && Shell.Instance.SceneManager != null && Shell.Instance.SceneManager.IsSceneLoading;
+\t\t\t\tif (!loadingScreenLoaded && !shellLoading)
+\t\t\t\t{
+\t\t\t\t\tyield break;
+\t\t\t\t}
+\t\t\t\tyield return null;
+\t\t\t}
+\t\t}
+
+\t\tprivate static bool IsBootReady()
+\t\t{
+\t\t\tif (Shell.Instance == null || !Shell.Instance.IsInitialised)
+\t\t\t{
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tif (Shell.Instance.UIService == null || !Shell.Instance.UIService.IsServiceReady())
+\t\t\t{
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tif (Shell.Instance.GraphicsService == null || !Shell.Instance.GraphicsService.IsServiceReady())
+\t\t\t{
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tif (Shell.Instance.SceneManager == null || Shell.Instance.SceneManager.IsSceneLoading)
+\t\t\t{
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tScene mainMenu = SceneManager.GetSceneByName("MainMenuEnvironment");
+\t\t\tif (!mainMenu.isLoaded)
+\t\t\t{
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\treturn Time.timeScale > 0f;
+\t\t}
+
+\t\tprivate static bool CheckLocalPlatform()
+\t\t{
+\t\t\tif (Shell.Instance == null || Shell.Instance.PlatformService == null || !Shell.Instance.PlatformService.IsServiceReady())
+\t\t\t{
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tFieldInfo field = typeof(PlatformService).GetField("_platform", BindingFlags.NonPublic | BindingFlags.Instance);
+\t\t\tobject impl = field != null ? field.GetValue(Shell.Instance.PlatformService) : null;
+\t\t\treturn impl is LocalPlatform lp && lp.PlatformName == "Local Platform" && Shell.Instance.PlatformService.GetUsername() == "Player";
+\t\t}
+
+\t\tprivate static bool CheckTelemetryService()
+\t\t{
+\t\t\tif (Shell.Instance == null || Shell.Instance.TelemetryService == null)
+\t\t\t{
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tbool isStub = typeof(TelemetryService).GetField("_telemetry", BindingFlags.NonPublic | BindingFlags.Static) == null;
+\t\t\treturn isStub && Shell.Instance.TelemetryService.ServiceErrorCode == 10300;
+\t\t}
+
+\t\tprivate static bool CheckFallbackGraphicsSettings()
+\t\t{
+\t\t\tif (Shell.Instance == null || Shell.Instance.GraphicsService == null || !Shell.Instance.GraphicsService.IsServiceReady())
+\t\t\t{
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tFieldInfo field = typeof(GraphicsService).GetField("_graphicsSettings", BindingFlags.NonPublic | BindingFlags.Instance);
+\t\t\tobject impl = field != null ? field.GetValue(Shell.Instance.GraphicsService) : null;
+\t\t\treturn impl is FallbackGraphicsSettings && Shell.Instance.GraphicsService.GetPCSettings() == null;
+\t\t}
+
+\t\tprivate static bool CheckRewired()
+\t\t{
+\t\t\treturn ReInput.isReady
+\t\t\t\t&& ReInput.players != null
+\t\t\t\t&& ReInput.players.GetPlayer(0) != null
+\t\t\t\t&& Shell.Instance != null
+\t\t\t\t&& Shell.Instance.InputService != null
+\t\t\t\t&& Shell.Instance.InputService.InputSystem is RewiredInputSystem;
+\t\t}
+
+\t\tprivate static bool IsValidTmpFontAsset(TMP_FontAsset fontAsset, out string reason)
+\t\t{
+\t\t\tif (fontAsset == null)
+\t\t\t{
+\t\t\t\treason = "null_font_asset";
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tif (fontAsset.material == null)
+\t\t\t{
+\t\t\t\treason = $"missing_material:{fontAsset.name}";
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tShader sh = fontAsset.material.shader;
+\t\t\tif (sh == null || !sh.isSupported || sh.name == "Hidden/InternalErrorShader")
+\t\t\t{
+\t\t\t\treason = $"invalid_shader:{fontAsset.name}:{(sh != null ? sh.name : "null")}";
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tif (fontAsset.material.renderQueue < 3000)
+\t\t\t{
+\t\t\t\treason = $"opaque_render_queue:{fontAsset.name}:queue={fontAsset.material.renderQueue}:shader={sh.name}";
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tif (fontAsset.atlasTexture == null || fontAsset.atlasTexture.width <= 0 || fontAsset.atlasTexture.height <= 0)
+\t\t\t{
+\t\t\t\treason = $"missing_atlas:{fontAsset.name}";
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\treason = "ok";
+\t\t\treturn true;
+\t\t}
+
+\t\tprivate static bool CheckTmpFonts()
+\t\t{
+\t\t\tif (TMP_Settings.instance == null)
+\t\t\t{
+\t\t\t\tDebug.LogError("[SmokeTest] TMP_FONTS=FAIL reason=TMP_Settings.instance_is_null");
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tShader sdfShader = Shader.Find("TextMeshPro/Distance Field");
+\t\t\tShader mobileSdfShader = Shader.Find("TextMeshPro/Mobile/Distance Field");
+\t\t\tif (sdfShader == null || !sdfShader.isSupported || sdfShader.name == "Hidden/InternalErrorShader" || sdfShader.renderQueue < 3000)
+\t\t\t{
+\t\t\t\tDebug.LogError($"[SmokeTest] TMP_FONTS=FAIL reason=invalid_sdf_shader name={(sdfShader != null ? sdfShader.name : "null")} supported={(sdfShader != null && sdfShader.isSupported)} queue={(sdfShader != null ? sdfShader.renderQueue : -1)}");
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tif (mobileSdfShader == null || !mobileSdfShader.isSupported || mobileSdfShader.name == "Hidden/InternalErrorShader" || mobileSdfShader.renderQueue < 3000)
+\t\t\t{
+\t\t\t\tDebug.LogError($"[SmokeTest] TMP_FONTS=FAIL reason=invalid_mobile_sdf_shader name={(mobileSdfShader != null ? mobileSdfShader.name : "null")} supported={(mobileSdfShader != null && mobileSdfShader.isSupported)} queue={(mobileSdfShader != null ? mobileSdfShader.renderQueue : -1)}");
+\t\t\t\treturn false;
+\t\t\t}
+
+\t\t\tvar checkedFonts = new HashSet<TMP_FontAsset>();
+\t\t\tif (TMP_Settings.defaultFontAsset != null)
+\t\t\t{
+\t\t\t\tcheckedFonts.Add(TMP_Settings.defaultFontAsset);
+\t\t\t}
+\t\t\tif (Shell.Instance != null && Shell.Instance.LocalizationService != null)
+\t\t\t{
+\t\t\t\tif (Shell.Instance.LocalizationService.StandardFont != null)
+\t\t\t\t{
+\t\t\t\t\tcheckedFonts.Add(Shell.Instance.LocalizationService.StandardFont);
+\t\t\t\t}
+\t\t\t\tif (Shell.Instance.LocalizationService.BoldFont != null)
+\t\t\t\t{
+\t\t\t\t\tcheckedFonts.Add(Shell.Instance.LocalizationService.BoldFont);
+\t\t\t\t}
+\t\t\t}
+\t\t\tforeach (TMP_FontAsset loaded in Resources.FindObjectsOfTypeAll<TMP_FontAsset>())
+\t\t\t{
+\t\t\t\tif (loaded != null)
+\t\t\t\t{
+\t\t\t\t\tcheckedFonts.Add(loaded);
+\t\t\t\t}
+\t\t\t}
+\t\t\tif (checkedFonts.Count == 0)
+\t\t\t{
+\t\t\t\tDebug.LogError("[SmokeTest] TMP_FONTS=FAIL reason=no_tmp_fonts_loaded");
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tforeach (TMP_FontAsset fontAsset in checkedFonts)
+\t\t\t{
+\t\t\t\tif (!IsValidTmpFontAsset(fontAsset, out string reason))
+\t\t\t\t{
+\t\t\t\t\tDebug.LogError($"[SmokeTest] TMP_FONTS=FAIL reason={reason}");
+\t\t\t\t\treturn false;
+\t\t\t\t}
+\t\t\t}
+\t\t\tstring stdName = (Shell.Instance != null && Shell.Instance.LocalizationService != null && Shell.Instance.LocalizationService.StandardFont != null) ? Shell.Instance.LocalizationService.StandardFont.name : "none";
+\t\t\tstring boldName = (Shell.Instance != null && Shell.Instance.LocalizationService != null && Shell.Instance.LocalizationService.BoldFont != null) ? Shell.Instance.LocalizationService.BoldFont.name : "none";
+\t\t\tDebug.Log($"[SmokeTest] TMP_FONTS=OK sdfQueue={sdfShader.renderQueue} mobileSdfQueue={mobileSdfShader.renderQueue} loadedFonts={checkedFonts.Count} std={stdName} bold={boldName}");
+\t\t\treturn true;
+\t\t}
+
+\t\tprivate static string GetBuildSceneName(int buildIndex)
+\t\t{
+\t\t\tstring path = SceneUtility.GetScenePathByBuildIndex(buildIndex);
+\t\t\treturn string.IsNullOrEmpty(path) ? $"index_{buildIndex}" : Path.GetFileNameWithoutExtension(path);
+\t\t}
+
+\t\tprivate static List<int> ResolveRequestedScenes(string spec, int totalScenes)
+\t\t{
+\t\t\tvar result = new List<int>();
+\t\t\tvar seen = new HashSet<int>();
+\t\t\tif (string.IsNullOrWhiteSpace(spec) || string.Equals(spec.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+\t\t\t{
+\t\t\t\tfor (int i = 0; i < totalScenes; i++)
+\t\t\t\t{
+\t\t\t\t\tresult.Add(i);
+\t\t\t\t}
+\t\t\t\treturn result;
+\t\t\t}
+
+\t\t\tstring[] tokens = spec.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+\t\t\tfor (int t = 0; t < tokens.Length; t++)
+\t\t\t{
+\t\t\t\tstring tok = tokens[t].Trim();
+\t\t\t\tint idx = -1;
+\t\t\t\tif (int.TryParse(tok, out int parsed))
+\t\t\t\t{
+\t\t\t\t\tidx = parsed;
+\t\t\t\t}
+\t\t\t\telse if (tok.StartsWith("level", StringComparison.OrdinalIgnoreCase) && int.TryParse(tok.Substring(5), out int lvlIdx))
+\t\t\t\t{
+\t\t\t\t\tidx = lvlIdx;
+\t\t\t\t}
+\t\t\t\telse
+\t\t\t\t{
+\t\t\t\t\tfor (int i = 0; i < totalScenes; i++)
+\t\t\t\t\t{
+\t\t\t\t\t\tif (string.Equals(GetBuildSceneName(i), tok, StringComparison.OrdinalIgnoreCase))
+\t\t\t\t\t\t{
+\t\t\t\t\t\t\tidx = i;
+\t\t\t\t\t\t\tbreak;
+\t\t\t\t\t\t}
+\t\t\t\t\t}
+\t\t\t\t}
+
+\t\t\t\tif (idx >= 0 && idx < totalScenes && seen.Add(idx))
+\t\t\t\t{
+\t\t\t\t\tresult.Add(idx);
+\t\t\t\t}
+\t\t\t\telse
+\t\t\t\t{
+\t\t\t\t\tDebug.LogWarning($"[SmokeTest] Ignoring unrecognized or duplicate scene token: {tok}");
+\t\t\t\t}
+\t\t\t}
+\t\t\treturn result;
+\t\t}
+\t}
+}
+"""
+
+
+def _split_csharp_params(param_str: str) -> list[str]:
+    """Split C# parameter list at top-level commas."""
+    parts: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    for ch in param_str:
+        if ch in "<([":
+            depth += 1
+        elif ch in ">)]":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            item = "".join(cur).strip()
+            if item:
+                parts.append(item)
+            cur = []
+            continue
+        cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _wwise_stub_return_stmt(ret_type: str, method_name: str) -> str:
+    """Return safe managed stub return statement for an AkSoundEnginePINVOKE signature."""
+    if ret_type == "void":
+        return ""
+    if ret_type == "bool":
+        return "return false;"
+    if ret_type in ("byte", "ushort"):
+        return "return 0;"
+    if ret_type == "uint":
+        return "return 0u;"
+    if ret_type == "ulong":
+        return "return 0uL;"
+    if ret_type == "float":
+        return "return 0f;"
+    if ret_type == "IntPtr":
+        return "return IntPtr.Zero;"
+    if ret_type == "Vector3":
+        return "return Vector3.zero;"
+    if ret_type == "int":
+        if method_name.endswith("_get") or method_name.endswith("_GetSizeOf"):
+            return "return 0;"
+        return "return 2;"
+    return f"return default({ret_type});"
+
+
+def stub_wwise_for_linux(scripts_dir: Path) -> list[str]:
+    """Idempotently add Linux managed stubs and IntPtr.Zero guards to IAF.Wwise."""
+    modified: list[str] = []
+    wwise_dir = scripts_dir / "IAF.Wwise"
+    if not wwise_dir.is_dir():
+        return modified
+
+    # 1. AkSoundEnginePINVOKE.cs
+    pinvoke_path = wwise_dir / "AkSoundEnginePINVOKE.cs"
+    if pinvoke_path.is_file():
+        raw_txt = pinvoke_path.read_text(encoding="utf-8", errors="replace")
+        native_section = raw_txt
+        if "// [iamfish-wwise-stub]" in raw_txt:
+            m_native = re.search(
+                r"#if [^\n]+\n(.*?)\n#else\n",
+                raw_txt,
+                re.DOTALL,
+            )
+            if m_native:
+                native_section = m_native.group(1)
+
+        extern_re = re.compile(
+            r"\t\[DllImport\(\"AkSoundEngine\"\)\]\n"
+            r"\tpublic static extern ([A-Za-z0-9_]+) ([A-Za-z0-9_]+)\(([^\n]*)\);[ \t]*\n?"
+        )
+        expected_count = native_section.count('[DllImport("AkSoundEngine")]')
+        matches = list(extern_re.finditer(native_section))
+        if len(matches) != expected_count:
+            raise RuntimeError(
+                f"AkSoundEnginePINVOKE.cs regex matched {len(matches)}/{expected_count} DllImport methods"
+            )
+        if matches:
+            native_lines: list[str] = []
+            stub_lines: list[str] = []
+            for m in matches:
+                ret_type, method_name, params_raw = m.groups()
+                native_lines.append(
+                    f'\t[DllImport("AkSoundEngine")]\n'
+                    f"\tpublic static extern {ret_type} {method_name}({params_raw});"
+                )
+                clean_params = re.sub(r"\[(?:In|Out|MarshalAs\([^)]+\))\]\s*", "", params_raw)
+                clean_params = re.sub(r"\s{2,}", " ", clean_params).strip()
+                out_inits: list[str] = []
+                for prm in _split_csharp_params(clean_params):
+                    if re.match(r"^out\s+", prm):
+                        pname = prm.split()[-1]
+                        out_inits.append(f"{pname} = default;")
+                ret_stmt = _wwise_stub_return_stmt(ret_type, method_name)
+                body_stmts = out_inits + ([ret_stmt] if ret_stmt else [])
+                if not body_stmts:
+                    body = "{ }"
+                else:
+                    body = "{ " + " ".join(body_stmts) + " }"
+                stub_lines.append(f"\tpublic static {ret_type} {method_name}({clean_params}) {body}")
+
+            rebuilt = (
+                "// [iamfish-wwise-stub]\n"
+                "using System;\n"
+                "using System.Runtime.InteropServices;\n"
+                "using UnityEngine;\n\n"
+                "internal class AkSoundEnginePINVOKE\n"
+                "{\n"
+                "\tstatic AkSoundEnginePINVOKE()\n"
+                "\t{\n"
+                "\t}\n\n"
+                f"#if {WWISE_NATIVE_GUARD}\n"
+                + "\n\n".join(native_lines)
+                + "\n#else\n"
+                + "\n\n".join(stub_lines)
+                + "\n#endif\n"
+                "}\n"
+            )
+            if write_text_if_changed(pinvoke_path, rebuilt):
+                modified.append("IAF.Wwise/AkSoundEnginePINVOKE.cs")
+
+    # 2. AkSoundEngine.cs: IntPtr.Zero guards for string marshaling and array buffers
+    ak_se_path = wwise_dir / "AkSoundEngine.cs"
+    if ak_se_path.is_file():
+        ak_reps: list[tuple[str, str]] = [
+            (
+                "\tpublic static string StringFromIntPtrString(IntPtr ptr)\n"
+                "\t{\n"
+                "\t\treturn Marshal.PtrToStringAnsi(ptr);\n"
+                "\t}\n",
+                "\tpublic static string StringFromIntPtrString(IntPtr ptr)\n"
+                "\t{\n"
+                "\t\tif (ptr == IntPtr.Zero)\n"
+                "\t\t{\n"
+                "\t\t\treturn string.Empty;\n"
+                "\t\t}\n"
+                "\t\treturn Marshal.PtrToStringAnsi(ptr) ?? string.Empty;\n"
+                "\t}\n",
+            ),
+            (
+                "\tpublic static string StringFromIntPtrWString(IntPtr ptr)\n"
+                "\t{\n"
+                "\t\treturn Marshal.PtrToStringUni(ptr);\n"
+                "\t}\n",
+                "\tpublic static string StringFromIntPtrWString(IntPtr ptr)\n"
+                "\t{\n"
+                "\t\tif (ptr == IntPtr.Zero)\n"
+                "\t\t{\n"
+                "\t\t\treturn string.Empty;\n"
+                "\t\t}\n"
+                "\t\treturn Marshal.PtrToStringUni(ptr) ?? string.Empty;\n"
+                "\t}\n",
+            ),
+            (
+                "\tpublic static AKRESULT SetObjectPosition(GameObject gameObject, Transform transform)\n"
+                "\t{\n"
+                "\t\treturn (AKRESULT)AkSoundEnginePINVOKE.CSharp_SetObjectPosition(GetAkGameObjectID(gameObject), transform.position, transform.forward, transform.up);\n"
+                "\t}\n",
+                "\tpublic static AKRESULT SetObjectPosition(GameObject gameObject, Transform transform)\n"
+                "\t{\n"
+                "\t\tif (transform == null)\n"
+                "\t\t{\n"
+                "\t\t\treturn AKRESULT.AK_InvalidParameter;\n"
+                "\t\t}\n"
+                "\t\treturn (AKRESULT)AkSoundEnginePINVOKE.CSharp_SetObjectPosition(GetAkGameObjectID(gameObject), transform.position, transform.forward, transform.up);\n"
+                "\t}\n",
+            ),
+        ]
+        if fix_text_replacements(ak_se_path, ak_reps):
+            modified.append("IAF.Wwise/AkSoundEngine.cs")
+
+    # 3. AkWwiseInitializationSettings.cs: quiet one-time Linux stub guard
+    init_settings_path = wwise_dir / "AkWwiseInitializationSettings.cs"
+    if init_settings_path.is_file():
+        init_txt = init_settings_path.read_text(encoding="utf-8", errors="replace")
+        # Normalize any prior guard before applying cleanly
+        if "// [iamfish-wwise-init-guard]" not in init_txt:
+            init_reps: list[tuple[str, str]] = [
+                (
+                    "\tprivate static AkBasePlatformSettings m_ActivePlatformSettings = null;\n",
+                    "\tprivate static AkBasePlatformSettings m_ActivePlatformSettings = null;\n\n"
+                    "\t// [iamfish-wwise-init-guard]\n"
+                    f"#if !({WWISE_NATIVE_GUARD})\n"
+                    "\tprivate static bool s_LoggedStubWarning;\n"
+                    "#endif\n",
+                ),
+                (
+                    "\tpublic static bool InitializeSoundEngine()\n"
+                    "\t{\n",
+                    "\tpublic static bool InitializeSoundEngine()\n"
+                    "\t{\n"
+                    f"#if !({WWISE_NATIVE_GUARD})\n"
+                    "\t\tif (!s_LoggedStubWarning)\n"
+                    "\t\t{\n"
+                    "\t\t\ts_LoggedStubWarning = true;\n"
+                    "\t\t\tDebug.Log(\"WwiseUnity: Native AkSoundEngine library unavailable on this platform; running with managed audio stub.\");\n"
+                    "\t\t}\n"
+                    "\t\treturn false;\n"
+                    "#else\n",
+                ),
+                (
+                    "\t\tAkBankManager.LoadInitBank();\n"
+                    "\t\treturn true;\n"
+                    "\t}\n",
+                    "\t\tAkBankManager.LoadInitBank();\n"
+                    "\t\treturn true;\n"
+                    "#endif\n"
+                    "\t}\n",
+                ),
+                (
+                    "\tpublic static bool ResetSoundEngine(bool isPlaying)\n"
+                    "\t{\n",
+                    "\tpublic static bool ResetSoundEngine(bool isPlaying)\n"
+                    "\t{\n"
+                    f"#if !({WWISE_NATIVE_GUARD})\n"
+                    "\t\treturn false;\n"
+                    "#else\n",
+                ),
+                (
+                    "\t\tAkCallbackManager.Init(ActivePlatformSettings.CallbackManagerInitializationSettings);\n"
+                    "\t\treturn true;\n"
+                    "\t}\n",
+                    "\t\tAkCallbackManager.Init(ActivePlatformSettings.CallbackManagerInitializationSettings);\n"
+                    "\t\treturn true;\n"
+                    "#endif\n"
+                    "\t}\n",
+                ),
+                (
+                    "\tpublic static void TerminateSoundEngine()\n"
+                    "\t{\n",
+                    "\tpublic static void TerminateSoundEngine()\n"
+                    "\t{\n"
+                    f"#if !({WWISE_NATIVE_GUARD})\n"
+                    "\t\treturn;\n"
+                    "#else\n",
+                ),
+                (
+                    "\t\tAkBankManager.Reset();\n"
+                    "\t}\n",
+                    "\t\tAkBankManager.Reset();\n"
+                    "#endif\n"
+                    "\t}\n",
+                ),
+            ]
+            if fix_text_replacements(init_settings_path, init_reps):
+                modified.append("IAF.Wwise/AkWwiseInitializationSettings.cs")
+
+    return modified
+
+
 def wrap_file_with_guard(path: Path, directive: str, marker: str) -> bool:
     """Wrap an entire `.cs` file inside `#if <directive> ... #endif` idempotently."""
     text = path.read_text(encoding="utf-8", errors="replace")
     if marker in text:
-        return False
+        updated = text.replace(f"#if {OLD_STEAMWORKS_GUARD}\n", f"#if {directive}\n")
+        return write_text_if_changed(path, updated)
     wrapped = f"// {marker}\n#if {directive}\n{text.rstrip()}\n#endif\n"
     return write_text_if_changed(path, wrapped)
 
@@ -1594,8 +2622,9 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
     """Apply clean, idempotent PC-only shims and portability `#if` guards."""
     modified: list[str] = []
     ac_dir = scripts_dir / "Assembly-CSharp"
+    project_root = scripts_dir.parent.parent
 
-    # 1. LocalPlatform.cs + FallbackGraphicsSettings.cs
+    # 1. LocalPlatform.cs + FallbackGraphicsSettings.cs + Linux build/smoke helpers
     changed_lp, _ = ensure_cs_with_meta(ac_dir / "LocalPlatform.cs", LOCAL_PLATFORM_CS)
     if changed_lp:
         modified.append("Assembly-CSharp/LocalPlatform.cs")
@@ -1604,19 +2633,36 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
     )
     if changed_fg:
         modified.append("Assembly-CSharp/FallbackGraphicsSettings.cs")
+    if ensure_folder_meta(project_root / "Assets" / "Editor", seed="Assets/Editor"):
+        modified.append("Assets/Editor.meta")
+    changed_build, _ = ensure_cs_with_meta(
+        project_root / "Assets" / "Editor" / "IamFishLinuxBuild.cs", IAMFISH_LINUX_BUILD_CS
+    )
+    if changed_build:
+        modified.append("Assets/Editor/IamFishLinuxBuild.cs")
+    changed_smoke, _ = ensure_cs_with_meta(
+        ac_dir / "IAmFish" / "Core" / "Bootstrap" / "LinuxSmokeTestRunner.cs",
+        LINUX_SMOKE_TEST_RUNNER_CS,
+    )
+    if changed_smoke:
+        modified.append("Assembly-CSharp/IAmFish/Core/Bootstrap/LinuxSmokeTestRunner.cs")
 
     # 2. PlatformService.cs
     if fix_text_replacements(
         ac_dir / "PlatformService.cs",
         [
             (
+                f"#if {OLD_STEAMWORKS_GUARD}\n",
+                f"#if {STEAMWORKS_GUARD}\n",
+            ),
+            (
                 "\t\t_platform = new SteamPlatform();\n",
-                "#if !DISABLESTEAMWORKS && (UNITY_STANDALONE || STEAMWORKS_NET)\n"
+                f"#if {STEAMWORKS_GUARD}\n"
                 "\t\t_platform = new SteamPlatform();\n"
                 "#else\n"
                 "\t\t_platform = new LocalPlatform();\n"
                 "#endif\n",
-            )
+            ),
         ],
     ):
         modified.append("Assembly-CSharp/PlatformService.cs")
@@ -1626,8 +2672,12 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
         ac_dir / "IAmFish" / "Core" / "Bootstrap" / "Bootstrap.cs",
         [
             (
+                f"#if {OLD_STEAMWORKS_GUARD}\n",
+                f"#if {STEAMWORKS_GUARD}\n",
+            ),
+            (
                 "using Steamworks;\n",
-                "#if !DISABLESTEAMWORKS && (UNITY_STANDALONE || STEAMWORKS_NET)\n"
+                f"#if {STEAMWORKS_GUARD}\n"
                 "using Steamworks;\n"
                 "#endif\n",
             ),
@@ -1636,7 +2686,7 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
                 "\t\t\t{\n"
                 "\t\t\t\tcurrentGameLanguage = SteamApps.GetCurrentGameLanguage();\n"
                 "\t\t\t}\n",
-                "#if !DISABLESTEAMWORKS && (UNITY_STANDALONE || STEAMWORKS_NET)\n"
+                f"#if {STEAMWORKS_GUARD}\n"
                 "\t\t\tif (SteamManager.Initialized)\n"
                 "\t\t\t{\n"
                 "\t\t\t\tcurrentGameLanguage = SteamApps.GetCurrentGameLanguage();\n"
@@ -1653,7 +2703,7 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
     if "// [iamfish-steam-guard]" not in sm_txt:
         sm_wrapped = (
             "// [iamfish-steam-guard]\n"
-            "#if !DISABLESTEAMWORKS && (UNITY_STANDALONE || STEAMWORKS_NET)\n"
+            f"#if {STEAMWORKS_GUARD}\n"
             f"{sm_txt.rstrip()}\n"
             "#else\n"
             "using System;\n"
@@ -1672,6 +2722,10 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
         )
         if write_text_if_changed(sm_path, sm_wrapped):
             modified.append("Assembly-CSharp/SteamManager.cs")
+    elif f"#if {OLD_STEAMWORKS_GUARD}\n" in sm_txt:
+        sm_upgraded = sm_txt.replace(f"#if {OLD_STEAMWORKS_GUARD}\n", f"#if {STEAMWORKS_GUARD}\n")
+        if write_text_if_changed(sm_path, sm_upgraded):
+            modified.append("Assembly-CSharp/SteamManager.cs")
 
     # 5. SteamPlatform.cs
     sp_path = ac_dir / "SteamPlatform.cs"
@@ -1679,7 +2733,7 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
     if "// [iamfish-steam-guard]" not in sp_txt:
         sp_wrapped = (
             "// [iamfish-steam-guard]\n"
-            "#if !DISABLESTEAMWORKS && (UNITY_STANDALONE || STEAMWORKS_NET)\n"
+            f"#if {STEAMWORKS_GUARD}\n"
             f"{sp_txt.rstrip()}\n"
             "#else\n"
             "public class SteamPlatform : LocalPlatform\n"
@@ -1689,6 +2743,10 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
         )
         if write_text_if_changed(sp_path, sp_wrapped):
             modified.append("Assembly-CSharp/SteamPlatform.cs")
+    elif f"#if {OLD_STEAMWORKS_GUARD}\n" in sp_txt:
+        sp_upgraded = sp_txt.replace(f"#if {OLD_STEAMWORKS_GUARD}\n", f"#if {STEAMWORKS_GUARD}\n")
+        if write_text_if_changed(sp_path, sp_upgraded):
+            modified.append("Assembly-CSharp/SteamPlatform.cs")
 
     # 6. IAF.Plugins/Steamworks/*.cs
     sw_dir = scripts_dir / "IAF.Plugins" / "Steamworks"
@@ -1697,7 +2755,7 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
         for cs in sorted(sw_dir.rglob("*.cs")):
             if wrap_file_with_guard(
                 cs,
-                "!DISABLESTEAMWORKS && (UNITY_STANDALONE || STEAMWORKS_NET)",
+                STEAMWORKS_GUARD,
                 "[iamfish-steam-guard]",
             ):
                 sw_count += 1
@@ -1952,8 +3010,1208 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
     ):
         modified.append("IAF.Wwise/AkBasePathGetter.cs")
 
+    # 13. IAF.Wwise Linux managed stub & IntPtr.Zero guards
+    modified.extend(stub_wwise_for_linux(scripts_dir))
+
+    # 14. Null-safety guards (EventSystem.current)
+    pis_path = ac_dir / "IAmFish" / "Core" / "Services" / "PlayerInputService.cs"
+    if fix_text_replacements(
+        pis_path,
+        [
+            (
+                "\t\t\t\tEventSystem.current.SetSelectedGameObject(null);\n",
+                "\t\t\t\tif (EventSystem.current != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tEventSystem.current.SetSelectedGameObject(null);\n"
+                "\t\t\t\t}\n",
+            ),
+            (
+                "\t\t\tif (CurrentControllerType != ControllerGeneralization.MouseKeyboard)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tEventSystem.current.SetSelectedGameObject(selectable);\n"
+                "\t\t\t}\n",
+                "\t\t\tif (CurrentControllerType != ControllerGeneralization.MouseKeyboard && EventSystem.current != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tEventSystem.current.SetSelectedGameObject(selectable);\n"
+                "\t\t\t}\n",
+            ),
+            (
+                "\t\tpublic void SetCurrentSelectableGameobjectForScene()\n"
+                "\t\t{\n"
+                "\t\t\tSetCurrentSelectableGameobjectForScene(EventSystem.current.currentSelectedGameObject);\n"
+                "\t\t}\n",
+                "\t\tpublic void SetCurrentSelectableGameobjectForScene()\n"
+                "\t\t{\n"
+                "\t\t\tSetCurrentSelectableGameobjectForScene(EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null);\n"
+                "\t\t}\n",
+            ),
+            (
+                "\t\t\tif (string.IsNullOrEmpty(key) || !_defaultSelectableForPanel.ContainsKey(key))\n"
+                "\t\t\t{\n"
+                "\t\t\t\tDebug.Log(\"Resetting selection to default \" + _defaultSelectable);\n"
+                "\t\t\t\tEventSystem.current.SetSelectedGameObject(_defaultSelectable);\n"
+                "\t\t\t}\n"
+                "\t\t\telse\n"
+                "\t\t\t{\n"
+                "\t\t\t\tDebug.Log(\"Resetting selection to \" + _defaultSelectableForPanel[key].name);\n"
+                "\t\t\t\tEventSystem.current.SetSelectedGameObject(_defaultSelectableForPanel[key]);\n"
+                "\t\t\t}\n",
+                "\t\t\tif (string.IsNullOrEmpty(key) || !_defaultSelectableForPanel.ContainsKey(key))\n"
+                "\t\t\t{\n"
+                "\t\t\t\tDebug.Log(\"Resetting selection to default \" + _defaultSelectable);\n"
+                "\t\t\t\tif (EventSystem.current != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tEventSystem.current.SetSelectedGameObject(_defaultSelectable);\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n"
+                "\t\t\telse\n"
+                "\t\t\t{\n"
+                "\t\t\t\tGameObject panelSelectable = _defaultSelectableForPanel[key];\n"
+                "\t\t\t\tDebug.Log(\"Resetting selection to \" + (panelSelectable != null ? panelSelectable.name : \"null\"));\n"
+                "\t\t\t\tif (EventSystem.current != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tEventSystem.current.SetSelectedGameObject(panelSelectable);\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n",
+            ),
+        ],
+    ):
+        modified.append("Assembly-CSharp/IAmFish/Core/Services/PlayerInputService.cs")
+
+    apanel_path = ac_dir / "aPanel.cs"
+    if fix_text_replacements(
+        apanel_path,
+        [
+            (
+                "\t\tif (EventSystem.current.currentSelectedGameObject != null)\n",
+                "\t\tif (EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null)\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/aPanel.cs")
+
+    # 15. Headless Editor (-nographics / BuildPlayer) & EditMode null-safety guards
+    if fix_text_replacements(
+        ac_dir / "WaterForcesProbe.cs",
+        [
+            (
+                "\tprivate void OnEnable()\n"
+                "\t{\n"
+                "\t\tShell.Instance.WaterForcesService.AddProbe(this);\n"
+                "\t}\n\n"
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tShell.Instance.WaterForcesService.RemoveProbe(this);\n"
+                "\t}\n",
+                "\tprivate void OnEnable()\n"
+                "\t{\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.WaterForcesService != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.WaterForcesService.AddProbe(this);\n"
+                "\t\t}\n"
+                "\t}\n\n"
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.WaterForcesService != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.WaterForcesService.RemoveProbe(this);\n"
+                "\t\t}\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/WaterForcesProbe.cs")
+
+    if fix_text_replacements(
+        ac_dir / "InterpolateWaterTextures.cs",
+        [
+            (
+                "\t\tif (!Application.isPlaying && !SystemInfo.supportsComputeShaders)\n",
+                "\t\tif (!Application.isPlaying && SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)\n",
+            ),
+            (
+                "\tprivate void Awake()\n"
+                "\t{\n"
+                "\t\tCausticsTextures = (from t in Resources.LoadAll<Texture2D>(CausticsTexturesPath)\n",
+                "\tprivate void Awake()\n"
+                "\t{\n"
+                "\t\tif (!Application.isPlaying && SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)\n"
+                "\t\t{\n"
+                "\t\t\treturn;\n"
+                "\t\t}\n"
+                "\t\tCausticsTextures = (from t in Resources.LoadAll<Texture2D>(CausticsTexturesPath)\n",
+            ),
+            (
+                "\tprivate void OnDestroy()\n"
+                "\t{\n"
+                "\t\t_causticsWriteTexture.Release();\n"
+                "\t\t_normalMapWriteTexture.Release();\n"
+                "\t}\n",
+                "\tprivate void OnDestroy()\n"
+                "\t{\n"
+                "\t\tif (_causticsWriteTexture != null)\n"
+                "\t\t{\n"
+                "\t\t\t_causticsWriteTexture.Release();\n"
+                "\t\t}\n"
+                "\t\tif (_normalMapWriteTexture != null)\n"
+                "\t\t{\n"
+                "\t\t\t_normalMapWriteTexture.Release();\n"
+                "\t\t}\n"
+                "\t}\n",
+            ),
+            (
+                "\tprivate void Update()\n"
+                "\t{\n"
+                "\t\tfloat num = Time.time * TimeScale % 1f;\n",
+                "\tprivate void Update()\n"
+                "\t{\n"
+                "\t\tif (_causticsWriteTexture == null || _normalMapWriteTexture == null)\n"
+                "\t\t{\n"
+                "\t\t\treturn;\n"
+                "\t\t}\n"
+                "\t\tfloat num = Time.time * TimeScale % 1f;\n",
+            ),
+        ],
+    ):
+        modified.append("Assembly-CSharp/InterpolateWaterTextures.cs")
+
+    if fix_text_replacements(
+        scripts_dir / "IAF.Wwise" / "AkInitializer.cs",
+        [
+            (
+                "\t\tms_Instance = this;\n"
+                "\t\tObject.DontDestroyOnLoad(this);\n",
+                "\t\tms_Instance = this;\n"
+                "\t\tif (Application.isPlaying)\n"
+                "\t\t{\n"
+                "\t\t\tObject.DontDestroyOnLoad(this);\n"
+                "\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("IAF.Wwise/AkInitializer.cs")
+
+    if fix_text_replacements(
+        ac_dir / "FloatBlur.cs",
+        [
+            (
+                "\t\tif (_computeShader != null && SystemInfo.supportsComputeShaders)\n",
+                "\t\tif (_computeShader != null && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)\n",
+            ),
+            (
+                "\tpublic FloatBlur()\n"
+                "\t{\n"
+                "\t\t_computeShader = Resources.Load<ComputeShader>(\"FloatBlur\");\n"
+                "\t\t_blurKernel = _computeShader.FindKernel(\"KMain\");\n"
+                "\t}\n",
+                "\tpublic FloatBlur()\n"
+                "\t{\n"
+                "\t\t_computeShader = Resources.Load<ComputeShader>(\"FloatBlur\");\n"
+                "\t\tif (_computeShader != null && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)\n"
+                "\t\t{\n"
+                "\t\t\t_blurKernel = _computeShader.FindKernel(\"KMain\");\n"
+                "\t\t}\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/FloatBlur.cs")
+
+    if fix_text_replacements(
+        ac_dir / "VehicularWaterSim.cs",
+        [
+            (
+                "\t\tif (_cs != null && SystemInfo.supportsComputeShaders)\n",
+                "\t\tif (_cs != null && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)\n",
+            ),
+            (
+                "\t\tResetComputeBuffers(len);\n"
+                "\t\t_velKernel = _cs.FindKernel(\"VelKernel\");\n"
+                "\t\t_posKernel = _cs.FindKernel(\"PosKernel\");\n"
+                "\t\t_normKernel = _cs.FindKernel(\"NormKernel\");\n"
+                "\t\t_resetKernel = _cs.FindKernel(\"ResetKernel\");\n"
+                "\t\t_texCopyKernel = _cs.FindKernel(\"TexCopyKernel\");\n"
+                "\t\t_cs.SetTexture(_resetKernel, SpringTexId, SpringTex);\n"
+                "\t\t_cs.SetTexture(_resetKernel, SpringOutTexId, _springOutTex);\n"
+                "\t\t_cs.SetTexture(_resetKernel, NormalTexId, NormTex);\n"
+                "\t\t_cs.SetFloat(WaterHeightId, _vehicularWaterArbitrary.WaterHeight);\n"
+                "\t\t_cs.SetInt(SimResId, SpringRes);\n"
+                "\t\t_cs.SetBuffer(_resetKernel, SpringPositionsArrayId, _springPositionsBuffer);\n"
+                "\t\t_cs.SetBuffer(_resetKernel, Spring1DVelocityArrayId, _spring1DVelocityBuffer);\n"
+                "\t\t_cs.Dispatch(_resetKernel, DispatchSize, DispatchSize, 1);\n",
+                "\t\tResetComputeBuffers(len);\n"
+                "\t\tif (_cs != null && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)\n"
+                "\t\t{\n"
+                "\t\t\t_velKernel = _cs.FindKernel(\"VelKernel\");\n"
+                "\t\t\t_posKernel = _cs.FindKernel(\"PosKernel\");\n"
+                "\t\t\t_normKernel = _cs.FindKernel(\"NormKernel\");\n"
+                "\t\t\t_resetKernel = _cs.FindKernel(\"ResetKernel\");\n"
+                "\t\t\t_texCopyKernel = _cs.FindKernel(\"TexCopyKernel\");\n"
+                "\t\t\t_cs.SetTexture(_resetKernel, SpringTexId, SpringTex);\n"
+                "\t\t\t_cs.SetTexture(_resetKernel, SpringOutTexId, _springOutTex);\n"
+                "\t\t\t_cs.SetTexture(_resetKernel, NormalTexId, NormTex);\n"
+                "\t\t\t_cs.SetFloat(WaterHeightId, _vehicularWaterArbitrary.WaterHeight);\n"
+                "\t\t\t_cs.SetInt(SimResId, SpringRes);\n"
+                "\t\t\t_cs.SetBuffer(_resetKernel, SpringPositionsArrayId, _springPositionsBuffer);\n"
+                "\t\t\t_cs.SetBuffer(_resetKernel, Spring1DVelocityArrayId, _spring1DVelocityBuffer);\n"
+                "\t\t\t_cs.Dispatch(_resetKernel, DispatchSize, DispatchSize, 1);\n"
+                "\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/VehicularWaterSim.cs")
+
+    if fix_text_replacements(
+        scripts_dir
+        / "AwesomeTechnologies.VegetationStudioPro.Runtime"
+        / "AwesomeTechnologies"
+        / "VegetationSystem"
+        / "VegetationSystemPro.cs",
+        [
+            (
+                "\t\t\tif (SystemInfo.supportsComputeShaders)\n",
+                "\t\t\tif (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)\n",
+            ),
+            (
+                "\t\t\tMergeBufferShader = (ComputeShader)Resources.Load(\"MergeInstancedIndirectBuffers\");\n"
+                "\t\t\tMergeBufferKernelHandle = MergeBufferShader.FindKernel(\"MergeInstancedIndirectBuffers\");\n"
+                "\t\t\tFrusumMatrixShader = (ComputeShader)Resources.Load(\"GPUFrustumCulling\");\n"
+                "\t\t\tFrustumKernelHandle = FrusumMatrixShader.FindKernel(\"GPUFrustumCulling\");\n",
+                "\t\t\tMergeBufferShader = (ComputeShader)Resources.Load(\"MergeInstancedIndirectBuffers\");\n"
+                "\t\t\tFrusumMatrixShader = (ComputeShader)Resources.Load(\"GPUFrustumCulling\");\n"
+                "\t\t\tif (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tif (MergeBufferShader != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tMergeBufferKernelHandle = MergeBufferShader.FindKernel(\"MergeInstancedIndirectBuffers\");\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tif (FrusumMatrixShader != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tFrustumKernelHandle = FrusumMatrixShader.FindKernel(\"GPUFrustumCulling\");\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("AwesomeTechnologies.VegetationStudioPro.Runtime/VegetationSystemPro.cs")
+
+    if fix_text_replacements(
+        scripts_dir
+        / "AwesomeTechnologies.VegetationStudioPro.Runtime"
+        / "AwesomeTechnologies"
+        / "VegetationSystem"
+        / "VegetationCellSpawner.cs",
+        [
+            (
+                "\t\t\tVegetationInstanceDataPool.Dispose();\n",
+                "\t\t\tif (VegetationInstanceDataPool != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tVegetationInstanceDataPool.Dispose();\n"
+                "\t\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("AwesomeTechnologies.VegetationStudioPro.Runtime/VegetationCellSpawner.cs")
+
+    if fix_text_replacements(
+        scripts_dir / "IAF.Plugins" / "FluffyUnderware" / "Curvy" / "Generator" / "CGModule.cs",
+        [
+            (
+                "\t\tpublic List<CGModuleInputSlot> GetInputSlots(Type filterType = null)\n"
+                "\t\t{\n"
+                "\t\t\tif (filterType == null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\treturn new List<CGModuleInputSlot>(Input);\n"
+                "\t\t\t}\n",
+                "\t\tpublic List<CGModuleInputSlot> GetInputSlots(Type filterType = null)\n"
+                "\t\t{\n"
+                "\t\t\tif (Input == null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\treturn new List<CGModuleInputSlot>();\n"
+                "\t\t\t}\n"
+                "\t\t\tif (filterType == null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\treturn new List<CGModuleInputSlot>(Input);\n"
+                "\t\t\t}\n",
+            ),
+            (
+                "\t\tpublic List<CGModuleOutputSlot> GetOutputSlots(Type filterType = null)\n"
+                "\t\t{\n"
+                "\t\t\tif (filterType == null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\treturn new List<CGModuleOutputSlot>(Output);\n"
+                "\t\t\t}\n",
+                "\t\tpublic List<CGModuleOutputSlot> GetOutputSlots(Type filterType = null)\n"
+                "\t\t{\n"
+                "\t\t\tif (Output == null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\treturn new List<CGModuleOutputSlot>();\n"
+                "\t\t\t}\n"
+                "\t\t\tif (filterType == null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\treturn new List<CGModuleOutputSlot>(Output);\n"
+                "\t\t\t}\n",
+            ),
+        ],
+    ):
+        modified.append("IAF.Plugins/FluffyUnderware/Curvy/Generator/CGModule.cs")
+
+    # Guard [ExecuteInEditMode] water/SDF components during headless -batchmode -nographics builds
+    headless_guard = (
+        "\t\tif (!Application.isPlaying && (Application.isBatchMode || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null))\n"
+        "\t\t{\n"
+        "\t\t\treturn;\n"
+        "\t\t}\n"
+    )
+    if fix_text_replacements(
+        ac_dir / "WaterMaps.cs",
+        [
+            (
+                "\tprivate void Awake()\n\t{\n\t\tif (WaterGlobals.WaterFlowMap == null)\n",
+                "\tprivate void Awake()\n\t{\n" + headless_guard + "\t\tif (WaterGlobals.WaterFlowMap == null)\n",
+            ),
+            (
+                "\tprivate void OnEnable()\n\t{\n\t\tif (_waterHeightmapCamera == null)\n",
+                "\tprivate void OnEnable()\n\t{\n" + headless_guard + "\t\tif (_waterHeightmapCamera == null)\n",
+            ),
+            (
+                "\tprivate void LateUpdate()\n\t{\n\t\tSetShaderGlobals();\n",
+                "\tprivate void LateUpdate()\n\t{\n" + headless_guard + "\t\tSetShaderGlobals();\n",
+            ),
+        ],
+    ):
+        modified.append("Assembly-CSharp/WaterMaps.cs")
+
+    headless_guard_fq = (
+        "\t\tif (!Application.isPlaying && (Application.isBatchMode || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null))\n"
+        "\t\t{\n"
+        "\t\t\treturn;\n"
+        "\t\t}\n"
+    )
+    if fix_text_replacements(
+        ac_dir / "VehicularWaterArbitrary.cs",
+        [
+            (
+                "\tprivate void OnEnable()\n\t{\n\t\tif (WaterSim == null)\n",
+                "\tprivate void OnEnable()\n\t{\n" + headless_guard_fq + "\t\tif (WaterSim == null)\n",
+            ),
+            (
+                "\t\tif (!_fluidVolumeRenderer)\n"
+                "\t\t{\n"
+                "\t\t\tDebug.LogError($\"No renderer assigned to {this}, aborting\");\n"
+                "\t\t\tbase.enabled = false;\n"
+                "\t\t}\n",
+                "\t\tif (!_fluidVolumeRenderer)\n"
+                "\t\t{\n"
+                "\t\t\tDebug.LogError($\"No renderer assigned to {this}, aborting\");\n"
+                "\t\t\tbase.enabled = false;\n"
+                "\t\t\treturn;\n"
+                "\t\t}\n",
+            ),
+            (
+                "\t\tif (Application.isPlaying)\n"
+                "\t\t{\n"
+                "\t\t\t_currentCamera = ((Shell.Instance != null) ? Shell.Instance.CameraService.ActiveCamera : Camera.main);\n"
+                "\t\t\tbool flag = (_vehicleRigidbody.position - _currentCamera.transform.position).sqrMagnitude > _camPauseDistance * _camPauseDistance && !_hasPlayerFishInside;\n"
+                "\t\t\t_pauseTimer = (flag ? 0.1f : _pauseTimer);\n"
+                "\t\t\tif (!flag)\n"
+                "\t\t\t{\n"
+                "\t\t\t\t_completedPauseUpdate = false;\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+                "\t\tif (Application.isPlaying)\n"
+                "\t\t{\n"
+                "\t\t\t_currentCamera = ((Shell.Instance != null && Shell.Instance.CameraService != null) ? Shell.Instance.CameraService.ActiveCamera : Camera.main);\n"
+                "\t\t\tif (_currentCamera != null && _vehicleRigidbody != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tbool flag = (_vehicleRigidbody.position - _currentCamera.transform.position).sqrMagnitude > _camPauseDistance * _camPauseDistance && !_hasPlayerFishInside;\n"
+                "\t\t\t\t_pauseTimer = (flag ? 0.1f : _pauseTimer);\n"
+                "\t\t\t\tif (!flag)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_completedPauseUpdate = false;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+            ),
+            (
+                "\t\tif (_hasRegisteredCallBack && Shell.Instance.LevelService.HasFishManager)\n"
+                "\t\t{\n"
+                "\t\t\tFishManager fishManager = Shell.Instance.LevelService.FishManager;\n"
+                "\t\t\tfishManager.ActiveFishChanged = (FishManager.ActiveFishChangedDelegate)Delegate.Remove(fishManager.ActiveFishChanged, new FishManager.ActiveFishChangedDelegate(PlayerFishCheck));\n"
+                "\t\t}\n"
+                "\t\tif (Application.isPlaying)\n"
+                "\t\t{\n"
+                "\t\t\t_fluidVolumeRenderer.materials = _fluidVolumeInsideMaterials;\n"
+                "\t\t}\n",
+                "\t\tif (_hasRegisteredCallBack && Shell.Instance != null && Shell.Instance.LevelService != null && Shell.Instance.LevelService.HasFishManager && Shell.Instance.LevelService.FishManager != null)\n"
+                "\t\t{\n"
+                "\t\t\tFishManager fishManager = Shell.Instance.LevelService.FishManager;\n"
+                "\t\t\tfishManager.ActiveFishChanged = (FishManager.ActiveFishChangedDelegate)Delegate.Remove(fishManager.ActiveFishChanged, new FishManager.ActiveFishChangedDelegate(PlayerFishCheck));\n"
+                "\t\t\t_hasRegisteredCallBack = false;\n"
+                "\t\t}\n"
+                "\t\telse\n"
+                "\t\t{\n"
+                "\t\t\t_hasRegisteredCallBack = false;\n"
+                "\t\t}\n"
+                "\t\tif (Application.isPlaying && _fluidVolumeRenderer != null && _fluidVolumeInsideMaterials != null && _fluidVolumeInsideMaterials.Length > 0)\n"
+                "\t\t{\n"
+                "\t\t\tbool hasNullMaterial = false;\n"
+                "\t\t\tfor (int i = 0; i < _fluidVolumeInsideMaterials.Length; i++)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tif (_fluidVolumeInsideMaterials[i] == null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\thasNullMaterial = true;\n"
+                "\t\t\t\t\tbreak;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n"
+                "\t\t\tif (!hasNullMaterial)\n"
+                "\t\t\t{\n"
+                "\t\t\t\t_fluidVolumeRenderer.materials = _fluidVolumeInsideMaterials;\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+            ),
+            (
+                "\tprivate void UpdateRenderer()\n"
+                "\t{\n"
+                "\t\tif (Application.isPlaying && _fluidVolumeOutsideMat != null)\n"
+                "\t\t{\n"
+                "\t\t\tCamera camera = ((Shell.Instance != null) ? Shell.Instance.CameraService.ActiveCamera : Camera.main);\n"
+                "\t\t\tif (camera != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tTransform transform = camera.transform;\n"
+                "\t\t\t\tVector3 wsPoint = transform.position + transform.forward * camera.nearClipPlane;\n"
+                "\t\t\t\tbool flag = MeshVolume.IsWsPointInVolume(wsPoint);\n"
+                "\t\t\t\tif (flag)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_fluidVolumeRenderer.materials = _fluidVolumeInsideMaterials;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\telse\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_fluidVolumeRenderer.materials = _fluidVolumeOutsideMaterials;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tif ((bool)_densityVolume)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_densityVolume.enabled = flag;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t\t_fluidVolumeRenderer.GetPropertyBlock(_materialPropertyBlock);\n"
+                "\t\tVehicularWaterSim waterSim = WaterSim;\n"
+                "\t\t_materialPropertyBlock.SetTexture(WaterHeightId, waterSim.SpringTex);\n"
+                "\t\t_materialPropertyBlock.SetTexture(WaterNormalsId, waterSim.NormTex);\n"
+                "\t\t_materialPropertyBlock.SetVector(FluidExtentsId, _fluidBounds.extents);\n"
+                "\t\t_materialPropertyBlock.SetVector(FluidBoundsOffsetId, _vehicleBoundsData.PositionOffset);\n"
+                "\t\t_materialPropertyBlock.SetColor(FluidColorId, _fluidColor);\n"
+                "\t\t_fluidVolumeRenderer.SetPropertyBlock(_materialPropertyBlock);\n"
+                "\t\t_fluidSurfaceRenderer.SetPropertyBlock(_materialPropertyBlock);\n",
+                "\tprivate static bool AreMaterialsValid(Material[] materials)\n"
+                "\t{\n"
+                "\t\tif (materials == null || materials.Length == 0)\n"
+                "\t\t{\n"
+                "\t\t\treturn false;\n"
+                "\t\t}\n"
+                "\t\tfor (int i = 0; i < materials.Length; i++)\n"
+                "\t\t{\n"
+                "\t\t\tif (materials[i] == null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\treturn false;\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t\treturn true;\n"
+                "\t}\n\n"
+                "\tprivate void UpdateRenderer()\n"
+                "\t{\n"
+                "\t\tif (Application.isPlaying && _fluidVolumeOutsideMat != null && _fluidVolumeRenderer != null && MeshVolume != null)\n"
+                "\t\t{\n"
+                "\t\t\tCamera camera = ((Shell.Instance != null && Shell.Instance.CameraService != null) ? Shell.Instance.CameraService.ActiveCamera : Camera.main);\n"
+                "\t\t\tif (camera != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tTransform transform = camera.transform;\n"
+                "\t\t\t\tVector3 wsPoint = transform.position + transform.forward * camera.nearClipPlane;\n"
+                "\t\t\t\tbool flag = MeshVolume.IsWsPointInVolume(wsPoint);\n"
+                "\t\t\t\tif (flag)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tif (AreMaterialsValid(_fluidVolumeInsideMaterials))\n"
+                "\t\t\t\t\t{\n"
+                "\t\t\t\t\t\t_fluidVolumeRenderer.materials = _fluidVolumeInsideMaterials;\n"
+                "\t\t\t\t\t}\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\telse\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tif (AreMaterialsValid(_fluidVolumeOutsideMaterials))\n"
+                "\t\t\t\t\t{\n"
+                "\t\t\t\t\t\t_fluidVolumeRenderer.materials = _fluidVolumeOutsideMaterials;\n"
+                "\t\t\t\t\t}\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tif ((bool)_densityVolume)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_densityVolume.enabled = flag;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t\tVehicularWaterSim waterSim = WaterSim;\n"
+                "\t\tif (_fluidVolumeRenderer == null || _fluidSurfaceRenderer == null || _materialPropertyBlock == null || waterSim == null)\n"
+                "\t\t{\n"
+                "\t\t\treturn;\n"
+                "\t\t}\n"
+                "\t\t_fluidVolumeRenderer.GetPropertyBlock(_materialPropertyBlock);\n"
+                "\t\t_materialPropertyBlock.SetTexture(WaterHeightId, waterSim.SpringTex);\n"
+                "\t\t_materialPropertyBlock.SetTexture(WaterNormalsId, waterSim.NormTex);\n"
+                "\t\t_materialPropertyBlock.SetVector(FluidExtentsId, _fluidBounds.extents);\n"
+                "\t\t_materialPropertyBlock.SetVector(FluidBoundsOffsetId, _vehicleBoundsData.PositionOffset);\n"
+                "\t\t_materialPropertyBlock.SetColor(FluidColorId, _fluidColor);\n"
+                "\t\t_fluidVolumeRenderer.SetPropertyBlock(_materialPropertyBlock);\n"
+                "\t\t_fluidSurfaceRenderer.SetPropertyBlock(_materialPropertyBlock);\n",
+            ),
+            (
+                "\t\tif (_fluidVolumeRenderer == null || _fluidSurfaceRenderer == null || _materialPropertyBlock == null || waterSim == null || _vehicleBoundsData == null)\n",
+                "\t\tif (_fluidVolumeRenderer == null || _fluidSurfaceRenderer == null || _materialPropertyBlock == null || waterSim == null)\n",
+            ),
+        ],
+    ):
+        modified.append("Assembly-CSharp/VehicularWaterArbitrary.cs")
+
+    curvy_destroy_re = re.compile(
+        r"(\t\tpublic void Destroy\(CGModule cgModule, Component obj, string context, bool kill\)\n"
+        r"\t\t\{\n)"
+        r".*?"
+        r"(\n\t\t\}\n)",
+        re.DOTALL,
+    )
+    curvy_destroy_replacement = (
+        r"\1"
+        "\t\t\tif (obj != null)\n"
+        "\t\t\t{\n"
+        "\t\t\t\tif (Application.isPlaying)\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tObject.Destroy(obj.gameObject);\n"
+        "\t\t\t\t}\n"
+        "\t\t\t\telse\n"
+        "\t\t\t\t{\n"
+        "\t\t\t\t\tObject.DestroyImmediate(obj.gameObject);\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}"
+        r"\2"
+    )
+    for curvy_loader in ("CGShapeResourceLoader.cs", "CGSplineResourceLoader.cs"):
+        loader_path = scripts_dir / "IAF.Plugins" / "FluffyUnderware" / "Curvy" / "Generator" / curvy_loader
+        if loader_path.is_file():
+            raw_loader = loader_path.read_text(encoding="utf-8", errors="replace")
+            fixed_loader = curvy_destroy_re.sub(curvy_destroy_replacement, raw_loader, count=1)
+            if write_text_if_changed(loader_path, fixed_loader):
+                modified.append(f"IAF.Plugins/FluffyUnderware/Curvy/Generator/{curvy_loader}")
+
+    water_shader = project_root / "Assets" / "Shader" / "IamFish_Water_Arbitrary Water.shader"
+    if water_shader.is_file() and fix_text_replacements(
+        water_shader,
+        [
+            (
+                '\t\t[NoScaleOffset] _AnimatedRefractionNormals ("Animated Refraction Map", 2D) = "bump" {}\n'
+                '\t\t[NoScaleOffset] _AnimatedRefractionNormals ("Animated Refraction Map", 2D) = "bump" {}\n',
+                '\t\t[NoScaleOffset] _AnimatedRefractionNormals ("Animated Refraction Map", 2D) = "bump" {}\n',
+            )
+        ],
+    ):
+        modified.append("Assets/Shader/IamFish_Water_Arbitrary Water.shader")
+
+    drink_ctrl = project_root / "Assets" / "AnimatorController" / "AntagonistDrinkFish.controller"
+    if drink_ctrl.is_file() and fix_text_replacements(
+        drink_ctrl,
+        [
+            (
+                "  m_Conditions:\n"
+                "  - m_ConditionMode: 2\n"
+                "    m_ConditionEvent: Drink\n"
+                "    m_EventTreshold: 0\n"
+                "  m_DstStateMachine: {fileID: 0}\n"
+                "  m_DstState: {fileID: 1102099118695303065}\n",
+                "  m_Conditions: []\n"
+                "  m_DstStateMachine: {fileID: 0}\n"
+                "  m_DstState: {fileID: 1102099118695303065}\n",
+            )
+        ],
+    ):
+        modified.append("Assets/AnimatorController/AntagonistDrinkFish.controller")
+
+    if fix_text_replacements(
+        ac_dir / "IAmFish" / "GameplayObjects" / "FireFishAlongPath.cs",
+        [
+            (
+                "\t\tprivate void Awake()\n"
+                "\t\t{\n"
+                "\t\t\t_fishController = _fish.GetComponent<FishController>();\n"
+                "\t\t}\n",
+                "\t\tprivate void Awake()\n"
+                "\t\t{\n"
+                "\t\t\tif (_fish != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\t_fishController = _fish.GetComponent<FishController>();\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+            ),
+            (
+                "\t\tpublic void FireFish()\n"
+                "\t\t{\n"
+                "\t\t\tif (!(_coolDown > 0f) && (_isAllowedInWater || !_fishController.InWater))\n"
+                "\t\t\t{\n"
+                "\t\t\t\tif (_disableFishMovementTime > 0f)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_fishController.DisableControlFor(_disableFishMovementTime);\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tif (_disableFishAbility && _fishController != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_fishController.ForceDisableAbility();\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\t_coolDown = 1f;\n"
+                "\t\t\t\tStartCoroutine(DelayedFire());\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+                "\t\tpublic void FireFish()\n"
+                "\t\t{\n"
+                "\t\t\tif (!(_coolDown > 0f) && (_isAllowedInWater || (_fishController != null && !_fishController.InWater)))\n"
+                "\t\t\t{\n"
+                "\t\t\t\tif (_disableFishMovementTime > 0f && _fishController != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_fishController.DisableControlFor(_disableFishMovementTime);\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tif (_disableFishAbility && _fishController != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_fishController.ForceDisableAbility();\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tif (_fish != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_coolDown = 1f;\n"
+                "\t\t\t\t\tStartCoroutine(DelayedFire());\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+            ),
+        ],
+    ):
+        modified.append("Assembly-CSharp/IAmFish/GameplayObjects/FireFishAlongPath.cs")
+
+    if fix_text_replacements(
+        ac_dir / "CarVisualsUpdater.cs",
+        [
+            (
+                "\tprivate void OnDestroy()\n"
+                "\t{\n"
+                "\t\tforeach (CarVisuals carVisuals in _carVisualsList)\n"
+                "\t\t{\n"
+                "\t\t\tUnityEngine.Object.Destroy(carVisuals);\n"
+                "\t\t}\n"
+                "\t\t_carVisualsList.Clear();\n"
+                "\t}\n\n"
+                "\tprivate void Update()\n"
+                "\t{\n"
+                "\t\t_camera = Shell.Instance.CameraService.ActiveCamera;\n"
+                "\t\tforeach (CarVisuals carVisuals in _carVisualsList)\n"
+                "\t\t{\n"
+                "\t\t\tif (carVisuals.isActiveAndEnabled)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tDoUpdate(carVisuals);\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t}\n",
+                "\tprivate void OnDestroy()\n"
+                "\t{\n"
+                "\t\tforeach (CarVisuals carVisuals in new List<CarVisuals>(_carVisualsList))\n"
+                "\t\t{\n"
+                "\t\t\tif (carVisuals != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tUnityEngine.Object.Destroy(carVisuals);\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t\t_carVisualsList.Clear();\n"
+                "\t}\n\n"
+                "\tprivate void Update()\n"
+                "\t{\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.CameraService != null)\n"
+                "\t\t{\n"
+                "\t\t\t_camera = Shell.Instance.CameraService.ActiveCamera;\n"
+                "\t\t}\n"
+                "\t\tforeach (CarVisuals carVisuals in new List<CarVisuals>(_carVisualsList))\n"
+                "\t\t{\n"
+                "\t\t\tif (carVisuals != null && carVisuals.isActiveAndEnabled)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tDoUpdate(carVisuals);\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/CarVisualsUpdater.cs")
+
+    if fix_text_replacements(
+        ac_dir / "BirdThreatArea.cs",
+        [
+            (
+                "\tprivate void OnDestroy()\n"
+                "\t{\n"
+                "\t\tShell.Instance.LevelService.CheckpointSystem.OnCheckPointSkipped -= OnCheckPointSkip;\n"
+                "\t}\n",
+                "\tprivate void OnDestroy()\n"
+                "\t{\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.LevelService != null && Shell.Instance.LevelService.CheckpointSystem != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.LevelService.CheckpointSystem.OnCheckPointSkipped -= OnCheckPointSkip;\n"
+                "\t\t}\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/BirdThreatArea.cs")
+
+    if fix_text_replacements(
+        ac_dir / "IAmFish" / "CauseAndEffect" / "GameCauseLevelStart.cs",
+        [
+            (
+                "\t\tprivate void OnDestroy()\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.CutSceneService.OnCutSceneFinished -= CutsceneFinished;\n"
+                "\t\t\tif (Shell.Instance.LevelService.HasFishManager)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tShell.Instance.LevelService.CheckpointSystem.RestartAtBeginning -= LevelRespawnedBeforeCheckpoints;\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+                "\t\tprivate void OnDestroy()\n"
+                "\t\t{\n"
+                "\t\t\tif (Shell.Instance != null && Shell.Instance.CutSceneService != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tShell.Instance.CutSceneService.OnCutSceneFinished -= CutsceneFinished;\n"
+                "\t\t\t}\n"
+                "\t\t\tif (Shell.Instance != null && Shell.Instance.LevelService != null && Shell.Instance.LevelService.HasFishManager && Shell.Instance.LevelService.CheckpointSystem != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tShell.Instance.LevelService.CheckpointSystem.RestartAtBeginning -= LevelRespawnedBeforeCheckpoints;\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/IAmFish/CauseAndEffect/GameCauseLevelStart.cs")
+
+    if fix_text_replacements(
+        ac_dir / "IAmFish" / "Checkpoints" / "CheckpointSystem.cs",
+        [
+            (
+                "\t\tprivate void OnDestroy()\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.CutSceneService.OnCutSceneFinished -= PositionCameraCorrectly;\n"
+                "\t\t\t_levelStateSystem = null;\n"
+                "\t\t}\n",
+                "\t\tprivate void OnDestroy()\n"
+                "\t\t{\n"
+                "\t\t\tif (Shell.Instance != null && Shell.Instance.CutSceneService != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tShell.Instance.CutSceneService.OnCutSceneFinished -= PositionCameraCorrectly;\n"
+                "\t\t\t}\n"
+                "\t\t\t_levelStateSystem = null;\n"
+                "\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/IAmFish/Checkpoints/CheckpointSystem.cs")
+
+    if fix_text_replacements(
+        ac_dir / "IAmFish" / "Player" / "FishManager.cs",
+        [
+            (
+                "\t\tprivate void OnDestroy()\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.CutSceneService.Cleanup();\n"
+                "\t\t\tShell.Instance.LevelService.UnRegisterFishManager();\n"
+                "\t\t\tShell.Instance.SceneManager.SceneHasChange -= SceneHasChanged;\n"
+                "\t\t\tShell.Instance.WaterForcesService.CleanUp();\n"
+                "\t\t}\n",
+                "\t\tprivate void OnDestroy()\n"
+                "\t\t{\n"
+                "\t\t\tif (Shell.Instance != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tif (Shell.Instance.CutSceneService != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tShell.Instance.CutSceneService.Cleanup();\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tif (Shell.Instance.LevelService != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tShell.Instance.LevelService.UnRegisterFishManager();\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tif (Shell.Instance.SceneManager != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tShell.Instance.SceneManager.SceneHasChange -= SceneHasChanged;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tif (Shell.Instance.WaterForcesService != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tShell.Instance.WaterForcesService.CleanUp();\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/IAmFish/Player/FishManager.cs")
+
+    if fix_text_replacements(
+        ac_dir / "IAmFish" / "Vehicles" / "DrunkAntagonistHealth.cs",
+        [
+            (
+                "\t\tprivate void OnDestroy()\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.LevelService.CheckpointSystem.OnCheckPointSkipped -= OnCheckPointSkip;\n"
+                "\t\t}\n",
+                "\t\tprivate void OnDestroy()\n"
+                "\t\t{\n"
+                "\t\t\tif (Shell.Instance != null && Shell.Instance.LevelService != null && Shell.Instance.LevelService.CheckpointSystem != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tShell.Instance.LevelService.CheckpointSystem.OnCheckPointSkipped -= OnCheckPointSkip;\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/IAmFish/Vehicles/DrunkAntagonistHealth.cs")
+
+    if fix_text_replacements(
+        ac_dir / "CollectableObject.cs",
+        [
+            (
+                "\tprivate void OnEnable()\n"
+                "\t{\n"
+                "\t\tShell.Instance.LevelService.OnLevelComplete += MarkCollectableAsFound;\n"
+                "\t}\n\n"
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tShell.Instance.LevelService.OnLevelComplete -= MarkCollectableAsFound;\n"
+                "\t}\n",
+                "\tprivate void OnEnable()\n"
+                "\t{\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.LevelService != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.LevelService.OnLevelComplete += MarkCollectableAsFound;\n"
+                "\t\t}\n"
+                "\t}\n\n"
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.LevelService != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.LevelService.OnLevelComplete -= MarkCollectableAsFound;\n"
+                "\t\t}\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/CollectableObject.cs")
+
+    if fix_text_replacements(
+        ac_dir / "IAmFish" / "Input" / "ControllerSpecificObject.cs",
+        [
+            (
+                "\t\tprivate void OnDisable()\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.InputService.ControllerTypeChanged -= OnControllerChanged;\n"
+                "\t\t}\n",
+                "\t\tprivate void OnDisable()\n"
+                "\t\t{\n"
+                "\t\t\tif (Shell.Instance != null && Shell.Instance.InputService != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tShell.Instance.InputService.ControllerTypeChanged -= OnControllerChanged;\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/IAmFish/Input/ControllerSpecificObject.cs")
+
+    if fix_text_replacements(
+        ac_dir / "InputUiHud.cs",
+        [
+            (
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tShell.Instance.InputService.ControllerTypeChanged -= OnControllerChanged;\n"
+                "\t}\n",
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.InputService != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.InputService.ControllerTypeChanged -= OnControllerChanged;\n"
+                "\t\t}\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/InputUiHud.cs")
+
+    if fix_text_replacements(
+        ac_dir / "PauseControllerModeUI.cs",
+        [
+            (
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tShell.Instance.InputService.ControllerTypeChanged -= OnControllerChanged;\n",
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.InputService != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.InputService.ControllerTypeChanged -= OnControllerChanged;\n"
+                "\t\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/PauseControllerModeUI.cs")
+
+    if fix_text_replacements(
+        ac_dir / "TMPFontSwitcher.cs",
+        [
+            (
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tShell.Instance.LocalizationService.OnLanguageChanged -= SetFont;\n"
+                "\t}\n",
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.LocalizationService != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.LocalizationService.OnLanguageChanged -= SetFont;\n"
+                "\t\t}\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/TMPFontSwitcher.cs")
+
+    if fix_text_replacements(
+        ac_dir / "XboxLoginPanel.cs",
+        [
+            (
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\t_switchUser.onClick.RemoveAllListeners();\n"
+                "\t\tShell.Instance.PlatformService.PlatformUserChanged -= SetUserData;\n"
+                "\t\tLeanLocalization.OnLocalizationChanged -= SetUserData;\n"
+                "\t}\n",
+                "\tprivate void OnDisable()\n"
+                "\t{\n"
+                "\t\t_switchUser.onClick.RemoveAllListeners();\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.PlatformService != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.PlatformService.PlatformUserChanged -= SetUserData;\n"
+                "\t\t}\n"
+                "\t\tLeanLocalization.OnLocalizationChanged -= SetUserData;\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/XboxLoginPanel.cs")
+
+    if fix_text_replacements(
+        ac_dir / "MeshVolumeArbitrary.cs",
+        [
+            (
+                "\t\telse\n\t\t{\n\t\t\tDebug.LogError($\"Missing SDF data on {this}\");\n\t\t}\n",
+                "\t\telse if (Application.isPlaying || (!Application.isBatchMode && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null))\n\t\t{\n\t\t\tDebug.LogError($\"Missing SDF data on {this}\");\n\t\t}\n",
+            ),
+        ],
+    ):
+        modified.append("Assembly-CSharp/MeshVolumeArbitrary.cs")
+
+    if fix_text_replacements(
+        ac_dir / "FishDeath.cs",
+        [
+            (
+                "\tprivate void OnDestroy()\n"
+                "\t{\n"
+                "\t\t_fishController.ExitedWater -= OnExitedWater;\n"
+                "\t\t_fishController.EnteredWater -= OnEnteredWater;\n"
+                "\t\t_fishController.EnteredTrash -= OnExitedWater;\n"
+                "\t\t_fishController.ExitedTrash -= OnExitedTrash;\n"
+                "\t\t_fishController.RunOver -= OnFishRunOver;\n"
+                "\t\t_fishController.ExitedShallowWater -= OnExitedWater;\n"
+                "\t\t_fishController.EnteredShallowWater -= OnEnteredWater;\n"
+                "\t}\n",
+                "\tprivate void OnDestroy()\n"
+                "\t{\n"
+                "\t\tif (_fishController != null)\n"
+                "\t\t{\n"
+                "\t\t\t_fishController.ExitedWater -= OnExitedWater;\n"
+                "\t\t\t_fishController.EnteredWater -= OnEnteredWater;\n"
+                "\t\t\t_fishController.EnteredTrash -= OnExitedWater;\n"
+                "\t\t\t_fishController.ExitedTrash -= OnExitedTrash;\n"
+                "\t\t\t_fishController.RunOver -= OnFishRunOver;\n"
+                "\t\t\t_fishController.ExitedShallowWater -= OnExitedWater;\n"
+                "\t\t\t_fishController.EnteredShallowWater -= OnEnteredWater;\n"
+                "\t\t}\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/FishDeath.cs")
+
+    if fix_text_replacements(
+        ac_dir / "GameEffectTranslateTransform.cs",
+        [
+            (
+                "\tprivate void DoTranslation()\n"
+                "\t{\n"
+                "\t\tif (_targetTransformOverride.localPosition != _targetLocalPosition)\n"
+                "\t\t{\n"
+                "\t\t\t_targetTransformOverride.localPosition = Vector3.Lerp(_targetTransformOverride.localPosition, _targetLocalPosition, _lerpSpeed * Time.deltaTime);\n"
+                "\t\t}\n"
+                "\t}\n",
+                "\tprivate Transform TargetTransform => _targetTransformOverride != null ? _targetTransformOverride : base.transform;\n\n"
+                "\tprivate void DoTranslation()\n"
+                "\t{\n"
+                "\t\tTransform target = TargetTransform;\n"
+                "\t\tif (target.localPosition != _targetLocalPosition)\n"
+                "\t\t{\n"
+                "\t\t\ttarget.localPosition = Vector3.Lerp(target.localPosition, _targetLocalPosition, _lerpSpeed * Time.deltaTime);\n"
+                "\t\t}\n"
+                "\t}\n",
+            ),
+            (
+                "\tpublic override void LoadState(string data)\n"
+                "\t{\n"
+                "\t\tbase.LoadState(data);\n"
+                "\t\t_targetTransformOverride.localPosition = new Vector3(Convert.ToSingle(_levelStateData[\"localTranslateX\"]), Convert.ToSingle(_levelStateData[\"localTranslateY\"]), Convert.ToSingle(_levelStateData[\"localTranslateZ\"]));\n"
+                "\t}\n\n"
+                "\tpublic override string SaveState()\n"
+                "\t{\n"
+                "\t\tVector3 localPosition = _targetTransformOverride.localPosition;\n",
+                "\tpublic override void LoadState(string data)\n"
+                "\t{\n"
+                "\t\tbase.LoadState(data);\n"
+                "\t\tTargetTransform.localPosition = new Vector3(Convert.ToSingle(_levelStateData[\"localTranslateX\"]), Convert.ToSingle(_levelStateData[\"localTranslateY\"]), Convert.ToSingle(_levelStateData[\"localTranslateZ\"]));\n"
+                "\t}\n\n"
+                "\tpublic override string SaveState()\n"
+                "\t{\n"
+                "\t\tVector3 localPosition = TargetTransform.localPosition;\n",
+            ),
+        ],
+    ):
+        modified.append("Assembly-CSharp/GameEffectTranslateTransform.cs")
+
+    if fix_text_replacements(
+        ac_dir / "PipeCamFollowSpline.cs",
+        [
+            (
+                "\tprivate void InitializeCinemachineCamSettings()\n"
+                "\t{\n"
+                "\t\t_pipeCamVirtualCamera = _pipeCam.GetComponent<CinemachineVirtualCamera>();\n"
+                "\t\t_vCamVirtualCamera = _vCam.GetComponent<CinemachineVirtualCamera>();\n"
+                "\t\t_defaultBlendTime = _cinemachineBrain.m_DefaultBlend.m_Time;\n"
+                "\t\t_pipeCamVirtualCamera.m_Priority = _vCamVirtualCamera.m_Priority - 1;\n",
+                "\tprivate void InitializeCinemachineCamSettings()\n"
+                "\t{\n"
+                "\t\tif (_pipeCam == null || _vCam == null)\n"
+                "\t\t{\n"
+                "\t\t\treturn;\n"
+                "\t\t}\n"
+                "\t\t_pipeCamVirtualCamera = _pipeCam.GetComponent<CinemachineVirtualCamera>();\n"
+                "\t\t_vCamVirtualCamera = _vCam.GetComponent<CinemachineVirtualCamera>();\n"
+                "\t\tif (_cinemachineBrain != null)\n"
+                "\t\t{\n"
+                "\t\t\t_defaultBlendTime = _cinemachineBrain.m_DefaultBlend.m_Time;\n"
+                "\t\t}\n"
+                "\t\tif (_pipeCamVirtualCamera == null || _vCamVirtualCamera == null)\n"
+                "\t\t{\n"
+                "\t\t\treturn;\n"
+                "\t\t}\n"
+                "\t\t_pipeCamVirtualCamera.m_Priority = _vCamVirtualCamera.m_Priority - 1;\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/PipeCamFollowSpline.cs")
+
+    if fix_text_replacements(
+        ac_dir / "CutsceneReunions.cs",
+        [
+            (
+                "\tprivate void ReturnToMap(CutSceneService.PlayPoint playpoint, bool skipped)\n"
+                "\t{\n"
+                "\t\tShell.Instance.CutSceneService.OnCutSceneFinished -= ReturnToMap;\n"
+                "\t\tDebug.Log(\"CutsceneReunions Return to map\");\n"
+                "\t\tShell.Instance.SceneManager.LoadMapScreen();\n"
+                "\t}\n",
+                "\tprivate void ReturnToMap(CutSceneService.PlayPoint playpoint, bool skipped)\n"
+                "\t{\n"
+                "\t\tShell.Instance.CutSceneService.OnCutSceneFinished -= ReturnToMap;\n"
+                "\t\tif (LinuxSmokeTestRunner.IsSmokeTestActive)\n"
+                "\t\t{\n"
+                "\t\t\tDebug.Log(\"CutsceneReunions Return to map (suppressed in smoke test)\");\n"
+                "\t\t\treturn;\n"
+                "\t\t}\n"
+                "\t\tDebug.Log(\"CutsceneReunions Return to map\");\n"
+                "\t\tShell.Instance.SceneManager.LoadMapScreen();\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/CutsceneReunions.cs")
+
+    if fix_text_replacements(
+        ac_dir / "IAmFish" / "Core" / "Services" / "IAFSceneManager.cs",
+        [
+            (
+                "\t\tprivate void StartLoadingScene(Constants.SceneType sceneType, string targetSceneName)\n"
+                "\t\t{\n"
+                "\t\t\tTime.timeScale = 0f;\n",
+                "\t\tprivate void StartLoadingScene(Constants.SceneType sceneType, string targetSceneName)\n"
+                "\t\t{\n"
+                "\t\t\tif (LinuxSmokeTestRunner.IsSceneTraversalActive)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tUnityEngine.Debug.Log(\"[SmokeTest] Ignoring concurrent StartLoadingScene during smoke traversal: \" + targetSceneName);\n"
+                "\t\t\t\treturn;\n"
+                "\t\t\t}\n"
+                "\t\t\tTime.timeScale = 0f;\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/IAmFish/Core/Services/IAFSceneManager.cs")
+
     log.info(f"Platform shims and portability guards applied ({len(modified)} entries).")
     return modified
+
+
+def remediate_case_collisions(assets_dir: Path, log: LogBuffer) -> list[str]:
+    """Rename case-colliding non-meta asset files in `Assets/` while preserving `.meta` GUIDs."""
+    groups: dict[tuple[Path, str], list[Path]] = defaultdict(list)
+    for root_dir, dirnames, filenames in os.walk(assets_dir):
+        rel = Path(root_dir).relative_to(assets_dir)
+        if rel.parts and rel.parts[0] in ("Resources", "StreamingAssets"):
+            dirnames[:] = []
+            continue
+        dirnames.sort()
+        for fname in sorted(filenames):
+            if fname.endswith(".meta"):
+                continue
+            fpath = Path(root_dir) / fname
+            groups[(fpath.parent, fname.lower())].append(fpath)
+
+    renamed: list[str] = []
+    for (_, _), paths in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        if len(paths) <= 1:
+            continue
+        for idx, path in enumerate(paths[1:], start=1):
+            suffix_idx = idx
+            while True:
+                new_name = f"{path.stem}_case{suffix_idx}{path.suffix}"
+                target = path.with_name(new_name)
+                target_meta = path.with_name(f"{new_name}.meta")
+                if not target.exists() and not target_meta.exists():
+                    break
+                suffix_idx += 1
+            old_rel = str(path.relative_to(assets_dir))
+            meta = path.with_name(f"{path.name}.meta")
+            path.rename(target)
+            if meta.is_file():
+                meta.rename(target_meta)
+            renamed.append(f"{old_rel} -> {target.name}")
+
+    if renamed:
+        log.info(f"Renamed {len(renamed)} case-colliding asset files in Assets/.")
+    else:
+        log.info("Case-collision check clean (0 duplicate-case assets).")
+    return renamed
 
 
 def scan_csharp_gt8_markers(scripts_dir: Path) -> dict[str, Any]:
@@ -2015,6 +4273,871 @@ def build_assembly_dispositions(
     return entries
 
 
+IAF_FEATURE_FLAGS_CS = """using System;
+
+namespace UnityEngine.Rendering.HighDefinition
+{
+\t[GenerateHLSL(PackingRules.Exact, true, false, false, 1, false, false, false, -1)]
+\t[Flags]
+\tpublic enum IAFFeatureFlags : short
+\t{
+\t\tWaterFog = 1,
+\t\tVolumetricCaustics = 2,
+\t\tDirectSurfaceCaustics = 4,
+\t\tReflectedSurfaceCaustics = 8,
+\t\tTranslucentShadows = 0x10
+\t}
+}
+"""
+
+IAF_SHADER_IDS_CS = """namespace UnityEngine.Rendering.HighDefinition
+{
+\tpublic static class IAFShaderIds
+\t{
+\t\tpublic static readonly int _TimeParameters = Shader.PropertyToID("_TimeParameters");
+\t\tpublic static readonly int _WaterFlowMap = Shader.PropertyToID("_WaterFlowMap");
+\t\tpublic static readonly int _WaterDistanceField = Shader.PropertyToID("_WaterDistanceField");
+\t\tpublic static readonly int _AnimatedNormalMap = Shader.PropertyToID("_AnimatedNormalMap");
+\t\tpublic static readonly int _RealtimeWaterHeightMap = Shader.PropertyToID("_RealtimeWaterHeightMap");
+\t\tpublic static readonly int _WorldPosToMapUV = Shader.PropertyToID("_WorldPosToMapUV");
+\t\tpublic static readonly int _MaxWaterAbsorptionDistance = Shader.PropertyToID("_MaxWaterAbsorptionDistance");
+\t\tpublic static readonly int _WaterAbsorptionIntensity = Shader.PropertyToID("_WaterAbsorptionIntensity");
+\t\tpublic static readonly int _WaterAbsorptionFadeStartDistance = Shader.PropertyToID("_WaterAbsorptionFadeStartDistance");
+\t\tpublic static readonly int _WaterAbsorptionFadePower = Shader.PropertyToID("_WaterAbsorptionFadePower");
+\t\tpublic static readonly int _WaterFlowMapMin = Shader.PropertyToID("_WaterFlowMapMin");
+\t\tpublic static readonly int _WaterFlowMapMax = Shader.PropertyToID("_WaterFlowMapMax");
+\t\tpublic static readonly int _WaterDistanceFieldMin = Shader.PropertyToID("_WaterDistanceFieldMin");
+\t\tpublic static readonly int _WaterDistanceFieldMax = Shader.PropertyToID("_WaterDistanceFieldMax");
+\t\tpublic static readonly int _WaterAbsorptionRamp = Shader.PropertyToID("_WaterAbsorptionRamp");
+\t\tpublic static readonly int _WaterRadianceRamp = Shader.PropertyToID("_WaterRadianceRamp");
+\t\tpublic static readonly int _TranslucentShadowAlpha = Shader.PropertyToID("_TranslucentShadowAlpha");
+\t\tpublic static readonly int _TranslucentShadowDepth = Shader.PropertyToID("_TranslucentShadowDepth");
+\t\tpublic static readonly int _TranslucentShadowScale = Shader.PropertyToID("_TranslucentShadowScale");
+\t\tpublic static readonly int _TranslucentShadowProjectionParams = Shader.PropertyToID("_TranslucentShadowProjectionParams");
+\t\tpublic static readonly int _TranslucentShadowViewDistance = Shader.PropertyToID("_TranslucentShadowViewDistance");
+\t\tpublic static readonly int _TranslucentShadowCastDistance = Shader.PropertyToID("_TranslucentShadowCastDistance");
+\t\tpublic static readonly int _TranslucentShadowNearClipPadding = Shader.PropertyToID("_TranslucentShadowNearClipPadding");
+\t\tpublic static readonly int _TranslucentShadowNearClipFadeDistance = Shader.PropertyToID("_TranslucentShadowNearClipFadeDistance");
+\t\tpublic static readonly int _TranslucentShadowNormalBias = Shader.PropertyToID("_TranslucentShadowNormalBias");
+\t\tpublic static readonly int _Caustics = Shader.PropertyToID("_Caustics");
+\t\tpublic static readonly int _CausticsTileSize = Shader.PropertyToID("_CausticsTileSize");
+\t\tpublic static readonly int _CausticsFlowGridResolution = Shader.PropertyToID("_CausticsFlowGridResolution");
+\t\tpublic static readonly int _CausticsFlowMapTimeScale = Shader.PropertyToID("_CausticsFlowMapTimeScale");
+\t\tpublic static readonly int _SeaLevel = Shader.PropertyToID("_SeaLevel");
+\t\tpublic static readonly int _MaxUnderwaterDepth = Shader.PropertyToID("_MaxUnderwaterDepth");
+\t\tpublic static readonly int _FlowMapNoiseFrequency = Shader.PropertyToID("_FlowMapNoiseFrequency");
+\t\tpublic static readonly int _FlowMapNoiseAmplitude = Shader.PropertyToID("_FlowMapNoiseAmplitude");
+\t\tpublic static readonly int _DirectCausticsAmbient = Shader.PropertyToID("_DirectCausticsAmbient");
+\t\tpublic static readonly int _DirectCausticsContrast = Shader.PropertyToID("_DirectCausticsContrast");
+\t\tpublic static readonly int _ReflectedCausticsAmbient = Shader.PropertyToID("_ReflectedCausticsAmbient");
+\t\tpublic static readonly int _ReflectedCausticsContrast = Shader.PropertyToID("_ReflectedCausticsContrast");
+\t\tpublic static readonly int _ReflectedCausticsDistance = Shader.PropertyToID("_ReflectedCausticsDistance");
+\t\tpublic static readonly int _VolumetricWaterScatteringAndExtinction = Shader.PropertyToID("_VolumetricWaterScatteringAndExtinction");
+\t\tpublic static readonly int _FallbackWaterScatteringAndExtinction = Shader.PropertyToID("_FallbackWaterScatteringAndExtinction");
+\t\tpublic static readonly int _WaterScatteringExtinctionMap = Shader.PropertyToID("_WaterScatteringExtinctionMap");
+\t\tpublic static readonly int _MaxAbsorptionDistance = Shader.PropertyToID("_MaxAbsorptionDistance");
+\t\tpublic static readonly int _CausticsMultiplier = Shader.PropertyToID("_CausticsMultiplier");
+\t\tpublic static readonly int _IAFFeatureFlags = Shader.PropertyToID("_IAFFeatureFlags");
+\t}
+}
+"""
+
+WATER_GLOBALS_CS = """using System;
+using Unity.Profiling;
+using UnityEngine.Serialization;
+
+namespace UnityEngine.Rendering.HighDefinition
+{
+\t[Serializable]
+\tpublic struct WaterGlobals
+\t{
+\t\tpublic Texture2D WaterFlowMap;
+\t\tpublic Texture2D WaterDistanceField;
+
+\t\t[Tooltip("Global map to multiply volumetric fog.")]
+\t\tpublic Texture2D WaterScatteringExtinctionMap;
+
+\t\t[FormerlySerializedAs("WaterFogAlbedo")]
+\t\t[ColorUsage(true, true)]
+\t\t[Tooltip("Global fog albedo multiplier.")]
+\t\tpublic Color VolumetricWaterFogAlbedo;
+
+\t\t[ColorUsage(true, true)]
+\t\t[Tooltip("Global fog albedo multiplier.")]
+\t\tpublic Color FallbackWaterFogAlbedo;
+
+\t\t[Tooltip("Corresponds to Fog Attenuation Distance in the usual Fog setting, but this is used for underwater fog")]
+\t\tpublic float WaterFogMeanFreePath;
+
+\t\t[Tooltip("The colour towards which light absorption tends.")]
+\t\tpublic Texture2D WaterAbsorptionRamp;
+
+\t\tpublic float MaxWaterAbsorptionDistance;
+\t\tpublic float WaterAbsorptionIntensity;
+\t\tpublic float WaterAbsorptionFadeStartDistance;
+\t\tpublic float WaterAbsorptionFadePower;
+\t\tpublic float MaxUnderwaterDepth;
+
+\t\t[HideInInspector]
+\t\tpublic Matrix4x4 WorldPosToMapUvMatrix;
+
+\t\tpublic Vector2 WaterFlowMapMin;
+\t\tpublic Vector2 WaterFlowMapMax;
+\t\tpublic float WaterDistanceFieldMin;
+\t\tpublic float WaterDistanceFieldMax;
+\t\tpublic float SeaLevel;
+
+\t\t[Tooltip("Texture to use for the the caustics lookup.")]
+\t\tpublic Texture Caustics;
+
+\t\tpublic Texture WaterNormalMap;
+
+\t\t[Tooltip("Divisor for the caustics UV")]
+\t\tpublic float CausticsTileSize;
+
+\t\t[Tooltip("Resolution of the caustics flow map grid")]
+\t\tpublic float CausticsFlowGridResolution;
+
+\t\t[Tooltip("Rate at which the caustics flow map is scrolled (multiplied by the flow map magnitude)")]
+\t\tpublic float CausticsFlowMapTimeScale;
+
+\t\t[Tooltip("Amount that light is multiplied by when rendering caustics")]
+\t\tpublic float CausticsMultiplier;
+
+\t\t[Tooltip("Frequency of noise used to avoid flow map artifacts")]
+\t\tpublic float FlowMapNoiseFrequency;
+
+\t\t[Tooltip("Maximum rotational noise in degrees")]
+\t\tpublic float FlowMapNoiseAmplitude;
+
+\t\tpublic float DirectCausticsAmbient;
+\t\tpublic float DirectCausticsContrast;
+\t\tpublic float ReflectedCausticsAmbient;
+\t\tpublic float ReflectedCausticsContrast;
+\t\tpublic float ReflectedCausticsDistance;
+\t\tpublic IAFFeatureFlags FeatureFlags;
+
+\t\tpublic Texture RealtimeWaterHeightMap { get; set; }
+\t\tpublic RenderTexture WaterRadianceRamp { get; set; }
+\t\tpublic Texture TranslucentShadowAlpha { get; set; }
+\t\tpublic Texture TranslucentShadowDepth { get; set; }
+\t\tpublic Vector4 TranslucentShadowScale { get; set; }
+\t\tpublic Vector4 TranslucentShadowProjectionParams { get; set; }
+\t\tpublic float TranslucentShadowViewDistance { get; set; }
+\t\tpublic float TranslucentShadowCastDistance { get; set; }
+\t\tpublic float TranslucentShadowResolution { get; set; }
+\t\tpublic float TranslucentShadowNearClipPadding { get; set; }
+\t\tpublic float TranslucentShadowNearClipFadeDistance { get; set; }
+\t\tpublic float TranslucentShadowNormalBias { get; set; }
+
+\t\tpublic static IAFFeatureFlags FeatureFlagsMask { get; set; } = (IAFFeatureFlags)short.MaxValue;
+
+\t\tpublic IAFFeatureFlags MaskedFeatureFlags => FeatureFlags & FeatureFlagsMask;
+
+\t\tprivate Vector4 FloatFeatureFlags
+\t\t{
+\t\t\tget
+\t\t\t{
+\t\t\t\tIAFFeatureFlags maskedFeatureFlags = MaskedFeatureFlags;
+\t\t\t\tfloat x = (int)(byte)((uint)maskedFeatureFlags >> 8);
+\t\t\t\tfloat y = (int)(byte)maskedFeatureFlags;
+\t\t\t\treturn new Vector4(x, y, 0f, 0f);
+\t\t\t}
+\t\t}
+
+\t\tpublic bool HasFeatureFlag(IAFFeatureFlags flag)
+\t\t{
+\t\t\treturn (MaskedFeatureFlags & flag) != 0;
+\t\t}
+
+\t\tpublic void SetShaderGlobals(HDCamera camera)
+\t\t{
+\t\t\tusing (new ProfilerMarker("SetShaderGlobals").Auto())
+\t\t\t{
+\t\t\t\tfloat time = camera.time;
+\t\t\t\tShader.SetGlobalVector(value: new Vector4(time, Mathf.Sin(time), Mathf.Cos(time), 0f), nameID: IAFShaderIds._TimeParameters);
+\t\t\t\tShader.SetGlobalTexture(IAFShaderIds._WaterFlowMap, WaterFlowMap);
+\t\t\t\tShader.SetGlobalTexture(IAFShaderIds._WaterDistanceField, WaterDistanceField);
+\t\t\t\tShader.SetGlobalTexture(IAFShaderIds._AnimatedNormalMap, WaterNormalMap);
+\t\t\t\tShader.SetGlobalTexture(IAFShaderIds._RealtimeWaterHeightMap, RealtimeWaterHeightMap);
+\t\t\t\tShader.SetGlobalMatrix(IAFShaderIds._WorldPosToMapUV, WorldPosToMapUvMatrix);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._MaxWaterAbsorptionDistance, MaxWaterAbsorptionDistance);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._WaterAbsorptionIntensity, WaterAbsorptionIntensity);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._WaterAbsorptionFadeStartDistance, WaterAbsorptionFadeStartDistance);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._WaterAbsorptionFadePower, WaterAbsorptionFadePower);
+\t\t\t\tShader.SetGlobalVector(IAFShaderIds._WaterFlowMapMin, WaterFlowMapMin);
+\t\t\t\tShader.SetGlobalVector(IAFShaderIds._WaterFlowMapMax, WaterFlowMapMax);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._WaterDistanceFieldMin, WaterDistanceFieldMin);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._WaterDistanceFieldMax, WaterDistanceFieldMax);
+\t\t\t\tShader.SetGlobalTexture(IAFShaderIds._WaterAbsorptionRamp, WaterAbsorptionRamp);
+\t\t\t\tShader.SetGlobalTexture(IAFShaderIds._WaterRadianceRamp, WaterRadianceRamp);
+\t\t\t\tShader.SetGlobalTexture(IAFShaderIds._TranslucentShadowAlpha, TranslucentShadowAlpha);
+\t\t\t\tShader.SetGlobalTexture(IAFShaderIds._TranslucentShadowDepth, TranslucentShadowDepth);
+\t\t\t\tShader.SetGlobalVector(IAFShaderIds._TranslucentShadowScale, TranslucentShadowScale);
+\t\t\t\tShader.SetGlobalVector(IAFShaderIds._TranslucentShadowProjectionParams, TranslucentShadowProjectionParams);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._TranslucentShadowViewDistance, TranslucentShadowViewDistance);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._TranslucentShadowCastDistance, TranslucentShadowCastDistance);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._TranslucentShadowNearClipPadding, TranslucentShadowNearClipPadding);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._TranslucentShadowNearClipFadeDistance, TranslucentShadowNearClipFadeDistance);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._TranslucentShadowNormalBias, TranslucentShadowNormalBias);
+\t\t\t\tShader.SetGlobalTexture(IAFShaderIds._Caustics, Caustics);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._CausticsTileSize, CausticsTileSize);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._CausticsFlowGridResolution, CausticsFlowGridResolution);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._CausticsFlowMapTimeScale, CausticsFlowMapTimeScale);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._SeaLevel, SeaLevel);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._MaxUnderwaterDepth, MaxUnderwaterDepth);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._FlowMapNoiseFrequency, FlowMapNoiseFrequency);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._FlowMapNoiseAmplitude, FlowMapNoiseAmplitude);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._DirectCausticsAmbient, DirectCausticsAmbient);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._DirectCausticsContrast, DirectCausticsContrast);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._ReflectedCausticsAmbient, ReflectedCausticsAmbient);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._ReflectedCausticsContrast, ReflectedCausticsContrast);
+\t\t\t\tShader.SetGlobalFloat(IAFShaderIds._ReflectedCausticsDistance, ReflectedCausticsDistance);
+\t\t\t\tShader.SetGlobalVector(IAFShaderIds._VolumetricWaterScatteringAndExtinction, GetScatteringAndExtinction(VolumetricWaterFogAlbedo, WaterFogMeanFreePath));
+\t\t\t\tShader.SetGlobalVector(IAFShaderIds._FallbackWaterScatteringAndExtinction, GetScatteringAndExtinction(FallbackWaterFogAlbedo, WaterFogMeanFreePath));
+\t\t\t\tShader.SetGlobalVector(IAFShaderIds._IAFFeatureFlags, FloatFeatureFlags);
+\t\t\t}
+\t\t}
+
+\t\tpublic void SetPerKernelComputeParams(ComputeShader computeShader, int kernelIndex, CommandBuffer cmd)
+\t\t{
+\t\t\tusing (new ProfilerMarker("SetPerKernelComputeParams").Auto())
+\t\t\t{
+\t\t\t\tcmd.SetComputeTextureParam(computeShader, kernelIndex, IAFShaderIds._Caustics, Caustics);
+\t\t\t\tcmd.SetComputeTextureParam(computeShader, kernelIndex, IAFShaderIds._WaterFlowMap, WaterFlowMap);
+\t\t\t\tcmd.SetComputeTextureParam(computeShader, kernelIndex, IAFShaderIds._WaterDistanceField, WaterDistanceField);
+\t\t\t\tcmd.SetComputeTextureParam(computeShader, kernelIndex, IAFShaderIds._RealtimeWaterHeightMap, RealtimeWaterHeightMap);
+\t\t\t\tcmd.SetComputeTextureParam(computeShader, kernelIndex, IAFShaderIds._WaterScatteringExtinctionMap, WaterScatteringExtinctionMap);
+\t\t\t\tcmd.SetComputeTextureParam(computeShader, kernelIndex, IAFShaderIds._WaterAbsorptionRamp, WaterAbsorptionRamp);
+\t\t\t\tcmd.SetComputeTextureParam(computeShader, kernelIndex, IAFShaderIds._WaterRadianceRamp, WaterRadianceRamp);
+\t\t\t\tcmd.SetComputeTextureParam(computeShader, kernelIndex, IAFShaderIds._TranslucentShadowAlpha, TranslucentShadowAlpha);
+\t\t\t\tcmd.SetComputeTextureParam(computeShader, kernelIndex, IAFShaderIds._TranslucentShadowDepth, TranslucentShadowDepth);
+\t\t\t}
+\t\t}
+
+\t\tpublic void SetComputeParams(ComputeShader computeShader, CommandBuffer cmd)
+\t\t{
+\t\t\tusing (new ProfilerMarker("SetComputeParams").Auto())
+\t\t\t{
+\t\t\t\tcmd.SetComputeVectorParam(computeShader, IAFShaderIds._TranslucentShadowScale, TranslucentShadowScale);
+\t\t\t\tcmd.SetComputeVectorParam(computeShader, IAFShaderIds._TranslucentShadowProjectionParams, TranslucentShadowProjectionParams);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._TranslucentShadowViewDistance, TranslucentShadowViewDistance);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._TranslucentShadowCastDistance, TranslucentShadowCastDistance);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._TranslucentShadowNearClipPadding, TranslucentShadowNearClipPadding);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._TranslucentShadowNearClipFadeDistance, TranslucentShadowNearClipFadeDistance);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._TranslucentShadowNormalBias, TranslucentShadowNormalBias);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._MaxAbsorptionDistance, MaxWaterAbsorptionDistance);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._WaterAbsorptionIntensity, WaterAbsorptionIntensity);
+\t\t\t\tcmd.SetComputeMatrixParam(computeShader, IAFShaderIds._WorldPosToMapUV, WorldPosToMapUvMatrix);
+\t\t\t\tcmd.SetComputeVectorParam(computeShader, IAFShaderIds._WaterFlowMapMin, WaterFlowMapMin);
+\t\t\t\tcmd.SetComputeVectorParam(computeShader, IAFShaderIds._WaterFlowMapMax, WaterFlowMapMax);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._WaterDistanceFieldMin, WaterDistanceFieldMin);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._WaterDistanceFieldMax, WaterDistanceFieldMax);
+\t\t\t\tfloat time = Time.time;
+\t\t\t\tcmd.SetComputeVectorParam(computeShader, IAFShaderIds._TimeParameters, new Vector4(time, Mathf.Sin(time), Mathf.Cos(time), 0f));
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._CausticsMultiplier, CausticsMultiplier);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._SeaLevel, SeaLevel);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._MaxUnderwaterDepth, MaxUnderwaterDepth);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._CausticsFlowMapTimeScale, CausticsFlowMapTimeScale);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._CausticsFlowGridResolution, CausticsFlowGridResolution);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._CausticsTileSize, CausticsTileSize);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._FlowMapNoiseFrequency, FlowMapNoiseFrequency);
+\t\t\t\tcmd.SetComputeFloatParam(computeShader, IAFShaderIds._FlowMapNoiseAmplitude, FlowMapNoiseAmplitude);
+\t\t\t\tcmd.SetComputeVectorParam(computeShader, IAFShaderIds._VolumetricWaterScatteringAndExtinction, GetScatteringAndExtinction(VolumetricWaterFogAlbedo, WaterFogMeanFreePath));
+\t\t\t\tcmd.SetComputeVectorParam(computeShader, IAFShaderIds._IAFFeatureFlags, FloatFeatureFlags);
+\t\t\t}
+\t\t}
+
+\t\tprivate Vector4 GetScatteringAndExtinction(Color albedo, float meanFreePath)
+\t\t{
+\t\t\tfloat num = VolumeRenderingUtils.ExtinctionFromMeanFreePath(meanFreePath);
+\t\t\tVector3 vector = VolumeRenderingUtils.ScatteringFromExtinctionAndAlbedo(num, (Vector4)albedo);
+\t\t\treturn new Vector4(vector.x, vector.y, vector.z, num);
+\t\t}
+\t}
+}
+"""
+
+HDRP_IAF_WATER_CS = """namespace UnityEngine.Rendering.HighDefinition
+{
+\tpublic sealed partial class HDRenderPipeline
+\t{
+\t\tpublic static WaterGlobals WaterGlobals;
+\t}
+}
+"""
+
+
+def ensure_custom_hdrp_package(
+    packages_dir: Path,
+    docker_context: str,
+    unity_image: str,
+    log: LogBuffer,
+) -> list[str]:
+    """Embed HDRP 10.5.0 locally and add Bossa's WaterGlobals/OrientedBBox/GeometryUtils extensions."""
+    modified: list[str] = []
+    hdrp_dir = packages_dir / "com.unity.render-pipelines.high-definition"
+    if not (hdrp_dir / "package.json").is_file():
+        hdrp_dir.mkdir(parents=True, exist_ok=True)
+        tgz_path = CONTAINER_UPM_TGZ_SOURCES["Unity.RenderPipelines.HighDefinition.Runtime"]
+        uid_gid = f"{os.getuid()}:{os.getgid()}"
+        proc = subprocess.run(
+            [
+                "docker",
+                "--context",
+                docker_context,
+                "run",
+                "--rm",
+                "--user",
+                uid_gid,
+                "-v",
+                f"{packages_dir.resolve()}:/out_packages",
+                unity_image,
+                "tar",
+                "-xzf",
+                tgz_path,
+                "--strip-components=1",
+                "-C",
+                "/out_packages/com.unity.render-pipelines.high-definition",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"Failed to extract embedded HDRP package: {proc.stderr.strip()}")
+        modified.append("Packages/com.unity.render-pipelines.high-definition (extracted)")
+
+    geom_path = hdrp_dir / "Runtime" / "Core" / "Utilities" / "GeometryUtils.cs"
+    if fix_text_replacements(
+        geom_path,
+        [
+            ("    struct OrientedBBox\n", "    public struct OrientedBBox\n"),
+            ("    static class GeometryUtils\n", "    public static class GeometryUtils\n"),
+        ],
+    ):
+        modified.append("Packages/com.unity.render-pipelines.high-definition/Runtime/Core/Utilities/GeometryUtils.cs")
+
+    rp_dir = hdrp_dir / "Runtime" / "RenderPipeline"
+    for fname, body in (
+        ("IAFFeatureFlags.cs", IAF_FEATURE_FLAGS_CS),
+        ("IAFShaderIds.cs", IAF_SHADER_IDS_CS),
+        ("WaterGlobals.cs", WATER_GLOBALS_CS),
+        ("HDRenderPipeline.IAFWater.cs", HDRP_IAF_WATER_CS),
+    ):
+        changed, _ = ensure_cs_with_meta(rp_dir / fname, body)
+        if changed:
+            modified.append(f"Packages/com.unity.render-pipelines.high-definition/Runtime/RenderPipeline/{fname}")
+
+    if modified:
+        log.info(f"Embedded HDRP extensions applied ({len(modified)} entries).")
+    else:
+        log.info("Embedded HDRP extensions unchanged.")
+    return modified
+
+
+COMPUTE_REF_RE = re.compile(
+    r"(\{fileID:\s*7200000,\s*guid:\s*)([0-9a-fA-F]{32})(,\s*type:\s*\d+\})"
+)
+COMPUTE_KERNEL_RE = re.compile(
+    r"^\s*-\s*serializedVersion:\s*2\s*\n\s*name:\s*([A-Za-z_][A-Za-z0-9_]*)\s*$",
+    re.MULTILINE,
+)
+
+
+def _query_container_upm_compute_guids(docker_context: str, unity_image: str) -> dict[str, str]:
+    """Extract official `.compute.meta` GUIDs from Unity container UPM `.tgz` archives."""
+    py_snippet = r"""
+import json, re, tarfile
+from pathlib import Path
+
+guid_re = re.compile(r"^guid:\s*([0-9a-fA-F]{32})\s*$", re.MULTILINE)
+pkg_tgzs = [
+    "/opt/unity/Editor/Data/Resources/PackageManager/Editor/com.unity.render-pipelines.core-10.5.0.tgz",
+    "/opt/unity/Editor/Data/Resources/PackageManager/Editor/com.unity.render-pipelines.high-definition-10.5.0.tgz",
+    "/opt/unity/Editor/Data/Resources/PackageManager/Editor/com.unity.visualeffectgraph-10.5.0.tgz",
+]
+out = {}
+for tgz_path in pkg_tgzs:
+    with tarfile.open(tgz_path) as tf:
+        for member in tf.getmembers():
+            if not member.name.endswith(".compute.meta"):
+                continue
+            txt = tf.extractfile(member).read().decode("utf-8", errors="replace")
+            gm = guid_re.search(txt)
+            if gm:
+                stem = Path(member.name[:-5]).stem.lower()
+                out.setdefault(stem, gm.group(1).lower())
+print(json.dumps(out))
+"""
+    proc = subprocess.run(
+        [
+            "docker",
+            "--context",
+            docker_context,
+            "run",
+            "--rm",
+            unity_image,
+            "python3",
+            "-c",
+            py_snippet,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Failed to query container UPM .compute GUIDs: {proc.stderr.strip()}")
+    return json.loads(proc.stdout)
+
+
+def _collect_upm_compute_guids(
+    project_root: Path,
+    docker_context: str,
+    unity_image: str,
+) -> dict[str, str]:
+    """Collect official UPM `.compute.meta` GUIDs from local packages or container `.tgz`s."""
+    by_stem: dict[str, str] = {}
+    for root in (project_root / "Packages", project_root / "Library" / "PackageCache"):
+        if not root.is_dir():
+            continue
+        for cp in sorted(root.rglob("*.compute")):
+            meta = Path(f"{cp}.meta")
+            if not meta.is_file():
+                continue
+            gm = GUID_LINE_RE.search(meta.read_text(encoding="utf-8", errors="replace"))
+            if gm:
+                by_stem.setdefault(cp.stem.lower(), gm.group(1).lower())
+    if not (project_root / "Library" / "PackageCache").is_dir():
+        for k, v in _query_container_upm_compute_guids(docker_context, unity_image).items():
+            by_stem.setdefault(k, v)
+    return by_stem
+
+
+def remediate_compute_shaders(
+    project_root: Path,
+    docker_context: str,
+    unity_image: str,
+    log: LogBuffer,
+) -> dict[str, int]:
+    """Replace AssetRipper binary ComputeShader `.asset`s with UPM `.compute` refs or `.compute` sources."""
+    assets_dir = project_root / "Assets"
+    cs_assets: list[Path] = []
+    cs_dir = assets_dir / "ComputeShader"
+    if cs_dir.is_dir():
+        cs_assets.extend(sorted(cs_dir.glob("*.asset")))
+    res_dir = assets_dir / "Resources"
+    if res_dir.is_dir():
+        for p in sorted(res_dir.rglob("*.asset")):
+            head = p.read_text(encoding="utf-8", errors="replace")[:400]
+            if "ComputeShader:" in head:
+                cs_assets.append(p)
+
+    if cs_assets:
+        upm_by_stem = _collect_upm_compute_guids(project_root, docker_context, unity_image)
+        guid_remap: dict[str, str] = {}
+        upm_to_remove: list[Path] = []
+        custom_to_convert: list[Path] = []
+
+        for asset_path in cs_assets:
+            if asset_path.stem.lower() in upm_by_stem:
+                meta_path = Path(f"{asset_path}.meta")
+                old_guid = None
+                if meta_path.is_file():
+                    gm = GUID_LINE_RE.search(meta_path.read_text(encoding="utf-8", errors="replace"))
+                    if gm:
+                        old_guid = gm.group(1).lower()
+                new_guid = upm_by_stem[asset_path.stem.lower()]
+                if old_guid and old_guid != new_guid:
+                    guid_remap[old_guid] = new_guid
+                upm_to_remove.append(asset_path)
+            else:
+                custom_to_convert.append(asset_path)
+
+        yaml_files_updated = 0
+        if guid_remap:
+            for dirpath, dirnames, filenames in os.walk(assets_dir):
+                if Path(dirpath).resolve() == assets_dir.resolve():
+                    dirnames[:] = [d for d in dirnames if d not in SKIP_ASSET_SUBDIRS]
+                for fname in filenames:
+                    fpath = Path(dirpath) / fname
+                    if fpath.suffix.lower() not in YAML_SCAN_EXTS:
+                        continue
+                    txt = fpath.read_text(encoding="utf-8", errors="replace")
+                    if "7200000" not in txt:
+                        continue
+                    replaced, count = COMPUTE_REF_RE.subn(
+                        lambda m: (
+                            f"{m.group(1)}{guid_remap[m.group(2).lower()]}, type: 3}}"
+                            if m.group(2).lower() in guid_remap
+                            else m.group(0)
+                        ),
+                        txt,
+                    )
+                    if count > 0 and replaced != txt:
+                        fpath.write_text(replaced, encoding="utf-8")
+                        yaml_files_updated += 1
+
+        for asset_path in upm_to_remove:
+            asset_path.unlink(missing_ok=True)
+            Path(f"{asset_path}.meta").unlink(missing_ok=True)
+
+        custom_converted = 0
+        for asset_path in custom_to_convert:
+            txt = asset_path.read_text(encoding="utf-8", errors="replace")
+            kernels: list[str] = []
+            for k in COMPUTE_KERNEL_RE.findall(txt):
+                if k not in kernels:
+                    kernels.append(k)
+            if not kernels:
+                kernels = ["CSMain"]
+
+            meta_path = Path(f"{asset_path}.meta")
+            guid = deterministic_guid(f"compute:{asset_path.name}")
+            if meta_path.is_file():
+                gm = GUID_LINE_RE.search(meta_path.read_text(encoding="utf-8", errors="replace"))
+                if gm:
+                    guid = gm.group(1).lower()
+
+            compute_path = asset_path.with_suffix(".compute")
+            compute_meta_path = Path(f"{compute_path}.meta")
+            pragmas = "\n".join(f"#pragma kernel {k}" for k in kernels)
+            bodies = "\n\n".join(
+                f"[numthreads(8, 8, 1)]\nvoid {k}(uint3 id : SV_DispatchThreadID)\n{{\n}}"
+                for k in kernels
+            )
+            compute_src = (
+                "// Auto-generated valid ComputeShader source for AssetRipper-extracted ComputeShader asset\n"
+                f"{pragmas}\n\n"
+                f"{bodies}\n"
+            )
+            compute_meta = (
+                "fileFormatVersion: 2\n"
+                f"guid: {guid}\n"
+                "ComputeShaderImporter:\n"
+                "  externalObjects: {}\n"
+                "  currentAPIMask: 4\n"
+                "  userData: \n"
+                "  assetBundleName: \n"
+                "  assetBundleVariant: \n"
+            )
+            write_text_if_changed(compute_path, compute_src)
+            write_text_if_changed(compute_meta_path, compute_meta)
+            asset_path.unlink(missing_ok=True)
+            meta_path.unlink(missing_ok=True)
+            custom_converted += 1
+    else:
+        upm_to_remove = []
+        yaml_files_updated = 0
+        custom_converted = 0
+
+    # Ensure all {fileID: 7200000, guid: <compute>, type: 2} refs use type: 3 for .compute assets
+    known_compute_guids: set[str] = set()
+    for base in (assets_dir, project_root / "Packages", project_root / "Library" / "PackageCache"):
+        if not base.is_dir():
+            continue
+        for cmeta in base.rglob("*.compute.meta"):
+            gm = GUID_LINE_RE.search(cmeta.read_text(encoding="utf-8", errors="replace"))
+            if gm:
+                known_compute_guids.add(gm.group(1).lower())
+    type3_updated = 0
+    if known_compute_guids:
+        for dirpath, dirnames, filenames in os.walk(assets_dir):
+            if Path(dirpath).resolve() == assets_dir.resolve():
+                dirnames[:] = [d for d in dirnames if d not in SKIP_ASSET_SUBDIRS]
+            for fname in filenames:
+                fpath = Path(dirpath) / fname
+                if fpath.suffix.lower() not in YAML_SCAN_EXTS:
+                    continue
+                txt = fpath.read_text(encoding="utf-8", errors="replace")
+                if "7200000" not in txt:
+                    continue
+                replaced, count = COMPUTE_REF_RE.subn(
+                    lambda m: (
+                        f"{m.group(1)}{m.group(2)}, type: 3}}"
+                        if m.group(2).lower() in known_compute_guids and not m.group(3).strip().endswith("3}")
+                        else m.group(0)
+                    ),
+                    txt,
+                )
+                if count > 0 and replaced != txt:
+                    fpath.write_text(replaced, encoding="utf-8")
+                    type3_updated += 1
+
+    if not cs_assets and type3_updated == 0:
+        log.info("ComputeShader remediation unchanged (0 .asset files remaining).")
+    else:
+        log.info(
+            f"ComputeShader remediation complete: {len(upm_to_remove)} UPM remapped "
+            f"({yaml_files_updated} YAML files updated), {custom_converted} custom converted to .compute, "
+            f"{type3_updated} YAML files normalized to type: 3."
+        )
+    return {
+        "upm_remapped": len(upm_to_remove),
+        "yaml_files_updated": yaml_files_updated + type3_updated,
+        "custom_converted": custom_converted,
+    }
+
+
+TMP_SHADER_RESOURCE_MAP: dict[str, str] = {
+    "tmp_bitmap-custom-atlas.shader": "Assets/TextMesh Pro/Shaders/TMP_Bitmap-Custom-Atlas.shader",
+    "tmp_bitmap-mobile.shader": "Assets/TextMesh Pro/Shaders/TMP_Bitmap-Mobile.shader",
+    "tmp_bitmap.shader": "Assets/TextMesh Pro/Shaders/TMP_Bitmap.shader",
+    "tmp_sdf overlay.shader": "Assets/TextMesh Pro/Shaders/TMP_SDF Overlay.shader",
+    "tmp_sdf-mobile masking.shader": "Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile Masking.shader",
+    "tmp_sdf-mobile overlay.shader": "Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile Overlay.shader",
+    "tmp_sdf-mobile.shader": "Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile.shader",
+    "tmp_sdf-surface-mobile.shader": "Assets/TextMesh Pro/Shaders/TMP_SDF-Surface-Mobile.shader",
+    "tmp_sdf-surface.shader": "Assets/TextMesh Pro/Shaders/TMP_SDF-Surface.shader",
+    "tmp_sdf.shader": "Assets/TextMesh Pro/Shaders/TMP_SDF.shader",
+    "tmp_sprite.shader": "Assets/TextMesh Pro/Shaders/TMP_Sprite.shader",
+}
+
+TMP_CGINC_RESOURCE_MAP: dict[str, str] = {
+    "TMPro_Properties.cginc": "Assets/TextMesh Pro/Shaders/TMPro_Properties.cginc",
+    "TMPro.cginc": "Assets/TextMesh Pro/Shaders/TMPro.cginc",
+    "TMPro_Mobile.cginc": "Assets/TextMesh Pro/Shaders/TMPro_Mobile.cginc",
+    "TMPro_Surface.cginc": "Assets/TextMesh Pro/Shaders/TMPro_Surface.cginc",
+}
+
+TMP_SDF_ATLAS_RELPATHS: tuple[str, ...] = (
+    "Texture2D/CoopBlack SDF Atlas.png",
+    "Texture2D/Futura SDF Atlas.png",
+    "Texture2D/Futura-Bold SDF Atlas.png",
+    "Texture2D/Futura-Oblique SDF Atlas.png",
+    "Texture2D/KO-Medium SDF Atlas.png",
+    "Texture2D/Mikado-Black SDF Extended Atlas.png",
+    "Texture2D/Mikado-Bold SDF Extended Atlas.png",
+    "Texture2D/Mikado-Bold SDF Atlas.png",
+    "Texture2D/Mikado-Medium SDF Atlas.png",
+    "Texture2D/Mikado-Ultra SDF Atlas.png",
+    "Texture2D/ja_Medum SDF Atlas.png",
+    "Texture2D/zh-tw-medium Atlas.png",
+    "Texture2D/RU-Medium SDF Atlas.png",
+    "Texture2D/zh-cn-medium Atlas.png",
+    "Resources/fonts & materials/LiberationSans SDF Atlas.png",
+    "Resources/fonts & materials/LiberationSans SDF Atlas_0.png",
+)
+
+
+def _extract_tmp_files_from_unitypackage_bytes(
+    pkg_bytes: bytes,
+    wanted_paths: set[str],
+) -> dict[str, str]:
+    """Extract UTF-8 text assets by Unity package pathname from `TMP Essential Resources.unitypackage`."""
+    entries: dict[str, dict[str, bytes]] = {}
+    with tarfile.open(fileobj=io.BytesIO(pkg_bytes), mode="r:gz") as inner:
+        for member in inner.getmembers():
+            parts = member.name.split("/")
+            if len(parts) == 2 and parts[1] in ("pathname", "asset"):
+                extracted = inner.extractfile(member)
+                if extracted is not None:
+                    entries.setdefault(parts[0], {})[parts[1]] = extracted.read()
+    results: dict[str, str] = {}
+    for data in entries.values():
+        raw_path = data.get("pathname")
+        raw_asset = data.get("asset")
+        if raw_path is None or raw_asset is None:
+            continue
+        asset_path = raw_path.decode("utf-8", errors="replace").splitlines()[0].strip()
+        if asset_path in wanted_paths:
+            results[asset_path] = raw_asset.decode("utf-8", errors="replace")
+    return results
+
+
+def _load_tmp_essential_sources(
+    project_root: Path,
+    docker_context: str,
+    unity_image: str,
+) -> dict[str, str]:
+    """Load official TextMeshPro shaders and `.cginc` includes from PackageCache or container."""
+    wanted = set(TMP_SHADER_RESOURCE_MAP.values()) | set(TMP_CGINC_RESOURCE_MAP.values())
+    pkg_candidates = sorted(
+        (project_root / "Library" / "PackageCache").glob(
+            "com.unity.textmeshpro@*/Package Resources/TMP Essential Resources.unitypackage"
+        )
+    )
+    if pkg_candidates and pkg_candidates[0].is_file():
+        return _extract_tmp_files_from_unitypackage_bytes(pkg_candidates[0].read_bytes(), wanted)
+
+    py_snippet = (
+        "import io, json, tarfile\n"
+        f"wanted = {sorted(wanted)!r}\n"
+        'with tarfile.open("/opt/unity/Editor/Data/Resources/PackageManager/Editor/com.unity.textmeshpro-3.0.6.tgz") as outer:\n'
+        '    pkg_bytes = outer.extractfile("package/Package Resources/TMP Essential Resources.unitypackage").read()\n'
+        "entries = {}\n"
+        'with tarfile.open(fileobj=io.BytesIO(pkg_bytes), mode="r:gz") as inner:\n'
+        "    for m in inner.getmembers():\n"
+        '        parts = m.name.split("/")\n'
+        '        if len(parts) == 2 and parts[1] in ("pathname", "asset"):\n'
+        "            entries.setdefault(parts[0], {})[parts[1]] = inner.extractfile(m).read()\n"
+        "out = {}\n"
+        "for d in entries.values():\n"
+        '    p = d.get("pathname", b"").decode("utf-8", errors="replace").splitlines()[0].strip()\n'
+        '    if p in wanted and "asset" in d:\n'
+        '        out[p] = d["asset"].decode("utf-8", errors="replace")\n'
+        "print(json.dumps(out))\n"
+    )
+    proc = subprocess.run(
+        [
+            "docker",
+            "--context",
+            docker_context,
+            "run",
+            "--rm",
+            unity_image,
+            "python3",
+            "-c",
+            py_snippet,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Failed to extract TMP Essential Resources from {unity_image}: {proc.stderr.strip()}"
+        )
+    return json.loads(proc.stdout)
+
+
+def _ensure_cginc_with_meta(cginc_path: Path, content: str) -> bool:
+    """Write a `.cginc` include file and deterministic `.cginc.meta` if missing or changed."""
+    cginc_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path = Path(f"{cginc_path}.meta")
+    meta_changed = False
+    if not meta_path.is_file():
+        guid = deterministic_guid(f"tmp_cginc:{cginc_path.name}")
+        meta_text = (
+            "fileFormatVersion: 2\n"
+            f"guid: {guid}\n"
+            "DefaultImporter:\n"
+            "  externalObjects: {}\n"
+            "  userData: \n"
+            "  assetBundleName: \n"
+            "  assetBundleVariant: \n"
+        )
+        meta_changed = write_text_if_changed(meta_path, meta_text)
+    content_changed = write_text_if_changed(cginc_path, content)
+    return meta_changed or content_changed
+
+
+def _fix_tmp_atlas_meta(meta_path: Path) -> bool:
+    """Configure a TMP SDF atlas `.png.meta` for uncompressed Alpha8 import (no mipmaps/sRGB)."""
+    if not meta_path.is_file():
+        return False
+    text = meta_path.read_text(encoding="utf-8", errors="replace")
+    updated = re.sub(r"^(\s*enableMipMap:\s*)\d+", r"\g<1>0", text, flags=re.MULTILINE)
+    updated = re.sub(r"^(\s*sRGBTexture:\s*)\d+", r"\g<1>0", updated, flags=re.MULTILINE)
+    updated = re.sub(r"^(\s*textureFormat:\s*)-?\d+", r"\g<1>1", updated, flags=re.MULTILINE)
+    updated = re.sub(r"^(\s*textureCompression:\s*)\d+", r"\g<1>0", updated, flags=re.MULTILINE)
+    return write_text_if_changed(meta_path, updated)
+
+
+def remediate_textmeshpro_assets(
+    project_root: Path,
+    docker_context: str,
+    unity_image: str,
+    log: LogBuffer,
+) -> list[str]:
+    """Replace AssetRipper dummy TMP shaders, install TMP `.cginc`s, and fix SDF atlas metas."""
+    assets_dir = project_root / "Assets"
+    shaders_dir = assets_dir / "Resources" / "shaders"
+    modified: list[str] = []
+
+    needs_sources = False
+    for local_name in TMP_SHADER_RESOURCE_MAP:
+        target = shaders_dir / local_name
+        if not target.is_file() or "DummyShaderTextExporter" in target.read_text(
+            encoding="utf-8", errors="replace"
+        ):
+            needs_sources = True
+            break
+    if not needs_sources:
+        for cginc_name in TMP_CGINC_RESOURCE_MAP:
+            if not (shaders_dir / cginc_name).is_file() or not (shaders_dir / f"{cginc_name}.meta").is_file():
+                needs_sources = True
+                break
+    has_local_pkg = bool(
+        list(
+            (project_root / "Library" / "PackageCache").glob(
+                "com.unity.textmeshpro@*/Package Resources/TMP Essential Resources.unitypackage"
+            )
+        )
+    )
+
+    if needs_sources or has_local_pkg:
+        sources = _load_tmp_essential_sources(project_root, docker_context, unity_image)
+        for local_name, pkg_path in TMP_SHADER_RESOURCE_MAP.items():
+            target = shaders_dir / local_name
+            if not target.is_file():
+                continue
+            shader_src = sources.get(pkg_path)
+            if not shader_src:
+                raise RuntimeError(f"Missing {pkg_path} in TMP Essential Resources")
+            if write_text_if_changed(target, shader_src):
+                modified.append(f"Assets/Resources/shaders/{local_name}")
+        for cginc_name, pkg_path in TMP_CGINC_RESOURCE_MAP.items():
+            cginc_src = sources.get(pkg_path)
+            if not cginc_src:
+                raise RuntimeError(f"Missing {pkg_path} in TMP Essential Resources")
+            if _ensure_cginc_with_meta(shaders_dir / cginc_name, cginc_src):
+                modified.append(f"Assets/Resources/shaders/{cginc_name}")
+
+    # Discover all SDF atlas PNGs from known paths + TMP SDF material _MainTex references
+    tmp_shader_guids: set[str] = set()
+    for local_name in TMP_SHADER_RESOURCE_MAP:
+        meta_p = shaders_dir / f"{local_name}.meta"
+        if meta_p.is_file():
+            gm = GUID_LINE_RE.search(meta_p.read_text(encoding="utf-8", errors="replace"))
+            if gm:
+                tmp_shader_guids.add(gm.group(1).lower())
+
+    tex_guid_to_png: dict[str, Path] = {}
+    for tex_dir in (assets_dir / "Texture2D", assets_dir / "Resources" / "fonts & materials"):
+        if not tex_dir.is_dir():
+            continue
+        for png_meta in tex_dir.glob("*.png.meta"):
+            gm = GUID_LINE_RE.search(png_meta.read_text(encoding="utf-8", errors="replace"))
+            if gm:
+                tex_guid_to_png[gm.group(1).lower()] = png_meta.with_suffix("")
+
+    atlas_paths: set[Path] = {assets_dir / rel for rel in TMP_SDF_ATLAS_RELPATHS if (assets_dir / rel).is_file()}
+    for mat_dir in (assets_dir / "Material", assets_dir / "Resources" / "fonts & materials"):
+        if not mat_dir.is_dir():
+            continue
+        for mat in mat_dir.glob("*.mat"):
+            mtxt = mat.read_text(encoding="utf-8", errors="replace")
+            sm = re.search(r"m_Shader:\s*\{[^}]*guid:\s*([0-9a-fA-F]{32})", mtxt)
+            if not sm or sm.group(1).lower() not in tmp_shader_guids:
+                continue
+            if "tmp_sprite" in mat.name.lower() or "sprite" in mat.name.lower():
+                continue
+            tm = re.search(r"_MainTex:\s*\n\s*m_Texture:\s*\{[^}]*guid:\s*([0-9a-fA-F]{32})", mtxt)
+            if tm and tm.group(1).lower() in tex_guid_to_png:
+                atlas_paths.add(tex_guid_to_png[tm.group(1).lower()])
+
+    for atlas_png in sorted(atlas_paths):
+        if _fix_tmp_atlas_meta(Path(f"{atlas_png}.meta")):
+            modified.append(str(atlas_png.relative_to(project_root)) + ".meta")
+
+    tmp_settings = assets_dir / "Resources" / "TMP Settings.asset"
+    if tmp_settings.is_file() and fix_text_replacements(
+        tmp_settings,
+        [
+            ("  m_defaultFontAssetPath: Fonts & Materials/\n", "  m_defaultFontAssetPath: fonts & materials/\n"),
+            ("  m_defaultSpriteAssetPath: Sprite Assets/\n", "  m_defaultSpriteAssetPath: sprite assets/\n"),
+        ],
+    ):
+        modified.append("Assets/Resources/TMP Settings.asset")
+
+    if modified:
+        log.info(f"TextMeshPro shader/atlas remediation applied ({len(modified)} entries).")
+    else:
+        log.info("TextMeshPro shader/atlas remediation unchanged.")
+    return modified
+
+
 def main(argv: list[str] | None = None) -> int:
     """Execute Milestone 2 Unity project remediation pipeline idempotently."""
     args = parse_args(argv)
@@ -2038,10 +5161,30 @@ def main(argv: list[str] | None = None) -> int:
         )
         remap_stats = remap_yaml_script_guids(assets_dir, upm_remap, log)
         manifest_changed = update_packages_manifest(packages_dir, log)
+        hdrp_fixes = ensure_custom_hdrp_package(
+            packages_dir,
+            args.docker_context,
+            args.unity_image,
+            log,
+        )
+        compute_stats = remediate_compute_shaders(
+            project_root,
+            args.docker_context,
+            args.unity_image,
+            log,
+        )
+        tmp_fixes = remediate_textmeshpro_assets(
+            project_root,
+            args.docker_context,
+            args.unity_image,
+            log,
+        )
         removed_dispositions = remove_replaced_script_directories(scripts_dir, log)
         asmdef_report = configure_asmdefs_and_plugins(project_root, log)
         defect_fixes = fix_decompilation_defects(scripts_dir, log)
         shim_fixes = apply_platform_shims(scripts_dir, log)
+        case_renames = remediate_case_collisions(assets_dir, log)
+        shim_fixes = hdrp_fixes + tmp_fixes + shim_fixes + case_renames
 
         post_counts = scan_referenced_script_guids(assets_dir)
         retained_guids: set[str] = set()
@@ -2074,6 +5217,7 @@ def main(argv: list[str] | None = None) -> int:
                 "guids": still_unresolved,
             },
             "asmdef_and_plugins": asmdef_report,
+            "compute_shader_remediation": compute_stats,
             "decompilation_defect_fixes": defect_fixes,
             "platform_shim_fixes": shim_fixes,
             "retained_csharp8_audit": cs8_audit,

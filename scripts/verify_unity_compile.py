@@ -1069,6 +1069,15 @@ def build_base_docker_run(
     ]
     if original_dir.is_dir():
         cmd.extend(["-v", f"{original_dir.resolve()}:/work/original:ro"])
+    if Path("/etc/machine-id").is_file():
+        cmd.extend(
+            [
+                "-v",
+                "/etc/machine-id:/etc/machine-id:ro",
+                "-v",
+                "/etc/machine-id:/var/lib/dbus/machine-id:ro",
+            ]
+        )
     return cmd
 
 
@@ -1146,7 +1155,7 @@ def generate_manual_activation_file(
             "bash",
             "-c",
             (
-                "mkdir -p /tmp/unity_home && "
+                "mkdir -p /tmp/unity_home/.local/share/unity3d/Unity /tmp/unity_home/.config && "
                 f"{UNITY_EDITOR_PATH} -batchmode -nographics -createManualActivationFile "
                 "-logFile /src/generated/logs/unity_manual_activation.log"
             ),
@@ -1183,6 +1192,9 @@ def parse_unity_editor_log(log_path: Path) -> dict[str, Any]:
         "no valid unity editor license found",
         "entitlement-based licensing",
         "license error",
+        "machine identification is invalid",
+        "machine binding",
+        "current license is invalid",
     )
     for line in text.splitlines():
         if re.search(r"\berror CS\d+\b", line):
@@ -1192,7 +1204,12 @@ def parse_unity_editor_log(log_path: Path) -> dict[str, Any]:
         if "scripts have compiler errors" in lower:
             scripts_banner = True
         if any(pat in lower for pat in license_patterns) and (
-            "failed" in lower or "error" in lower or "missing" in lower or "no valid" in lower
+            "failed" in lower
+            or "error" in lower
+            or "missing" in lower
+            or "no valid" in lower
+            or "invalid" in lower
+            or "mismatch" in lower
         ):
             if len(license_errors) < 25:
                 license_errors.append(line.strip()[:300])
@@ -1261,12 +1278,13 @@ def run_gate_b(
                 "-v",
                 f"{ulf_path}:/root/.local/share/unity3d/Unity/Unity_lic.ulf:ro",
                 "-v",
-                f"{ulf_path}:/tmp/unity_home/.local/share/unity3d/Unity/Unity_lic.ulf:ro",
+                f"{ulf_path}:/tmp/unity_lic/Unity_lic.ulf:ro",
                 args.image,
                 "bash",
                 "-c",
                 (
-                    "mkdir -p /tmp/unity_home/.local/share/unity3d/Unity && "
+                    "mkdir -p /tmp/unity_home/.local/share/unity3d/Unity /tmp/unity_home/.config && "
+                    "ln -sf /tmp/unity_lic/Unity_lic.ulf /tmp/unity_home/.local/share/unity3d/Unity/Unity_lic.ulf && "
                     f"{UNITY_EDITOR_PATH} -batchmode -nographics -quit "
                     "-projectPath /work/unity_project "
                     "-logFile /src/generated/logs/unity_editor_compile.log"
@@ -1288,7 +1306,7 @@ def run_gate_b(
                 "bash",
                 "-c",
                 (
-                    "mkdir -p /tmp/unity_home && "
+                    "mkdir -p /tmp/unity_home/.local/share/unity3d/Unity /tmp/unity_home/.config && "
                     f'{UNITY_EDITOR_PATH} -batchmode -nographics -quit '
                     '-username "$UNITY_USERNAME" -password "$UNITY_PASSWORD" '
                     '${UNITY_SERIAL:+-serial "$UNITY_SERIAL"} '
@@ -1310,7 +1328,7 @@ def run_gate_b(
     elapsed = round(time.monotonic() - t0, 2)
     log_audit = parse_unity_editor_log(EDITOR_LOG_PATH)
 
-    if log_audit["license_errors_detected"] and proc.returncode != 0:
+    if log_audit["license_errors_detected"]:
         status = "BLOCKED_LICENSE_ERROR"
     elif (
         proc.returncode == 0

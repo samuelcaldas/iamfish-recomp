@@ -1,6 +1,6 @@
 # Spec: Unity 2020.3.9f1 Project Extraction & Android ARM64 Build
 
-- **Status**: `draft` (Phase 1 extraction & Gate A Roslyn pre-gate complete; Gate B Unity Editor `BLOCKED_NO_LICENSE`; Phase 2 Android `.apk` & Emulator pending)
+- **Status**: `approved` (Phase 1 complete — Gate A & Gate B PASSED with `0` C# errors; Phase 2 Linux smoke build & Phase 3 Android `.apk` pending)
 - **Implementation Plan**: [Unity Extraction & Android Build Plan](plan.md)
 - **Related ADR**: [ADR 0002: Unity Project Reconstruction & Android-First Strategy](../../adr/0002-unity-project-reconstruction-strategy.md)
 - **Reference Inventory**: [Game Stack & Technical Inventory](../../sot/game-stack.md)
