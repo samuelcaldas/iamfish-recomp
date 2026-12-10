@@ -3,6 +3,7 @@
 - [Architecture](sot/architecture.md): Porting pipeline, repository layout, and target platforms.
 - [Game Stack & Technical Inventory](sot/game-stack.md): Unity 2020.3.9f1, Mono, HDRP, managed DLLs, native x86_64 plugins, and `IAmFish_Data` layout.
 - [Quality Gates](sot/quality-gates.md): Active and planned automated quality gates (static, Roslyn, Unity Editor, Linux Vulkan, URP/EGL, Android, Switch).
+- [HDRP → URP De-Para Mapping](sot/hdrp-to-urp-mapping.md): Exhaustive 1:1 HDRP-to-URP shader, material, lighting, component, and C# mapping table.
 - [Decompilation Scope & Blocker Inventory](sot/decompilation-blockers.md): Empirical Tier 1–3 managed decompilation counts, AssetRipper deferral rationale, and 9-category compilation/portability blockers.
 - [Specifications Index](specs/README.md): Feature and porting specifications (`docs/specs/`).
 - [ADR 0001: Spec-Driven Development](adr/0001-spec-driven-development.md): Adoption of Spec-Driven Development.

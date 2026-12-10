@@ -22,3 +22,9 @@ As we progress through the **Linux (`StandaloneLinux64`) → Android (`arm64-v8a
 ## Consequences
 - Single Unity codebase supports Linux smoke testing, Android `.apk`, and Switch `.nro` `so_loader` bring-up.
 - URP + OpenGLES3 trades PC HDRP visual fidelity for broad Android GPU compatibility and direct `switch-mesa` EGL integration.
+
+## Community Precedents (`libunity.so` + `libil2cpp.so` → Switch `libnx`)
+- **Animal Crossing: Pocket Camp Complete (`acpc_nx`)**: loads Android ARM64 `libunity.so`, `libmain.so`, and `libil2cpp.so` on Switch using an `so_loader` over `libnx` (derived from TheOfficialFloW / fgsfds).
+- **Ticket to Earth (`tte_nx`)**: native `libnx` wrapper running the Unity Android ARM64 build with a minimal JNI shim layer.
+- **Daggerfall Unity (`daggerfall_nx`)**: loads the Unity Android ARM64 build on Switch via `so_loader`.
+- **Sonic Dream Team-NX**: Unity wrapper running on Switch with Vulkan via Mesa/NVK.

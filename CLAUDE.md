@@ -22,6 +22,13 @@ Unity `2020.3.9f1` project reconstruction and cross-platform port of *I Am Fish*
 - Android build: `python3 tools/build_android.py`
 - Switch `.nro` build: `python3 tools/build_switch.py`
 
+## Quality Gates
+All changes must pass the automated gates documented in [Quality Gates](docs/sot/quality-gates.md) before advancing targets (**Linux → Android → Nintendo Switch**). Every new subsystem, migration pass, or bug fix must add or enrich an automated Quality Gate (static audit, compile check, or runtime/UI test) to prevent regressions:
+- **Gate 0 (Static & Repo Hygiene)**: `python3 tools/check_all.py`
+- **Gate A / B (Unity C# 8.0 & Editor)**: `python3 scripts/verify_unity_compile.py [--gate-a-only | --license-file PATH]` (`0` errors)
+- **Gate URP/EGL (HDRP → URP De-Para)**: `python3 scripts/audit_urp_migration.py --strict` (enforces [HDRP → URP Mapping](docs/sot/hdrp-to-urp-mapping.md))
+- **Gate Linux (Build & UI/Vulkan Smoke)**: `python3 scripts/build_unity_linux.py` and `python3 scripts/test_linux_ui_flow.py` (`0` crashes, `0` `NullReferenceException`, `0` `DllNotFoundException`)
+
 ## Security & Repo Rules
 - Never commit game binaries (`*.exe`, `*.dll`, `original/*`), extracted Unity assets/scripts (`generated/unity_project/*`), Unity `.ulf` licenses, `.env`, keys, `.nro`, or `.apk`.
 - Keep `AGENTS.md` and `GEMINI.md` as symlinks to `CLAUDE.md`, and keep `docs/README.md` and `docs/sot/architecture.md` updated when architecture changes.
