@@ -3,3 +3,5 @@
 | Spec | Plan | Status | Summary |
 |---|---|---|---|
 | [Unity Project Extraction & Android Build](unity-extraction-android/spec.md) | [Implementation Plan](unity-extraction-android/plan.md) | `draft` | Phase 1 (Unity `2020.3.9f1` AssetRipper `2.0.0` extraction, UPM/C# 8.0 remediation, Gate A Roslyn pre-gate passed; Gate B `BLOCKED_NO_LICENSE`); Phase 2 (Android `arm64-v8a` IL2CPP `.apk` + Emulator pending). |
+| [HDRP-to-URP Visual Artifact Diagnosis & Remediation](hdrp-urp-visual-remediation/spec.md) | [Plan](hdrp-urp-visual-remediation/plan.md) · [588-blocker priorities](hdrp-urp-visual-remediation/blocker-prioritization.md) · [Scene Matrix](hdrp-urp-visual-remediation/scene-matrix.md) | `in progress` | Documents confirmed conversion gaps, the execution priority for current audit blockers, and visual correction coverage for all 21 scenes. |
+| [Linux PC Build Mode](linux-pc-build-mode.md) | — | `implemented` | Defaults Linux Standalone PC builds to Development Build, with `--release` as an explicit opt-out. |

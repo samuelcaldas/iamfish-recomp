@@ -19,13 +19,15 @@ Purpose:
 Inputs / CLI Arguments:
     --project-dir PATH        Unity project root (default: `generated/unity_project`).
     --output-dir PATH         Linux player output dir (default: `/mnt/svn/iamfish_builds/linux`).
+    --library-cache-dir PATH  Host Unity Library cache dir (default: XDG cache under `~/.cache`).
     --binary-name NAME        Linux player executable name (default: `IAmFish.x86_64`).
     --docker-context NAME     Docker context name (default: `docker-dev`).
     --image NAME              Unity Docker image tag (default: `iamfish-unity:2020.3.9f1`).
     --license-file PATH       Path to Unity `.ulf` license file.
     --build-only              Run only the headless Docker build stage.
     --smoke-only              Run only the host hardware Vulkan smoke test stage.
-    --development             Enable `BuildOptions.Development` in Linux player build.
+    --development             Build a Development Build (default).
+    --release                 Build without `BuildOptions.Development`.
     --disable-burst-aot       Pass `--burst-disable-compilation` and `-iamfishDisableBurst`.
     --display VALUE           X11 DISPLAY for smoke test (default: env `DISPLAY` or `:0`).
     --icd-file PATH           Vulkan ICD JSON path for `VK_ICD_FILENAMES`.
@@ -37,6 +39,7 @@ Inputs / CLI Arguments:
 
 Environment Variables:
     IAMFISH_UNITY_PROJECT_DIR Default for `--project-dir`.
+    IAMFISH_UNITY_LIBRARY_CACHE Default for `--library-cache-dir`.
     IAMFISH_LINUX_BUILD_DIR   Default for `--output-dir`.
     IAMFISH_DOCKER_CONTEXT    Default for `--docker-context`.
     IAMFISH_UNITY_IMAGE       Default for `--image`.
@@ -59,6 +62,7 @@ Outputs:
 Example Invocation:
     python3 scripts/build_unity_linux.py
     python3 scripts/build_unity_linux.py --build-only --license-file ~/.local/share/unity3d/Unity/Unity_lic.ulf
+    python3 scripts/build_unity_linux.py --build-only --release --license-file ~/.local/share/unity3d/Unity/Unity_lic.ulf
     python3 scripts/build_unity_linux.py --smoke-only --scenes all
 """
 
@@ -66,6 +70,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes.util
+import hashlib
 import json
 import os
 import re
@@ -310,41 +315,258 @@ def detect_active_unity_processes(docker_context: str, image: str) -> list[str]:
     return active
 
 
-def handle_unity_lockfile(resolved_project: Path, docker_context: str, image: str) -> None:
+def resolve_library_cache_dir(
+    resolved_project: Path, configured_cache_dir: Path | None
+) -> Path:
+    """Choose a per-project host Library cache outside the Unity project tree."""
+    if configured_cache_dir is not None:
+        cache_dir = configured_cache_dir.expanduser().resolve()
+    else:
+        xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+        cache_root = Path(xdg_cache).expanduser() if xdg_cache else Path.home() / ".cache"
+        project_key = hashlib.sha256(str(resolved_project.resolve()).encode("utf-8")).hexdigest()[:12]
+        cache_dir = (
+            cache_root
+            / "iamfish"
+            / "unity"
+            / "2020.3.9f1"
+            / project_key
+            / "Library"
+        ).resolve()
+
+    project_dir = resolved_project.resolve()
+    protected_roots = (project_dir, ROOT.resolve())
+    for protected_root in protected_roots:
+        if is_within(cache_dir, protected_root) or is_within(protected_root, cache_dir):
+            raise PreconditionError(
+                "Unity Library cache must be a dedicated directory outside the project "
+                f"and repository trees: {cache_dir}"
+            )
+    if cache_dir == Path("/"):
+        raise PreconditionError("Unity Library cache cannot be the filesystem root")
+    return cache_dir
+
+
+def copy_cached_file_if_current(source: str, destination: str) -> str:
+    """Skip completed files when resuming an interrupted Unity Library copy."""
+    source_path = Path(source)
+    destination_path = Path(destination)
+    try:
+        source_stat = source_path.stat()
+        destination_stat = destination_path.stat()
+    except FileNotFoundError:
+        pass
+    else:
+        if (
+            source_stat.st_size == destination_stat.st_size
+            and source_stat.st_mtime_ns == destination_stat.st_mtime_ns
+        ):
+            return str(destination_path)
+    return shutil.copy2(source_path, destination_path)
+
+
+def prepare_unity_library_cache(
+    resolved_project: Path, cache_dir: Path
+) -> dict[str, Any]:
+    """Create/reuse the external Library cache, seeding it from the current project cache."""
+    source_library = resolved_project / "Library"
+    if cache_dir.exists():
+        if not cache_dir.is_dir():
+            raise PreconditionError(f"Unity Library cache path is not a directory: {cache_dir}")
+        try:
+            has_cache_data = next(cache_dir.iterdir(), None) is not None
+        except OSError as exc:
+            raise PreconditionError(f"Cannot read Unity Library cache {cache_dir}: {exc}") from exc
+        if has_cache_data:
+            print(f"[build_unity_linux] Reusing Unity Library cache: {cache_dir}")
+            return {
+                "path": str(cache_dir),
+                "source_path": str(source_library),
+                "initialized": False,
+                "resumed": False,
+                "copied_from_project": False,
+            }
+        cache_dir.rmdir()
+
+    cache_dir.parent.mkdir(parents=True, exist_ok=True)
+    if source_library.is_dir():
+        temporary_cache = cache_dir.with_name(f".{cache_dir.name}.initializing")
+        resumed = temporary_cache.exists()
+        if resumed and not temporary_cache.is_dir():
+            raise PreconditionError(
+                f"Interrupted Unity Library cache copy is not a directory: {temporary_cache}"
+            )
+        action = "Resuming" if resumed else "Copying"
+        print(f"[build_unity_linux] {action} Unity Library cache from {source_library} to {cache_dir}")
+        try:
+            shutil.copytree(
+                source_library,
+                temporary_cache,
+                symlinks=True,
+                dirs_exist_ok=resumed,
+                copy_function=copy_cached_file_if_current,
+            )
+            temporary_cache.rename(cache_dir)
+        except OSError as exc:
+            raise PreconditionError(
+                f"Could not initialize Unity Library cache at {cache_dir}; "
+                f"partial data is kept at {temporary_cache} so the next run can resume: {exc}"
+            ) from exc
+        print("[build_unity_linux] Unity Library cache copy completed")
+        copied_from_project = True
+    else:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        copied_from_project = False
+        resumed = False
+        print(f"[build_unity_linux] Created empty Unity Library cache: {cache_dir}")
+
+    return {
+        "path": str(cache_dir),
+        "source_path": str(source_library),
+        "initialized": True,
+        "resumed": resumed,
+        "copied_from_project": copied_from_project,
+    }
+
+
+def prepare_unity_project_overlay(
+    resolved_project: Path, library_cache_dir: Path
+) -> Path:
+    """Prepare an NVMe project root so Unity's Temp and Library share one filesystem."""
+    overlay_root = library_cache_dir.parent
+    required_dirs = ("Assets", "Packages", "ProjectSettings")
+    optional_dirs = ("UserSettings",)
+    for name in (*required_dirs, *optional_dirs):
+        source_dir = resolved_project / name
+        if name in required_dirs and not source_dir.is_dir():
+            raise PreconditionError(f"Unity project is missing required directory: {source_dir}")
+        if not source_dir.is_dir():
+            continue
+        mount_point = overlay_root / name
+        if mount_point.exists() and not mount_point.is_dir():
+            raise PreconditionError(
+                f"Unity project overlay mount point is not a directory: {mount_point}"
+            )
+        mount_point.mkdir(parents=True, exist_ok=True)
+
+    temp_dir = overlay_root / "Temp"
+    if temp_dir.exists() and not temp_dir.is_dir():
+        raise PreconditionError(f"Unity project overlay Temp path is not a directory: {temp_dir}")
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    return overlay_root
+
+
+def handle_unity_lockfile(
+    resolved_project: Path,
+    docker_context: str,
+    image: str,
+    library_cache_dir: Path | None = None,
+) -> None:
     """Fail if Unity is actively holding lockfiles, else remove stale Unity/LMDB lockfiles."""
-    lockfiles = [
-        resolved_project / "Temp" / "UnityLockfile",
-        resolved_project / "Library" / "ArtifactDB-lock",
-        resolved_project / "Library" / "SourceAssetDB-lock",
-    ]
+    active = detect_active_unity_processes(docker_context, image)
+    if active:
+        raise PreconditionError(
+            "Unity is already running; close the Editor/container before using its Library cache: "
+            + "; ".join(active)
+        )
+    library_dirs = [resolved_project / "Library"]
+    if library_cache_dir is not None and library_cache_dir not in library_dirs:
+        library_dirs.append(library_cache_dir)
+    temp_dirs = [resolved_project / "Temp"]
+    if library_cache_dir is not None:
+        overlay_temp = library_cache_dir.parent / "Temp"
+        if overlay_temp not in temp_dirs:
+            temp_dirs.append(overlay_temp)
+    lockfiles = [temp_dir / "UnityLockfile" for temp_dir in temp_dirs]
+    for library_dir in library_dirs:
+        lockfiles.extend(
+            [library_dir / "ArtifactDB-lock", library_dir / "SourceAssetDB-lock"]
+        )
     existing = [lf for lf in lockfiles if lf.exists() or lf.is_symlink()]
     if not existing:
         return
-    active = detect_active_unity_processes(docker_context, image)
-    if active:
-        raise RuntimeError(
-            f"Unity lockfile is held by an active Unity process/container ({'; '.join(active)}): "
-            f"{existing[0]}"
-        )
     for lf in existing:
         print(f"[build_unity_linux] WARNING: Removing stale lockfile: {lf}", file=sys.stderr)
         lf.unlink()
+
+
+def remove_unwritable_script_assembly_cache(library_dir: Path) -> list[str]:
+    """Remove root-owned compiler outputs Unity cannot atomically replace."""
+    assemblies_dir = library_dir / "ScriptAssemblies"
+    if not assemblies_dir.is_dir():
+        return []
+    removed: list[str] = []
+    for path in assemblies_dir.iterdir():
+        if path.is_file() and path.suffix.lower() in {".dll", ".pdb"} and not os.access(path, os.W_OK):
+            path.unlink()
+            removed.append(path.name)
+    if removed:
+        print(
+            f"[build_unity_linux] Removed {len(removed)} non-writable ScriptAssemblies cache files",
+            file=sys.stderr,
+        )
+    return removed
+
+
+def ensure_urp_settings_writable(
+    resolved_project: Path, docker_context: str, image: str
+) -> dict[str, Any]:
+    """Repair ownership on generated URP assets created by earlier root containers."""
+    settings_dir = resolved_project / "Assets" / "Settings"
+    if not settings_dir.is_dir():
+        return {"passed": True, "repaired": False, "path": str(settings_dir)}
+    if os.access(settings_dir, os.W_OK) and all(
+        os.access(path, os.W_OK) for path in settings_dir.iterdir() if path.is_file()
+    ):
+        return {"passed": True, "repaired": False, "path": str(settings_dir)}
+
+    uid_gid = f"{os.getuid()}:{os.getgid()}"
+    project_mount = f"{resolved_project}:/work/unity_project:rw"
+    command = [
+        "docker", "--context", docker_context, "run", "--rm", "--user", "0:0",
+        "--volume", project_mount, image, "chown", "-R", uid_gid,
+        "/work/unity_project/Assets/Settings",
+    ]
+    proc = subprocess.run(command, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        return {
+            "passed": False,
+            "repaired": False,
+            "path": str(settings_dir),
+            "error": proc.stderr.strip() or proc.stdout.strip() or f"chown exit={proc.returncode}",
+        }
+    still_unwritable = not os.access(settings_dir, os.W_OK) or any(
+        not os.access(path, os.W_OK) for path in settings_dir.iterdir() if path.is_file()
+    )
+    if still_unwritable:
+        return {
+            "passed": False,
+            "repaired": True,
+            "path": str(settings_dir),
+            "error": "URP settings files remain non-writable after ownership repair",
+        }
+    print(f"[build_unity_linux] Repaired ownership of generated URP settings in {settings_dir}")
+    return {"passed": True, "repaired": True, "path": str(settings_dir)}
 
 
 def build_unity_docker_command(
     args: argparse.Namespace,
     resolved_project: Path,
     resolved_output: Path,
+    project_overlay_dir: Path,
     license_cfg: LicenseConfig,
-) -> tuple[list[str], dict[str, str] | None]:
+) -> tuple[list[str], dict[str, str] | None, str]:
     """Assemble Docker run command and optional credential env for headless Linux build."""
     uid_gid = f"{os.getuid()}:{os.getgid()}"
+    container_name = f"iamfish-linux-build-{os.getpid()}-{time.time_ns()}"
     cmd = [
         "docker",
         "--context",
         args.docker_context,
         "run",
         "--rm",
+        "--name",
+        container_name,
         "--user",
         uid_gid,
         "-e",
@@ -352,10 +574,14 @@ def build_unity_docker_command(
         "-v",
         f"{ROOT.resolve()}:/src",
         "-v",
-        f"{resolved_project}:/work/unity_project",
+        f"{project_overlay_dir}:/work/unity_project",
         "-v",
         f"{resolved_output}:/work/build_out",
     ]
+    for name in ("Assets", "Packages", "ProjectSettings", "UserSettings"):
+        source_dir = resolved_project / name
+        if source_dir.is_dir():
+            cmd.extend(["-v", f"{source_dir}:/work/unity_project/{name}"])
     if Path("/etc/machine-id").is_file():
         cmd.extend(
             [
@@ -380,8 +606,7 @@ def build_unity_docker_command(
         "-iamfishBuildOutput",
         f"/work/build_out/{args.binary_name}",
     ]
-    if args.development:
-        unity_flags.append("-iamfishDevelopment")
+    unity_flags.append("-iamfishDevelopment" if args.development else "-iamfishRelease")
     if args.disable_burst_aot:
         unity_flags.extend(["--burst-disable-compilation", "-iamfishDisableBurst"])
     unity_flags.extend(["-logFile", "/src/generated/logs/unity_linux_build.log"])
@@ -432,11 +657,75 @@ def build_unity_docker_command(
                 + " ".join([*cred_prefix, *quoted_rest]),
             ]
         )
-    return cmd, run_env
+    return cmd, run_env, container_name
+
+
+def stop_timed_out_build_container(docker_context: str, container_name: str) -> dict[str, Any]:
+    """Stop the exact remote Docker build container after the local client times out."""
+    stop_result: subprocess.CompletedProcess[str] | None = None
+    stop_error: str | None = None
+    try:
+        stop_result = subprocess.run(
+            ["docker", "--context", docker_context, "stop", "--timeout", "10", container_name],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        stop_error = "docker stop timed out"
+
+    if stop_result is not None and stop_result.returncode == 0:
+        print(f"[build_unity_linux] Stopped timed-out build container {container_name}")
+        return {"status": "stopped", "container_name": container_name}
+
+    inspect_result: subprocess.CompletedProcess[str] | None = None
+    try:
+        inspect_result = subprocess.run(
+            [
+                "docker", "--context", docker_context, "inspect", "--format",
+                "{{.State.Running}}", container_name,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired:
+        stop_error = stop_error or "docker inspect timed out"
+
+    if inspect_result is None or inspect_result.returncode != 0:
+        return {
+            "status": "already_exited",
+            "container_name": container_name,
+            "detail": stop_error or "container no longer exists",
+        }
+    if inspect_result.stdout.strip().lower() != "true":
+        return {"status": "already_exited", "container_name": container_name}
+
+    try:
+        kill_result = subprocess.run(
+            ["docker", "--context", docker_context, "kill", container_name],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired:
+        kill_result = None
+    if kill_result is not None and kill_result.returncode == 0:
+        print(f"[build_unity_linux] Killed timed-out build container {container_name}")
+        return {"status": "killed", "container_name": container_name}
+    detail = stop_error or (stop_result.stderr.strip() if stop_result else "docker stop timed out")
+    return {
+        "status": "failed",
+        "container_name": container_name,
+        "detail": detail or "container remained active after timeout",
+    }
 
 
 def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
-    """Parse Unity Editor build log for C#, BuildPlayer, Burst AOT, and license errors."""
+    """Parse Unity's actual build result separately from BuildReport diagnostics."""
     if not log_path.is_file():
         return {
             "log_present": False,
@@ -444,6 +733,9 @@ def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
             "cs_errors": [],
             "scripts_have_compiler_errors": False,
             "build_errors": ["Unity build log not found"],
+            "build_diagnostics": [],
+            "build_summary_found": False,
+            "build_summary_result": None,
             "burst_errors": [],
             "license_errors": [],
         }
@@ -451,9 +743,12 @@ def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
     text = log_path.read_text(encoding="utf-8", errors="replace")
     cs_errors: list[str] = []
     build_errors: list[str] = []
+    build_diagnostics: list[str] = []
     burst_errors: list[str] = []
     license_errors: list[str] = []
     scripts_banner = False
+    build_summary_result: str | None = None
+    build_summary_errors: int | None = None
 
     license_patterns = (
         "failed to activate/update license",
@@ -472,6 +767,11 @@ def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
         "buildresult: failed",
         "scripts have compiler errors",
         "execute method iamfishlinuxbuild.buildlinuxplayer",
+        "executemethod class 'iamfishlinuxbuild' could not be found",
+        "unhandled build exception",
+        "unauthorizedaccessexception",
+        "an item with same key has already been added",
+        "couldn't be written",
     )
     burst_patterns = (
         "burst",
@@ -488,6 +788,15 @@ def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
             continue
         lower = line.lower()
 
+        summary_match = re.search(
+            r"\[iamfishlinuxbuild\]\s+buildsummary\s+result=(\w+).*?\btotalErrors=(\d+)",
+            line,
+            re.IGNORECASE,
+        )
+        if summary_match:
+            build_summary_result = summary_match.group(1)
+            build_summary_errors = int(summary_match.group(2))
+
         if re.search(r"\berror CS\d+\b", line) and len(cs_errors) < 100:
             cs_errors.append(line[:300])
         if "scripts have compiler errors" in lower:
@@ -502,27 +811,32 @@ def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
         ):
             if len(license_errors) < 25:
                 license_errors.append(line[:300])
-        if (
-            "[iamfishlinuxbuild] buildsteperror" in lower
-            or (
-                "[iamfishlinuxbuild] buildsummary" in lower
-                and (
-                    re.search(r"\btotalErrors=[1-9]\d*\b", line) is not None
-                    or re.search(r"\bresult=(?:Failed|Cancelled)\b", line, re.IGNORECASE) is not None
-                )
-            )
-            or (
-                any(pat in lower for pat in build_patterns)
-                and (
-                    "error" in lower
-                    or "failed" in lower
-                    or "exception" in lower
-                    or "not found" in lower
-                )
+        if "[iamfishlinuxbuild] buildstepdiagnostic" in lower or "[iamfishlinuxbuild] buildsteperror" in lower:
+            if len(build_diagnostics) < 150 and line[:300] not in build_diagnostics:
+                build_diagnostics.append(line[:300])
+        elif (
+            any(pat in lower for pat in build_patterns)
+            and (
+                "error" in lower
+                or "failed" in lower
+                or "exception" in lower
+                or "not found" in lower
             )
         ):
             if len(build_errors) < 50 and line[:300] not in build_errors:
                 build_errors.append(line[:300])
+
+        if (
+            lower.startswith("shader error in ")
+            or "indexoutofrangeexception" in lower
+            or (
+                "materialpostprocessor.onpostprocessallassets" in lower
+                and ("exception" in lower or "error" in lower)
+            )
+        ):
+            detail = line[:300]
+            if detail not in build_errors and len(build_errors) < 50:
+                build_errors.append(detail)
         if (
             not re.match(r"^\d+(?:\.\d+)?\s+[kmgt]?b\s+\d+(?:\.\d+)?%", lower)
             and any(pat in lower for pat in burst_patterns)
@@ -531,12 +845,29 @@ def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
             if len(burst_errors) < 30:
                 burst_errors.append(line[:300])
 
+    if build_summary_result is None:
+        build_errors.append("Unity BuildSummary was not found in the Editor log")
+    elif build_summary_result.lower() not in {"succeeded", "success"}:
+        build_errors.append(f"Unity BuildSummary result={build_summary_result}")
+        build_errors.extend(
+            item for item in build_diagnostics if "[iamfishlinuxbuild] buildsteperror" in item.lower()
+        )
+    elif build_summary_errors:
+        build_diagnostics.append(
+            f"Unity BuildSummary result={build_summary_result} totalErrors={build_summary_errors}; "
+            "retained as BuildReport diagnostics because Unity reported success"
+        )
+
     return {
         "log_present": True,
         "cs_errors_count": len(cs_errors),
         "cs_errors": cs_errors,
         "scripts_have_compiler_errors": scripts_banner,
         "build_errors": build_errors,
+        "build_diagnostics": build_diagnostics,
+        "build_summary_found": build_summary_result is not None,
+        "build_summary_result": build_summary_result,
+        "build_summary_total_errors": build_summary_errors,
         "burst_errors": burst_errors,
         "license_errors": license_errors,
     }
@@ -558,6 +889,49 @@ def verify_built_artifacts(resolved_output: Path, binary_name: str) -> list[str]
     if not player_so.is_file():
         errors.append(f"Missing UnityPlayer.so: {player_so}")
     return errors
+
+
+def run_urp_migration_prebuild(resolved_project: Path) -> dict[str, Any]:
+    """Apply idempotent URP material conversion and seed upgrader state before Unity import."""
+    report_path = ROOT / "generated" / "urp-migration-report.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "migrate_hdrp_to_urp.py"),
+            "--project-dir",
+            str(resolved_project),
+            "--report",
+            str(report_path),
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.stdout.strip():
+        print(proc.stdout.strip())
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit={proc.returncode}"
+        return {"passed": False, "report_path": str(report_path.relative_to(ROOT)), "error": detail}
+    report: dict[str, Any] = {}
+    if report_path.is_file():
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    return {
+        "passed": True,
+        "report_path": str(report_path.relative_to(ROOT)),
+        "material_count": report.get("materials", {}).get("scanned"),
+        "materials_modified": report.get("materials", {}).get("modified"),
+        "unbound_nonstandard_texture_materials": len(
+            report.get("materials", {}).get("unbound_nonstandard_textures", [])
+        ),
+        "volume_overrides_converted": len(
+            report.get("volume_overrides", {}).get("converted_volume_overrides", [])
+        ),
+        "unsupported_exposure_modes": report.get("volume_overrides", {}).get(
+            "unsupported_exposure_modes", []
+        ),
+        "urp_material_upgrader_state": report.get("urp_material_upgrader_state"),
+    }
 
 
 def run_build_stage(
@@ -582,11 +956,71 @@ def run_build_stage(
             "log_path": str(BUILD_LOG_PATH.relative_to(ROOT)),
         }
 
-    handle_unity_lockfile(resolved_project, args.docker_context, args.image)
-    cmd, run_env = build_unity_docker_command(args, resolved_project, resolved_output, license_cfg)
+    library_cache_dir = resolve_library_cache_dir(
+        resolved_project, args.library_cache_dir
+    )
+    handle_unity_lockfile(
+        resolved_project,
+        args.docker_context,
+        args.image,
+        library_cache_dir,
+    )
+
+    urp_migration = run_urp_migration_prebuild(resolved_project)
+    if not urp_migration.get("passed"):
+        return {
+            "executed": False,
+            "status": "FAILED",
+            "license_source": license_cfg.source,
+            "exit_code": None,
+            "duration_sec": 0.0,
+            "cs_errors_count": None,
+            "build_errors": [f"URP prebuild migration failed: {urp_migration.get('error')}"],
+            "build_diagnostics": [],
+            "urp_migration": urp_migration,
+            "burst_errors": [],
+            "license_errors": [],
+            "log_path": str(BUILD_LOG_PATH.relative_to(ROOT)),
+        }
+
+    library_cache = prepare_unity_library_cache(resolved_project, library_cache_dir)
+    project_overlay_dir = prepare_unity_project_overlay(
+        resolved_project, library_cache_dir
+    )
+    library_cache["project_overlay_path"] = str(project_overlay_dir)
+    removed_script_assemblies = remove_unwritable_script_assembly_cache(library_cache_dir)
+    urp_settings_permissions = ensure_urp_settings_writable(
+        resolved_project, args.docker_context, args.image
+    )
+    if not urp_settings_permissions.get("passed"):
+        return {
+            "executed": False,
+            "status": "FAILED",
+            "license_source": license_cfg.source,
+            "exit_code": None,
+            "duration_sec": 0.0,
+            "cs_errors_count": None,
+            "build_errors": [f"Could not make generated URP settings writable: {urp_settings_permissions.get('error')}"],
+            "build_diagnostics": [],
+            "urp_migration": urp_migration,
+            "library_cache": library_cache,
+            "urp_settings_permissions": urp_settings_permissions,
+            "removed_unwritable_script_assemblies": removed_script_assemblies,
+            "forced_editor_recompile_source": None,
+            "burst_errors": [],
+            "license_errors": [],
+            "log_path": str(BUILD_LOG_PATH.relative_to(ROOT)),
+        }
+    cmd, run_env, container_name = build_unity_docker_command(
+        args,
+        resolved_project,
+        resolved_output,
+        project_overlay_dir,
+        license_cfg,
+    )
     print(
         f"[build] Building StandaloneLinux64 in {args.image} ({args.docker_context}) "
-        f"-> {resolved_output / args.binary_name}"
+        f"-> {resolved_output / args.binary_name} (container={container_name})"
     )
     t0 = time.monotonic()
     try:
@@ -602,6 +1036,11 @@ def run_build_stage(
     except subprocess.TimeoutExpired:
         timed_out = True
         rc = 124
+    timeout_cleanup = (
+        stop_timed_out_build_container(args.docker_context, container_name)
+        if timed_out
+        else None
+    )
     elapsed = round(time.monotonic() - t0, 2)
 
     audit = parse_unity_build_log(BUILD_LOG_PATH)
@@ -609,6 +1048,10 @@ def run_build_stage(
     combined_build_errors = list(audit["build_errors"]) + artifact_errors
     if timed_out:
         combined_build_errors.insert(0, f"Build container timed out after {args.build_timeout}s")
+    if timeout_cleanup and timeout_cleanup.get("status") == "failed":
+        combined_build_errors.append(
+            f"Timed-out build container cleanup failed: {timeout_cleanup.get('detail')}"
+        )
 
     if audit["license_errors"]:
         status = "BLOCKED_LICENSE_ERROR"
@@ -617,6 +1060,7 @@ def run_build_stage(
         and rc == 0
         and audit["cs_errors_count"] == 0
         and not audit["scripts_have_compiler_errors"]
+        and audit.get("build_summary_result", "").lower() == "succeeded"
         and not combined_build_errors
     ):
         status = "PASSED"
@@ -632,11 +1076,21 @@ def run_build_stage(
         "status": status,
         "license_source": license_cfg.source,
         "exit_code": rc,
+        "container_name": container_name,
         "duration_sec": elapsed,
         "cs_errors_count": audit["cs_errors_count"],
         "cs_errors_sample": audit["cs_errors"][:25],
         "scripts_have_compiler_errors": audit["scripts_have_compiler_errors"],
         "build_errors": combined_build_errors,
+        "build_diagnostics": audit.get("build_diagnostics", []),
+        "build_summary_result": audit.get("build_summary_result"),
+        "build_summary_total_errors": audit.get("build_summary_total_errors"),
+        "timeout_cleanup": timeout_cleanup,
+        "urp_migration": urp_migration,
+        "library_cache": library_cache,
+        "removed_unwritable_script_assemblies": removed_script_assemblies,
+        "forced_editor_recompile_source": None,
+        "urp_settings_permissions": urp_settings_permissions,
         "burst_errors": audit["burst_errors"],
         "license_errors": audit["license_errors"],
         "log_path": str(BUILD_LOG_PATH.relative_to(ROOT)),
@@ -800,7 +1254,7 @@ def parse_smoke_player_log(log_path: Path, expected_scenes: list[str]) -> dict[s
     vulkan_renderer = False
     vulkan_device: str | None = None
     hdrp_failed = False
-    hdrp_seen = False
+    urp_seen = False
     tmp_fonts_ok = False
     tmp_fonts_fail = False
 
@@ -831,6 +1285,7 @@ def parse_smoke_player_log(log_path: Path, expected_scenes: list[str]) -> dict[s
             line,
         )
         if gfx_match:
+            urp_seen = "rp=UniversalRenderPipelineAsset" in line
             if gfx_match.group(1).strip().lower() == "vulkan":
                 vulkan_renderer = True
             vulkan_device = gfx_match.group(2).strip()
@@ -838,7 +1293,6 @@ def parse_smoke_player_log(log_path: Path, expected_scenes: list[str]) -> dict[s
             vulkan_device = line.split("Renderer:", 1)[1].strip()
 
         if "hdrp" in lower or "hdrenderpipeline" in lower or "[smoketest] hdrp" in lower:
-            hdrp_seen = True
             if "failed" in lower or "error" in lower or "null" in lower:
                 hdrp_failed = True
 
@@ -861,10 +1315,14 @@ def parse_smoke_player_log(log_path: Path, expected_scenes: list[str]) -> dict[s
                 scenes_loaded.append(scene_name)
 
         is_summary = "[SmokeTest] SUMMARY" in line
+        # Exception samples echo previously logged exceptions and, on this
+        # player, Unity prefixes each echo with another captured sample line.
+        # Count the original runtime log entry once, not these report summaries.
+        is_exception_sample = "[SmokeTest] EXCEPTION_SAMPLE[" in line
         if is_summary and "status=PASSED" in line:
             summary_passed = True
 
-        if not is_summary:
+        if not is_summary and not is_exception_sample:
             if "dllnotfoundexception" in lower:
                 dll_not_found_count += 1
                 if len(exception_samples) < 30:
@@ -888,7 +1346,7 @@ def parse_smoke_player_log(log_path: Path, expected_scenes: list[str]) -> dict[s
         and "llvmpipe" not in dev_lower
         and dev_lower != "null"
     )
-    hdrp_verified = (hdrp_seen or summary_passed) and not hdrp_failed
+    hdrp_verified = urp_seen and not hdrp_failed
     tmp_fonts_verified = tmp_fonts_ok and not tmp_fonts_fail
     missing_scenes = [s for s in expected_scenes if s not in scenes_loaded]
 
@@ -930,6 +1388,10 @@ def run_smoke_stage(
     if icd_file is not None:
         env["VK_ICD_FILENAMES"] = str(icd_file)
 
+    from urp_evidence import manifest
+    captures = ROOT / "generated" / "captures" / str(time.time_ns())
+    captures.mkdir(parents=True)
+    env["IAMFISH_CAPTURE_DIR"] = str(captures)
     cmd = [
         str(binary_path),
         "-force-vulkan",
@@ -1022,6 +1484,8 @@ def run_smoke_stage(
         "icd_file": str(icd_file) if icd_file else None,
         "vulkan_device": parsed["vulkan_device"],
         "vulkan_verified": parsed["vulkan_verified"],
+        "capture_dir": str(captures),
+        "frames": manifest(binary_path, captures, expected_scenes),
         "hdrp_verified": parsed["hdrp_verified"],
         "tmp_fonts_verified": parsed["tmp_fonts_verified"],
         "shims": parsed["shims"],
@@ -1120,6 +1584,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="StandaloneLinux64 output directory (default: IAMFISH_LINUX_BUILD_DIR or /mnt/svn/iamfish_builds/linux).",
     )
     parser.add_argument(
+        "--library-cache-dir",
+        type=Path,
+        default=None,
+        help="Host Unity Library cache directory (default: XDG cache under ~/.cache, per project).",
+    )
+    parser.add_argument(
         "--binary-name",
         default="IAmFish.x86_64",
         help="Executable filename inside --output-dir (default: IAmFish.x86_64).",
@@ -1151,11 +1621,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Run only the host hardware GPU Vulkan smoke test stage.",
     )
-    parser.add_argument(
+    build_mode_group = parser.add_mutually_exclusive_group()
+    build_mode_group.add_argument(
         "--development",
+        dest="development",
         action="store_true",
-        help="Build with BuildOptions.Development enabled.",
+        help="Build a Development Build (default).",
     )
+    build_mode_group.add_argument(
+        "--release",
+        dest="development",
+        action="store_false",
+        help="Build without BuildOptions.Development.",
+    )
+    parser.set_defaults(development=True)
     parser.add_argument(
         "--disable-burst-aot",
         action="store_true",
@@ -1207,6 +1686,7 @@ def write_report(
     binary_name: str,
     docker_context: str,
     image: str,
+    build_mode: str,
     overall_status: str,
     build_data: dict[str, Any],
     smoke_data: dict[str, Any],
@@ -1221,6 +1701,7 @@ def write_report(
         "binary_path": str(resolved_output / binary_name),
         "docker_context": docker_context,
         "image": image,
+        "build_mode": build_mode,
         "overall_status": overall_status,
         "build": build_data,
         "smoke": smoke_data,
@@ -1245,8 +1726,14 @@ def main(argv: list[str] | None = None) -> int:
         get_config_value("IAMFISH_UNITY_PROJECT_DIR", dotenv_values) or DEFAULT_PROJECT_DIR
     )
     output_arg = args.output_dir or Path(
-        get_config_value("IAMFISH_LINUX_BUILD_DIR", dotenv_values) or DEFAULT_SVN_BUILD_DIR
+        get_config_value("IAMFISH_LINUX_BUILD_DIR", dotenv_values)
+        or (DEFAULT_BUILD_SYMLINK if DEFAULT_BUILD_SYMLINK.is_dir() else DEFAULT_SVN_BUILD_DIR)
     )
+    configured_library_cache = args.library_cache_dir or get_config_value(
+        "IAMFISH_UNITY_LIBRARY_CACHE", dotenv_values
+    )
+    if configured_library_cache:
+        args.library_cache_dir = Path(configured_library_cache).expanduser()
     args.docker_context = args.docker_context or (
         get_config_value("IAMFISH_DOCKER_CONTEXT", dotenv_values) or "docker-dev"
     )
@@ -1256,6 +1743,7 @@ def main(argv: list[str] | None = None) -> int:
 
     run_build = not args.smoke_only
     run_smoke = not args.build_only
+    build_mode = "development" if args.development else "release"
     build_data = default_build_report()
     smoke_data = default_smoke_report()
 
@@ -1283,6 +1771,7 @@ def main(argv: list[str] | None = None) -> int:
             args.binary_name,
             args.docker_context,
             args.image,
+            build_mode,
             overall_status,
             build_data,
             smoke_data,
@@ -1302,6 +1791,7 @@ def main(argv: list[str] | None = None) -> int:
             args.binary_name,
             args.docker_context,
             args.image,
+            build_mode,
             "FAILED",
             build_data,
             smoke_data,
@@ -1318,6 +1808,7 @@ def main(argv: list[str] | None = None) -> int:
         args.binary_name,
         args.docker_context,
         args.image,
+        build_mode,
         overall_status,
         build_data,
         smoke_data,

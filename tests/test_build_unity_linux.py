@@ -17,7 +17,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
+import io
 import json
 import os
 import re
@@ -341,6 +343,8 @@ class TestBuildUnityLinuxCLI(unittest.TestCase):
             "--license-file",
             "--build-only",
             "--smoke-only",
+            "--development",
+            "--release",
             "--disable-burst-aot",
             "--display",
             "--icd-file",
@@ -650,9 +654,57 @@ class TestBuildUnityLinuxModuleParsers(unittest.TestCase):
             log_path.write_text(text, encoding="utf-8")
             return self.mod.parse_smoke_player_log(log_path, stems)
 
+    def test_build_mode_defaults_to_development_and_release_is_explicit(self) -> None:
+        self.assertTrue(self.mod.parse_args([]).development)
+        self.assertTrue(self.mod.parse_args(["--development"]).development)
+        self.assertFalse(self.mod.parse_args(["--release"]).development)
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            with self.assertRaises(SystemExit):
+                self.mod.parse_args(["--development", "--release"])
+
+    def test_build_report_records_selected_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            report_path = Path(tmpdir) / "build-report.json"
+            self.mod.write_report(
+                report_path,
+                Path("project"),
+                Path("/resolved/project"),
+                Path("output"),
+                Path("/resolved/output"),
+                "IAmFish.x86_64",
+                "docker-dev",
+                "iamfish-unity:2020.3.9f1",
+                "development",
+                "BUILD_PASSED",
+                self.mod.default_build_report(),
+                self.mod.default_smoke_report(),
+            )
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["build_mode"], "development")
+
+    def test_unity_editor_helper_defaults_to_development_and_supports_release(self) -> None:
+        prepare_script = REPO_ROOT / "scripts" / "prepare_unity_project.py"
+        tree = ast.parse(prepare_script.read_text(encoding="utf-8"), filename=str(prepare_script))
+        helper_template = None
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign):
+                continue
+            if any(
+                isinstance(target, ast.Name) and target.id == "IAMFISH_LINUX_BUILD_CS"
+                for target in node.targets
+            ):
+                helper_template = ast.literal_eval(node.value)
+                break
+
+        self.assertIsNotNone(helper_template)
+        self.assertIn("bool development = true;", helper_template)
+        self.assertIn('args[i] == "-iamfishRelease"', helper_template)
+        self.assertIn("options = development ? BuildOptions.Development : BuildOptions.None", helper_template)
+
     def test_module_build_log_clean_vs_cs_error_vs_burst_vs_license(self) -> None:
         clean = self._parse_build(
             "Building Player for StandaloneLinux64\n"
+            "[IamFishLinuxBuild] BuildSummary result=Succeeded totalErrors=0\n"
             "Build completed with a result of 'Succeeded' in 42 seconds\n"
         )
         self.assertTrue(clean["log_present"])
@@ -691,6 +743,8 @@ class TestBuildUnityLinuxModuleParsers(unittest.TestCase):
             tmp = Path(tmpdir)
             proj_dir = tmp / "unity_project"
             (proj_dir / "Temp").mkdir(parents=True, exist_ok=True)
+            for folder in ("Assets", "Packages", "ProjectSettings"):
+                (proj_dir / folder).mkdir()
             out_dir = tmp / "build_out"
             out_dir.mkdir(parents=True, exist_ok=True)
             fake_ulf = tmp / "Unity_lic.ulf"
@@ -706,6 +760,7 @@ class TestBuildUnityLinuxModuleParsers(unittest.TestCase):
             )
             args = argparse.Namespace(
                 license_file=fake_ulf,
+                library_cache_dir=tmp / "nvme/Library",
                 docker_context="docker-dev",
                 image="iamfish-unity:2020.3.9f1",
                 binary_name="IAmFish.x86_64",
@@ -715,7 +770,8 @@ class TestBuildUnityLinuxModuleParsers(unittest.TestCase):
             )
             fake_proc = mock.Mock(returncode=0)
             with (
-                mock.patch.object(self.mod, "ROOT", tmp),
+                mock.patch.object(self.mod, "ROOT", tmp / "generated"),
+                mock.patch.object(self.mod, "run_urp_migration_prebuild", return_value={"passed": True}),
                 mock.patch.object(self.mod, "BUILD_LOG_PATH", fake_log),
                 mock.patch.object(self.mod, "LOGS_DIR", fake_logs_dir),
                 mock.patch.object(self.mod, "detect_active_unity_processes", return_value=[]),
@@ -751,16 +807,26 @@ class TestBuildUnityLinuxModuleParsers(unittest.TestCase):
                 password="",
                 serial="",
             )
-            cmd, _ = self.mod.build_unity_docker_command(args, tmp / "proj", tmp / "out", lic_cfg)
+            cmd, _, _ = self.mod.build_unity_docker_command(args, tmp / "proj", tmp / "out", tmp / "nvme", lic_cfg)
             cmd_joined = " ".join(cmd)
             self.assertIn("HOME=/tmp/unity_home", cmd_joined)
             self.assertIn("ln -sf /tmp/unity_lic/Unity_lic.ulf /tmp/unity_home/.local/share/unity3d/Unity/Unity_lic.ulf", cmd_joined)
             self.assertNotIn(":/tmp/unity_home/.local/share/unity3d/Unity/Unity_lic.ulf:ro", cmd_joined)
             if Path("/etc/machine-id").is_file():
                 self.assertIn("/etc/machine-id:/etc/machine-id:ro", cmd_joined)
+            self.assertIn("-iamfishRelease", cmd_joined)
+
+            args.development = True
+            development_cmd, _, _ = self.mod.build_unity_docker_command(
+                args, tmp / "proj", tmp / "out", tmp / "nvme", lic_cfg
+            )
+            development_cmd_joined = " ".join(development_cmd)
+            self.assertIn("-iamfishDevelopment", development_cmd_joined)
+            self.assertNotIn("-iamfishRelease", development_cmd_joined)
 
     def test_module_smoke_log_clean_and_failure_modes(self) -> None:
-        clean = self._parse_smoke(make_clean_smoke_log())
+        self.assertFalse(self._parse_smoke(make_clean_smoke_log())["hdrp_verified"])
+        clean = self._parse_smoke(make_clean_smoke_log().replace("deviceType=Vulkan", "deviceType=Vulkan rp=UniversalRenderPipelineAsset"))
         self.assertTrue(clean["log_present"])
         self.assertTrue(clean["vulkan_verified"])
         self.assertTrue(clean["hdrp_verified"])
@@ -830,6 +896,7 @@ class TestLiveLinuxBuildAndSmokeArtifacts(unittest.TestCase):
         self.assertTrue(LINUX_REPORT_PATH.is_file(), f"Missing {LINUX_REPORT_PATH}")
         report = json.loads(LINUX_REPORT_PATH.read_text(encoding="utf-8"))
         self.assertEqual(report.get("overall_status"), "PASSED")
+        self.assertIn(report.get("build_mode"), ("development", "release"))
 
         build = report.get("build", {})
         self.assertTrue(build.get("executed"))

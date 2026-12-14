@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 def main() -> int:
     checks = [
         [sys.executable, str(ROOT / "tools" / "check_platform_header.py")],
+        [sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tests"),
+         "-p", "test_urp_*.py"],
     ]
     for cmd in checks:
         subprocess.run(cmd, check=True)

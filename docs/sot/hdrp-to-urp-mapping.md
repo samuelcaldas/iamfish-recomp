@@ -1,35 +1,44 @@
-# HDRP → URP De-Para Mapping & Guardrails
+# HDRP → URP Mapping & Porting Status
 
-Exhaustive 1:1 mapping table used by `scripts/migrate_hdrp_to_urp.py` and enforced by `scripts/audit_urp_migration.py` (**Gate URP/EGL**).
+This document describes automated conversion and remaining visual work; it is **not** evidence of visual completion. `scripts/migrate_hdrp_to_urp.py` converts compatible material fields and common post-processing Volume overrides from the checksum-validated clean reference, and removes selected HDRP component markers. `scripts/prepare_unity_project.py` keeps the project URP-only by removing the unreferenced embedded HDRP package and stale HDRP lock entries, then generates `IamFishUrpSetup` to initialize URP material-upgrade state and fill renderer resources during Editor builds. Scene-specific lights, sky/fog, cameras, custom passes, and specialized shader families still require separate porting and visual validation. The 2026-12-13 default-environment Linux build passed with zero errors and its Vulkan smoke loaded 21/21 scenes; the player audit confirms URP and no HDRP assemblies. The source-derived default Volume profile now supplies mapped sky and height-fog defaults to the runtime environment features. The menu and Puffer 1 captures remain visually defective. The current strict audit reports 588 blockers. The UI driver confirms save buttons are built but uses OCR to detect that the save panel is not visible. See the [visual artifact diagnosis and remediation spec](../specs/hdrp-urp-visual-remediation/spec.md) for current status and the [all-scene visual matrix](../specs/hdrp-urp-visual-remediation/scene-matrix.md).
 
 ## 1. Package & Pipeline Asset
 
-| HDRP Source | URP Target | Enforcement |
+| HDRP Source | URP Target | Current status |
 |---|---|---|
-| `com.unity.render-pipelines.high-definition` | `com.unity.render-pipelines.universal@10.5.0` | `Packages/manifest.json` |
-| `HDRenderPipelineAsset` | `Assets/Settings/URP_PipelineAsset.asset` (`ForwardRendererData`) | `GraphicsSettings` & `QualitySettings` |
+| `com.unity.render-pipelines.high-definition` | `com.unity.render-pipelines.universal@10.5.0` | The manifest conversion removes HDRP. Preparation removes the stale embedded HDRP directory and unreferenced HDRP/HDRP Config lock entries; two licensed preparation/Editor passes found zero file differences across 46,884 project files. |
+| `HDRenderPipelineAsset` | `Assets/Settings/URP_PipelineAsset.asset` + `URP_ForwardRenderer.asset` | The generated Editor helper assigns the pipeline to `GraphicsSettings` and every Quality level, reloads package renderer resources, enables depth/opaque textures and HDR, and persists URP's material-upgrade version. The default-environment player build had zero errors; Vulkan smoke loaded 21/21 scenes. The player audit confirms the active `UniversalRenderPipelineAsset` and no HDRP managed assemblies. |
 
 ## 2. Shaders & Materials (`.mat`)
 
-| HDRP Property / Shader | URP Target | Notes |
+| HDRP Property / Shader | URP Target | Current status |
 |---|---|---|
-| Extracted `Assets/Shader/*.shader` (non-UI/TMP) | `Universal Render Pipeline/Lit` (`933532a4fcc9baf4fa0491de14d08ed7`) | Eliminates solid-white / uncompiled HDRP shaders |
-| `- _BaseColorMap:` | `- _BaseMap:` | Albedo texture binding |
-| `- _NormalMap:` | `- _BumpMap:` | Normal map binding |
-| `- _SurfaceType:` | `- _Surface:` | `0` = Opaque, `1` = Transparent (glass/water) |
-| `- _AlphaCutoffEnable:` | `- _AlphaClip:` | `0` = Off, `1` = Alpha-clipped foliage/algae |
+| HDRP Lit-compatible materials | `Universal Render Pipeline/Lit` | Supported properties are now translated by `migrate_hdrp_to_urp.py`; shader families with custom graph properties remain unresolved and are listed in the migration report. |
+| AssetRipper Shader Graph exports | URP ShaderLab implementations | The current audit finds 225 placeholder shader assets, with 12 materials directly referencing those shaders. Candidate URP implementations now cover standard PBR, four-layer vertex blend, water, and fish-eye gloss; usage mapping and current-player visual comparisons remain pending. |
+| `_BaseColorMap` | `_BaseMap` | Texture binding is translated; `Texture2D_8ED1370B` and clearly named base-colour aliases are copied to `_BaseMap`. Unknown VFX/refraction/blend fields are not guessed. |
+| `_MainTex` on URP/Lit-compatible materials | `_BaseMap` | Generic materials retain the existing alias. TMP SDF materials are explicitly exempt because `TextMeshPro/Distance Field` samples `_MainTex`; the converter restores prior `_BaseMap` conversions. |
+| TMP SDF atlas references | TMP material `_MainTex` + valid `TMP_FontAsset.m_AtlasTextures` | The white text blocks traced to `_MainTex` being renamed to `_BaseMap`; one fallback font also pointed to an empty 0×0 embedded texture. Both are repaired to the correct imported atlas, and the static TMP audit and default-environment TMP smoke check pass. Menu text is readable; map/gameplay text remains unverified because the save panel is not visibly open. |
+| `_NormalMap`, `_normalMap`, `_Normal` | `_BumpMap` | Normal textures are mapped and `_NORMALMAP` is synchronized. |
+| `_MaskMap` | `_MetallicGlossMap` | HDRP R metallic/A smoothness channels map to URP Lit's corresponding channels. |
+| `_EmissiveColorMap`, `_EmissiveColor` | `_EmissionMap`, `_EmissionColor` | Compatible emission fields are translated; emission strength still needs visual calibration. |
+| `_SurfaceType`, `_AlphaCutoffEnable`, `_AlphaCutoff`, `_CullMode`, `_DoubleSidedEnable` | `_Surface`, `_AlphaClip`, `_Cutoff`, `_Cull` | Surface, clipping threshold, and double-sided/culling fields are converted; alpha behavior still needs foliage validation. |
+| Vertex-blend and multi-layer materials (`_lyr00BaseColour`, `_lyr00MGOE`, etc.) | `IamFish/Layered` URP shader | Four-layer color, mask, noise, and PBR inputs are implemented as a candidate replacement. Every material/renderer using the family still needs validation against source appearance. |
 
 ## 3. Scene & Prefab Components (`.unity`, `.prefab`, `.asset`)
 
-| HDRP Component / Setting | URP Target | Notes |
+| HDRP Component / Setting | URP Target | Current status |
 |---|---|---|
-| `m_Intensity: > 10.0` (Lux) | Clamped `0.50`–`3.00` (`val / 10000.0`) | Prevents whiteout overexposure |
-| `HDAdditionalCameraData`, `HDAdditionalLightData` | Stripped from YAML | URP auto-attaches `UniversalAdditional*` |
-| `HDRISky`, `VisualEnvironment`, `HDShadowSettings` | Stripped from YAML | HDRP-only Volume overrides |
+| `HDAdditionalCameraData` | `UniversalAdditionalCameraData` on cameras | The clean source contains 67 camera components across 20 scenes. Conversion keys by serialized GameObject file ID and enables post-processing. Camera masks audit 19/19 with zero mismatches. Seven duplicate source camera identities remain pending. The default-environment player build and runtime scene smoke pass, but mask equivalence alone does not establish visual equivalence. |
+| `HDAdditionalLightData` used by `SetLightIntensityDistance` | URP `Light` | The serialized MonoScript now resolves in URP and applies the authored distance curve through `Light.intensity`. Numeric HDRP/URP equivalence and scene brightness still need calibration. |
+| HDRP Tonemapping, Bloom, LiftGammaGain, SplitToning, ShadowsMidtonesHighlights | URP post-processing Volume overrides | Script GUIDs from the clean export are converted in profile assets; custom tonemapping maps to ACES. Rendered profile calibration remains pending. |
+| HDRP Exposure | URP `ColorAdjustments.postExposure` | There is no direct numeric mapping in URP 10.5. The converter keeps the HDRP EV100 fields for provenance, sets URP `postExposure` to neutral 0, and reports each asset for scene-level calibration. The previous `compensation - fixedExposure` mapping yielded `-11.43 EV` in the active main-menu profile and made the rebuilt scene nearly black once camera post-processing was enabled. |
+| `HDRISky`, `VisualEnvironment`, HDRP Fog, Physically Based Sky, indirect lighting, shadow settings, SSR/refraction | Custom `IamFish` Volume components plus URP renderer feature | Component GUIDs and mapped parameter values are restored from the clean reference; HDRI texture references are rebound. `IamFishEnvironment`, `IamFishAtmosphere`, and `IamFishHeightFog` also receive mapped values from the clean-export `DefaultSettingsVolumeProfile`. The audit retains 133 blockers because semantic coverage and scene visuals are not yet proven. |
+| HDRP light intensity | Calibrated URP light settings | `urp_lighting.json` records a provisional mapping derived from existing staged values. All scene light identities are accounted for, but the calibration remains unapproved until compared with original-game evidence. |
+| HDRP `CustomPass` effects (water, translucent shadows, etc.) | URP renderer features or compatible shader replacements | The serialized `TranslucentShadowRenderer` class now resolves with its original MonoScript GUID, avoiding missing-script components. Its HDRP shadow manager/pass, water depth/intersection, and remaining custom features are still unported. |
 
 ## 4. C# Scripts (`.cs`)
 
 | HDRP Symbol | URP Target | Notes |
 |---|---|---|
 | `UnityEngine.Rendering.HighDefinition` | `#if UNITY_PIPELINE_HDRP` | Guarded in `GraphicsService`, `WaterMaps`, `WaterForcesService`, `VehicularWaterArbitrary`, `PCGraphicsSettings`, etc. |
-| `HDAdditionalCameraData`, `WaterGlobals`, `TranslucentShadowManager`, `FrameSettings*`, `HDCamera`, `DensityVolume` | `Assets/Scripts/Assembly-CSharp/UrpHdrpCompatStubs.cs` (`#if !UNITY_PIPELINE_HDRP`) | Preserves signatures with `0` Roslyn errors |
+| `HDAdditionalCameraData`, `WaterGlobals`, `TranslucentShadowManager`, `FrameSettings*`, `HDCamera`, `DensityVolume` | `Assets/Scripts/Assembly-CSharp/UrpHdrpCompatStubs.cs` (`#if !UNITY_PIPELINE_HDRP`) | Preserves required signatures with zero Roslyn errors; the stub manager does not implement translucent shadows. `TranslucentShadowRenderer` is separately retained as a no-op URP component until its renderer feature is ported. |

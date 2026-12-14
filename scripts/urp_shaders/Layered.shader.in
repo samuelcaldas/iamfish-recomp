@@ -1,0 +1,70 @@
+Shader "IAmFish/Layered"
+{
+    Properties {
+        _Cull ("Cull", Float) = 2
+        _ENABLELYR01 ("Red layer", Float) = 0
+        _ENABLLYR02 ("Green layer", Float) = 0
+        _ENABLELYR03 ("Blue layer", Float) = 0
+        // PROPERTIES
+    }
+    SubShader {
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" }
+        Pass {
+            Tags { "LightMode"="UniversalForward" }
+            Cull [_Cull]
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma target 3.5
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            SAMPLER(sampler_lyr00BaseColour);
+            // TEXTURES
+            CBUFFER_START(UnityPerMaterial)
+            half _ENABLELYR01, _ENABLLYR02, _ENABLELYR03;
+            // PARAMETERS
+            CBUFFER_END
+            float4 _IamFishIndirect;
+            struct Attributes {
+                float3 position : POSITION; float3 normal : NORMAL; float4 tangent : TANGENT;
+                float2 uv : TEXCOORD0; half4 color : COLOR;
+            };
+            struct Varyings {
+                float4 pos : SV_POSITION; float3 world : TEXCOORD0; float2 uv : TEXCOORD1;
+                half3 normal : TEXCOORD2; half4 tangent : TEXCOORD3; half3 weights : COLOR;
+            };
+            Varyings vert(Attributes a) {
+                Varyings o;
+                o.world = TransformObjectToWorld(a.position);
+                o.pos = TransformWorldToHClip(o.world);
+                o.normal = TransformObjectToWorldNormal(a.normal);
+                o.tangent = half4(TransformObjectToWorldDir(a.tangent.xyz), a.tangent.w * GetOddNegativeScale());
+                o.uv = a.uv;
+                o.weights = a.color.rgb * half3(_ENABLELYR01, _ENABLLYR02, _ENABLELYR03);
+                return o;
+            }
+            half4 frag(Varyings i) : SV_Target {
+                half3 albedo = 0, normalTS = 0, emission = 0;
+                half metallic = 0, smoothness = 0, occlusion = 0;
+                // LAYERS
+                InputData data = (InputData)0;
+                data.positionWS = i.world;
+                half3 bitangent = cross(i.normal, i.tangent.xyz) * i.tangent.w;
+                data.normalWS = NormalizeNormalPerPixel(TransformTangentToWorld(normalTS, half3x3(i.tangent.xyz, bitangent, i.normal)));
+                data.viewDirectionWS = SafeNormalize(GetWorldSpaceViewDir(i.world));
+                data.shadowCoord = TransformWorldToShadowCoord(i.world);
+                data.bakedGI = SampleSH(data.normalWS) * lerp(1, _IamFishIndirect.x, _IamFishIndirect.w);
+                if (_IamFishIndirect.z > 0 && distance(i.world, _WorldSpaceCameraPos) > _IamFishIndirect.z)
+                    data.shadowCoord = float4(0,0,2,1);
+                data.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.pos);
+                data.shadowMask = 1;
+                return UniversalFragmentPBR(data, albedo, metallic, half3(0,0,0), smoothness, occlusion, emission, 1);
+            }
+            ENDHLSL
+        }
+        UsePass "Universal Render Pipeline/Lit/ShadowCaster"
+        UsePass "Universal Render Pipeline/Lit/DepthOnly"
+    }
+}

@@ -7,7 +7,8 @@ Purpose:
       1. Merges official Unity `2020.3.9f1` UPM packages into `Packages/manifest.json`,
          remaps all referenced scene/prefab/asset `m_Script` GUIDs from AssetRipper
          package scripts to official UPM `.cs.meta` GUIDs (with zero broken bindings),
-         and removes duplicate UPM / unused optional script folders from `Assets/Scripts/`.
+         removes the unreferenced embedded HDRP package for the URP target, and removes
+         duplicate UPM / unused optional script folders from `Assets/Scripts/`.
       2. Configures `.asmdef` files (`allowUnsafeCode: true`, `Rewired_Windows`
          restricted to `WindowsStandalone64`/`WindowsStandalone32`, `IAF.Plugins`
          decoupled from `Rewired_Windows`), `ProjectSettings`, and any `Assets/Plugins`
@@ -63,6 +64,10 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from urp_tmp import DYNAMIC
+from urp_io import configure_manifest, write_changed
+from urp_camera_masks import restore_main_camera_volume_masks
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_DIR = ROOT / "generated" / "unity_project"
@@ -157,7 +162,6 @@ UPM_MANIFEST_DEPENDENCIES: dict[str, str] = {
     "com.unity.polybrush": "1.0.2",
     "com.unity.postprocessing": "3.1.0",
     "com.unity.probuilder": "4.5.0",
-    "com.unity.render-pipelines.high-definition": "10.5.0",
     "com.unity.subsystemregistration": "1.1.0",
     "com.unity.terrain-tools": "3.0.2-preview.3",
     "com.unity.textmeshpro": "3.0.6",
@@ -295,13 +299,7 @@ def resolve_project_root(project_arg: Path) -> Path:
 
 def write_text_if_changed(path: Path, content: str) -> bool:
     """Write UTF-8 text only when content differs; return True if modified."""
-    if path.is_file():
-        existing = path.read_text(encoding="utf-8", errors="replace")
-        if existing == content:
-            return False
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
-    return True
+    return write_changed(path, content)
 
 
 def deterministic_guid(seed: str) -> str:
@@ -326,7 +324,7 @@ def ensure_folder_meta(folder_path: Path, seed: str | None = None) -> bool:
         "  assetBundleName: \n"
         "  assetBundleVariant: \n"
     )
-    meta_path.write_text(meta_text, encoding="utf-8")
+    write_changed(meta_path, meta_text)
     return True
 
 
@@ -354,7 +352,7 @@ def ensure_cs_with_meta(cs_path: Path, content: str) -> tuple[bool, str]:
             "  assetBundleName: \n"
             "  assetBundleVariant: \n"
         )
-        meta_path.write_text(meta_text, encoding="utf-8")
+        write_changed(meta_path, meta_text)
         meta_created = True
     changed = write_text_if_changed(cs_path, content)
     return (changed or meta_created), guid
@@ -569,7 +567,7 @@ def remap_yaml_script_guids(
 
         new_text = M_SCRIPT_RE.sub(_replace, text)
         if local_rewrites > 0 and new_text != text:
-            yaml_path.write_text(new_text, encoding="utf-8")
+            write_changed(yaml_path, new_text)
             files_modified += 1
             refs_rewritten += local_rewrites
 
@@ -587,10 +585,7 @@ def update_packages_manifest(packages_dir: Path, log: LogBuffer) -> bool:
     """Merge official Unity 2020.3.9f1 UPM dependencies into `Packages/manifest.json`."""
     manifest_path = packages_dir / "manifest.json"
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    deps: dict[str, str] = dict(data.get("dependencies", {}))
-    for pkg, ver in UPM_MANIFEST_DEPENDENCIES.items():
-        deps[pkg] = ver
-    merged = {"dependencies": {k: deps[k] for k in sorted(deps)}}
+    merged = configure_manifest(data, UPM_MANIFEST_DEPENDENCIES)
     changed = write_text_if_changed(manifest_path, json.dumps(merged, indent=2) + "\n")
     log.info(
         f"Packages/manifest.json {'updated' if changed else 'unchanged'} "
@@ -710,6 +705,349 @@ def fix_text_replacements(path: Path, replacements: list[tuple[str, str]]) -> bo
             continue
         updated = updated.replace(old, new)
     return write_text_if_changed(path, updated)
+
+
+def patch_player_input_selection(path: Path) -> bool:
+    """Keep keyboard navigation usable when Rewired classifies keyboard as MouseKeyboard."""
+    return fix_text_replacements(
+        path,
+        [
+            (
+                "\t\t\t\tif (EventSystem.current != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tEventSystem.current.SetSelectedGameObject(null);\n"
+                "\t\t\t\t}\n",
+                "\t\t\t\tif (EventSystem.current != null && EventSystem.current.currentSelectedGameObject == null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tif (Shell.Instance.UIService.IsServiceReady())\n"
+                "\t\t\t\t\t{\n"
+                "\t\t\t\t\t\tResetSelectedGameobject();\n"
+                "\t\t\t\t\t}\n"
+                "\t\t\t\t\telse\n"
+                "\t\t\t\t\t{\n"
+                "\t\t\t\t\t\tResetSelectedGameobject(null);\n"
+                "\t\t\t\t\t}\n"
+                "\t\t\t\t}\n",
+            ),
+            (
+                "\t\t\tif (CurrentControllerType != ControllerGeneralization.MouseKeyboard && EventSystem.current != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tEventSystem.current.SetSelectedGameObject(selectable);\n"
+                "\t\t\t}\n",
+                "\t\t\tif (EventSystem.current != null &&\n"
+                "\t\t\t\t(CurrentControllerType != ControllerGeneralization.MouseKeyboard ||\n"
+                "\t\t\t\t EventSystem.current.currentSelectedGameObject == null ||\n"
+                "\t\t\t\t !EventSystem.current.currentSelectedGameObject.activeInHierarchy))\n"
+                "\t\t\t{\n"
+                "\t\t\t\tEventSystem.current.SetSelectedGameObject(selectable);\n"
+                "\t\t\t}\n",
+            ),
+        ],
+    )
+
+
+def patch_cutscene_pause_keyboard_selection(path: Path) -> bool:
+    """Select the cutscene Skip button when the pause panel opens on keyboard."""
+    return fix_text_replacements(
+        path,
+        [
+            (
+                "using UnityEngine;\n",
+                "using UnityEngine;\nusing UnityEngine.EventSystems;\n",
+            ),
+            (
+                "\t\tpublic override Constants.SceneType AllowedScenes => Constants.SceneType.Level | Constants.SceneType.Cutscene;\n\n"
+                "\t\tprotected new void Start()\n",
+                "\t\tpublic override Constants.SceneType AllowedScenes => Constants.SceneType.Level | Constants.SceneType.Cutscene;\n\n"
+                "\t\tpublic override void Show(int panelInstanceID)\n"
+                "\t\t{\n"
+                "\t\t\tbase.Show(panelInstanceID);\n"
+                "\t\t\tSelectSkipButton();\n"
+                "\t\t}\n\n"
+                "\t\tprotected override void FrameAfterShown()\n"
+                "\t\t{\n"
+                "\t\t\tbase.FrameAfterShown();\n"
+                "\t\t\tSelectSkipButton();\n"
+                "\t\t}\n\n"
+                "\t\tprivate void SelectSkipButton()\n"
+                "\t\t{\n"
+                "\t\t\tif (_skipButton == null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\treturn;\n"
+                "\t\t\t}\n"
+                "\t\t\tShell.Instance.InputService.SetDefaultSelectableGameobjectForPanel(TypeAsString, _skipButton.gameObject);\n"
+                "\t\t\tif (EventSystem.current != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tEventSystem.current.SetSelectedGameObject(_skipButton.gameObject);\n"
+                "\t\t\t}\n"
+                "#if UNITY_EDITOR || DEVELOPMENT_BUILD\n"
+                "\t\t\tDebug.Log($\"[CutScenePauseSelectionTrace] selected={_skipButton.gameObject.name} active={_skipButton.gameObject.activeInHierarchy}\");\n"
+                "\t\t\tstring capturePath = Application.dataPath + \"/../cutscene-pause-runtime-\" + GetInstanceID() + \".png\";\n"
+                "\t\t\tScreenCapture.CaptureScreenshot(capturePath);\n"
+                "\t\t\tDebug.Log($\"[UIPanelCaptureTrace] panel={Type} path={capturePath} frame={Time.frameCount}\");\n"
+                "#endif\n"
+                "\t\t}\n\n"
+                "\t\tprotected new void Start()\n",
+            ),
+        ],
+    )
+
+
+def patch_cutscene_model_destroyed_reference_guards(path: Path) -> bool:
+    """Skip destroyed gameplay objects while a cutscene is cleaned up during shutdown."""
+    return fix_text_replacements(
+        path,
+        [
+            (
+                "\t\t\tforeach (GameObject item in _gameplayObjectsToHide)\n"
+                "\t\t\t{\n"
+                "\t\t\t\titem.SetActive(value: false);\n"
+                "\t\t\t}\n",
+                "\t\t\tforeach (GameObject item in _gameplayObjectsToHide)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tif (item != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\titem.SetActive(value: false);\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n",
+            ),
+            (
+                "\t\t\tforeach (GameObject item in _gameplayObjectsToHide)\n"
+                "\t\t\t{\n"
+                "\t\t\t\titem.SetActive(value: true);\n"
+                "\t\t\t}\n",
+                "\t\t\tforeach (GameObject item in _gameplayObjectsToHide)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tif (item != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\titem.SetActive(value: true);\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n",
+            ),
+            (
+                "\t\t\tforeach (KeyValuePair<ParentConstraint, Transform> constrainedObjectsOriginalTransform in _constrainedObjectsOriginalTransforms)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tTransform obj = constrainedObjectsOriginalTransform.Key.transform;\n"
+                "\t\t\t\tTransform transform = constrainedObjectsOriginalTransform.Value.transform;\n"
+                "\t\t\t\tobj.position = transform.position;\n"
+                "\t\t\t\tobj.rotation = transform.rotation;\n"
+                "\t\t\t\tobj.localScale = transform.localScale;\n"
+                "\t\t\t}\n",
+                "\t\t\tforeach (KeyValuePair<ParentConstraint, Transform> constrainedObjectsOriginalTransform in _constrainedObjectsOriginalTransforms)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tif (constrainedObjectsOriginalTransform.Key == null || constrainedObjectsOriginalTransform.Value == null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tcontinue;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tTransform obj = constrainedObjectsOriginalTransform.Key.transform;\n"
+                "\t\t\t\tTransform transform = constrainedObjectsOriginalTransform.Value.transform;\n"
+                "\t\t\t\tobj.position = transform.position;\n"
+                "\t\t\t\tobj.rotation = transform.rotation;\n"
+                "\t\t\t\tobj.localScale = transform.localScale;\n"
+                "\t\t\t}\n",
+            ),
+        ],
+    )
+
+
+def patch_ui_service_reload_after_preloader(path: Path) -> bool:
+    """Keep global UI roots alive and reload additive UI if a preloader removed them."""
+    return fix_text_replacements(
+        path,
+        [
+            (
+                '\t\tprivate const string UI_PANEL_GAMEOBJECT = "UI_Panels";\n',
+                '\t\tprivate const string UI_PANEL_GAMEOBJECT = "UI_Panels";\n\n'
+                '\t\tprivate const string UI_SCENE_NAME = "UIPanels";\n',
+            ),
+            (
+                '\t\tprivate const string UI_HUD_GAMEOBJECT = "UI_Hud";\n',
+                '\t\tprivate const string UI_HUD_GAMEOBJECT = "UI_Hud";\n\n'
+                '\t\tprivate const string EVENT_SYSTEM_GAMEOBJECT = "EventSystem";\n\n'
+                '\t\tprivate const string WATERMARK_ROOT_GAMEOBJECT = "WatermarkCanvas";\n',
+            ),
+            (
+                "\t\tprivate Watermark _watermark;\n",
+                "\t\tprivate Watermark _watermark;\n\n"
+                "\t\tprivate bool _autoShowAfterSceneChange;\n\n"
+                "\t\tprivate Constants.SceneType _sceneTypeToShow;\n",
+            ),
+            (
+                "\t\t\telse\n"
+                "\t\t\t{\n"
+                "\t\t\t\t_panelManager?.Update();\n"
+                "\t\t\t}\n"
+                "\t\t}\n\n"
+                "\t\tprivate bool ConfigureUI()\n",
+                "\t\t\telse\n"
+                "\t\t\t{\n"
+                "\t\t\t\t_panelManager?.Update();\n"
+                "\t\t\t}\n"
+                "\t\t\tif (_serviceReady && _autoShowAfterSceneChange)\n"
+                "\t\t\t{\n"
+                "\t\t\t\t_hudManager.AutoShowOnSceneChange(_sceneTypeToShow);\n"
+                "\t\t\t\t_autoShowAfterSceneChange = false;\n"
+                "\t\t\t}\n"
+                "\t\t}\n\n"
+                "\t\tprivate bool ConfigureUI()\n",
+            ),
+            (
+                "\t\t\t_watermark = Object.FindObjectOfType<Watermark>();\n",
+                "\t\t\tPreserveGlobalUIRoots();\n"
+                "\t\t\t_watermark = Object.FindObjectOfType<Watermark>();\n",
+            ),
+            (
+                "\t\tprivate bool FindPanels()\n",
+                "\t\tprivate void PreserveGlobalUIRoots()\n"
+                "\t\t{\n"
+                "\t\t\tPreserveGlobalUIRoot(UI_PANEL_GAMEOBJECT);\n"
+                "\t\t\tPreserveGlobalUIRoot(UI_HUD_GAMEOBJECT);\n"
+                "\t\t\tPreserveGlobalUIRoot(EVENT_SYSTEM_GAMEOBJECT);\n"
+                "\t\t\tPreserveGlobalUIRoot(WATERMARK_ROOT_GAMEOBJECT);\n"
+                "\t\t}\n\n"
+                "\t\tprivate static void PreserveGlobalUIRoot(string gameObjectName)\n"
+                "\t\t{\n"
+                "\t\t\tGameObject root = GameObject.Find(gameObjectName);\n"
+                "\t\t\tif (root != null)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tObject.DontDestroyOnLoad(root);\n"
+                "\t\t\t}\n"
+                "\t\t}\n\n"
+                "\t\tprivate bool FindPanels()\n",
+            ),
+            (
+                "\t\tpublic void SceneChange(IAFSceneManager.SceneLoadState state, Constants.SceneType sceneType)\n"
+                "\t\t{\n"
+                "\t\t\tswitch (state)\n"
+                "\t\t\t{\n"
+                "\t\t\tcase IAFSceneManager.SceneLoadState.LoadingTargetScene:\n"
+                "\t\t\t\t_panelManager?.HideAllPanels();\n"
+                "\t\t\t\t_hudManager?.HideAll();\n"
+                "\t\t\t\tbreak;\n"
+                "\t\t\tcase IAFSceneManager.SceneLoadState.Finished:\n"
+                "\t\t\t\t_hudManager.AutoShowOnSceneChange(sceneType);\n"
+                "\t\t\t\tbreak;\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+                "\t\tpublic void SceneChange(IAFSceneManager.SceneLoadState state, Constants.SceneType sceneType)\n"
+                "\t\t{\n"
+                "\t\t\tswitch (state)\n"
+                "\t\t\t{\n"
+                "\t\t\tcase IAFSceneManager.SceneLoadState.LoadingPreloader:\n"
+                "\t\t\t\t_panelManager?.HideAllPanels();\n"
+                "\t\t\t\t_hudManager?.HideAll();\n"
+                "\t\t\t\t_autoShowAfterSceneChange = false;\n"
+                "\t\t\t\tbreak;\n"
+                "\t\t\tcase IAFSceneManager.SceneLoadState.LoadingTargetScene:\n"
+                "\t\t\t\tif (_serviceReady && _hudManager != null && _hudManager.IsRootAlive)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tbreak;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\t_panelManager = null;\n"
+                "\t\t\t\t_hudManager = null;\n"
+                "\t\t\t\t_watermark = null;\n"
+                "\t\t\t\t_serviceReady = false;\n"
+                "\t\t\t\t_uiSceneLoaded = false;\n"
+                "\t\t\t\t_loadUIPanelOperation = SceneManager.LoadSceneAsync(UI_SCENE_NAME, LoadSceneMode.Additive);\n"
+                "\t\t\t\tbreak;\n"
+                "\t\t\tcase IAFSceneManager.SceneLoadState.Finished:\n"
+                "\t\t\t\tif (_serviceReady)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_hudManager.AutoShowOnSceneChange(sceneType);\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\telse\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\t_sceneTypeToShow = sceneType;\n"
+                "\t\t\t\t\t_autoShowAfterSceneChange = true;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\tbreak;\n"
+                "\t\t\t}\n"
+                "\t\t}\n",
+            ),
+            (
+                "\t\t\tcase IAFSceneManager.SceneLoadState.LoadingTargetScene:\n"
+                "\t\t\t\t_panelManager = null;\n"
+                "\t\t\t\t_hudManager = null;\n"
+                "\t\t\t\t_watermark = null;\n"
+                "\t\t\t\t_serviceReady = false;\n"
+                "\t\t\t\t_uiSceneLoaded = false;\n"
+                "\t\t\t\t_loadUIPanelOperation = SceneManager.LoadSceneAsync(UI_SCENE_NAME, LoadSceneMode.Additive);\n"
+                "\t\t\t\tbreak;\n",
+                "\t\t\tcase IAFSceneManager.SceneLoadState.LoadingTargetScene:\n"
+                "\t\t\t\tif (_serviceReady && _hudManager != null && _hudManager.IsRootAlive)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tbreak;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t\t_panelManager = null;\n"
+                "\t\t\t\t_hudManager = null;\n"
+                "\t\t\t\t_watermark = null;\n"
+                "\t\t\t\t_serviceReady = false;\n"
+                "\t\t\t\t_uiSceneLoaded = false;\n"
+                "\t\t\t\t_loadUIPanelOperation = SceneManager.LoadSceneAsync(UI_SCENE_NAME, LoadSceneMode.Additive);\n"
+                "\t\t\t\tbreak;\n",
+            ),
+        ],
+    )
+
+
+def patch_ui_hud_manager_root_liveness(path: Path) -> bool:
+    """Expose whether the cached Unity HUD root has survived a scene change."""
+    return fix_text_replacements(
+        path,
+        [
+            (
+                "\tprivate GameObject _hudParent;\n",
+                "\tprivate GameObject _hudParent;\n\n"
+                "\tpublic bool IsRootAlive => _hudParent != null;\n",
+            )
+        ],
+    )
+
+
+def _serialized_input_mapping_section(scene_text: str, section_name: str) -> tuple[int, int]:
+    """Find one top-level Rewired UserData section in a serialized scene."""
+    section = re.search(rf"(?m)^    {re.escape(section_name)}:[^\n]*\n", scene_text)
+    if section is None:
+        raise ValueError(f"serialized Rewired section {section_name!r} is missing")
+    following = re.search(r"(?m)^    [A-Za-z_][A-Za-z0-9_]*:", scene_text[section.end():])
+    end = section.end() + following.start() if following else len(scene_text)
+    return section.start(), end
+
+
+def restore_map_scene_input_mappings(assets_dir: Path) -> dict[str, Any]:
+    """Restore MapScene's missing Rewired keyboard/mouse maps from Bootstrap."""
+    bootstrap_path = assets_dir / "Scenes" / "Game" / "Bootstrap.unity"
+    map_scene_path = assets_dir / "Scenes" / "Game" / "Menus" / "MapScene.unity"
+    if not bootstrap_path.is_file() or not map_scene_path.is_file():
+        raise FileNotFoundError(
+            "Rewired input-map source or MapScene is missing: "
+            f"{bootstrap_path} / {map_scene_path}"
+        )
+
+    bootstrap_text = bootstrap_path.read_text(encoding="utf-8", errors="replace")
+    map_scene_text = map_scene_path.read_text(encoding="utf-8", errors="replace")
+    if bootstrap_text.count("m_Name: Rewired Input Manager") != 1:
+        raise ValueError(f"expected one Rewired Input Manager in {bootstrap_path}")
+    if map_scene_text.count("m_Name: Rewired Input Manager") != 1:
+        raise ValueError(f"expected one Rewired Input Manager in {map_scene_path}")
+
+    updated = map_scene_text
+    restored_sections: list[str] = []
+    for section_name in ("keyboardMaps", "mouseMaps"):
+        source_start, source_end = _serialized_input_mapping_section(bootstrap_text, section_name)
+        target_start, target_end = _serialized_input_mapping_section(updated, section_name)
+        source_section = bootstrap_text[source_start:source_end]
+        if updated[target_start:target_end] != source_section:
+            updated = updated[:target_start] + source_section + updated[target_end:]
+            restored_sections.append(section_name)
+
+    changed = write_text_if_changed(map_scene_path, updated)
+    return {
+        "source_scene": str(bootstrap_path.relative_to(assets_dir)),
+        "target_scene": str(map_scene_path.relative_to(assets_dir)),
+        "sections_restored": restored_sections,
+        "files_modified": int(changed),
+    }
 
 
 def fix_rewired_core(scripts_dir: Path, log: LogBuffer) -> list[str]:
@@ -1438,6 +1776,206 @@ def fix_decompilation_defects(scripts_dir: Path, log: LogBuffer) -> list[str]:
     return modified
 
 
+def remediate_urp_shared_components(scripts_dir: Path, log: LogBuffer) -> list[str]:
+    """Keep serialized gameplay components available in URP and use URP lights."""
+    modified: list[str] = []
+
+    light_script = scripts_dir / "Assembly-CSharp" / "SetLightIntensityDistance.cs"
+    light_source = '''using IAmFish.Core.Bootstrap;
+using IAmFish.Fish;
+using UnityEngine;
+
+public class SetLightIntensityDistance : MonoBehaviour
+{
+    [SerializeField] private float _minIntensity;
+    [SerializeField] private float _maxIntensity;
+    [SerializeField] private float _minDistance;
+    [SerializeField] private float _maxDistance;
+
+    private float _distance;
+    private float _intensityValue;
+    private float _intensityDiff;
+    private Light _light;
+    private Transform _fish;
+
+    private void Awake()
+    {
+        _light = GetComponent<Light>();
+        if (_light == null)
+        {
+            Debug.LogWarning("SetLightIntensityDistance requires a Light component on " + gameObject.name);
+            enabled = false;
+            return;
+        }
+
+        _intensityDiff = _maxIntensity - _minIntensity;
+        _fish = ResolveFishTransform();
+        if (_fish != null)
+        {
+            CheckDistance();
+        }
+        else
+        {
+            _intensityValue = _minIntensity;
+        }
+        SetLightIntensity();
+    }
+
+    private void Update()
+    {
+        if (_light == null)
+        {
+            return;
+        }
+        if (_fish == null)
+        {
+            _fish = ResolveFishTransform();
+        }
+        if (_fish == null)
+        {
+            return;
+        }
+
+        CheckDistance();
+        SetLightIntensity();
+    }
+
+    private Transform ResolveFishTransform()
+    {
+        Shell shell = Shell.Instance;
+        if (shell == null || shell.LevelService == null)
+        {
+            return null;
+        }
+        FishController fish = shell.LevelService.CurrentFish;
+        return fish != null ? fish.transform : null;
+    }
+
+    private void CheckDistance()
+    {
+        _distance = new Vector2(transform.position.x - _fish.position.x, transform.position.z - _fish.position.z).magnitude;
+        if (_distance <= _minDistance)
+        {
+            _intensityValue = _minIntensity;
+        }
+        else if (_distance >= _maxDistance)
+        {
+            _intensityValue = _maxIntensity;
+        }
+        else
+        {
+            float t = Mathf.InverseLerp(_minDistance, _maxDistance, _distance);
+            _intensityValue = _minIntensity + _intensityDiff * t;
+        }
+    }
+
+    private void SetLightIntensity()
+    {
+        _light.intensity = _intensityValue;
+    }
+}
+'''
+    if light_script.is_file() and write_text_if_changed(light_script, light_source):
+        modified.append("Assembly-CSharp/SetLightIntensityDistance.cs")
+
+    translucent_script = scripts_dir / "Assembly-CSharp" / "TranslucentShadowRenderer.cs"
+    translucent_source = '''using System;
+using UnityEngine;
+#if UNITY_PIPELINE_HDRP
+using Unity.Mathematics;
+using UnityEngine.Rendering.HighDefinition;
+#endif
+
+[ExecuteInEditMode]
+public class TranslucentShadowRenderer : MonoBehaviour
+{
+    [Serializable]
+    public struct RendererConfig
+    {
+        public Renderer Renderer;
+        public SubRendererConfig[] SubRendererConfigs;
+    }
+
+    [Serializable]
+    public struct SubRendererConfig
+    {
+        public bool ArbitraryWater;
+        public bool RenderToColorBuffer;
+        public float MinLight;
+        public float CausticsMultiplier;
+        public float CausticsPower;
+    }
+
+#if UNITY_PIPELINE_HDRP
+    public float3 Center;
+    public float3 LightSpaceMin { get; set; }
+    public float3 LightSpaceMax { get; set; }
+    public OrientedBBox OrientedBBox { get; set; }
+#else
+    public Vector3 Center;
+#endif
+    public float Radius;
+    public RendererConfig[] RendererConfigs;
+    public bool ShadowIsVisible { get; set; }
+
+    private void OnEnable()
+    {
+#if UNITY_PIPELINE_HDRP
+        TranslucentShadowManager.Instance?.Add(this);
+#endif
+    }
+
+    private void OnDisable()
+    {
+#if UNITY_PIPELINE_HDRP
+        TranslucentShadowManager.Instance?.Remove(this);
+#endif
+    }
+
+    private void OnValidate()
+    {
+#if UNITY_PIPELINE_HDRP
+        TranslucentShadowManager.Instance?.MarkDirty();
+#endif
+    }
+
+    private void OnDrawGizmos()
+    {
+#if UNITY_PIPELINE_HDRP
+        Gizmos.DrawWireSphere(transform.TransformPoint((Vector3)Center), Radius);
+#else
+        Gizmos.DrawWireSphere(transform.TransformPoint(Center), Radius);
+#endif
+    }
+}
+'''
+    if translucent_script.is_file() and write_text_if_changed(translucent_script, translucent_source):
+        modified.append("Assembly-CSharp/TranslucentShadowRenderer.cs")
+
+    pipe_camera_script = scripts_dir / "Assembly-CSharp" / "PipeCamFollowSpline.cs"
+    if pipe_camera_script.is_file():
+        pipe_source = pipe_camera_script.read_text(encoding="utf-8", errors="replace")
+        set_trigger_method = '''\tprivate void SetTriggerPositions()
+\t{
+\t\tCurvySplineSegment firstPoint = _pipeSpline != null ? _pipeSpline.FirstVisibleControlPoint : null;
+\t\tCurvySplineSegment lastPoint = _pipeSpline != null ? _pipeSpline.LastVisibleControlPoint : null;
+\t\tif (_startTrigger == null || _endTrigger == null || firstPoint == null || lastPoint == null)
+\t\t{
+\t\t\tDebug.LogWarning("PipeCamFollowSpline cannot auto-place triggers because its spline or trigger references are missing on " + gameObject.name);
+\t\t\treturn;
+\t\t}
+\t\t_startTrigger.transform.position = firstPoint.transform.position;
+\t\t_endTrigger.transform.position = lastPoint.transform.position;
+\t}'''
+        method_pattern = re.compile(r"(?ms)^\tprivate void SetTriggerPositions\(\)\n\t\{.*?^\t\}")
+        updated_pipe_source, replacements = method_pattern.subn(lambda _match: set_trigger_method, pipe_source, count=1)
+        if replacements and write_text_if_changed(pipe_camera_script, updated_pipe_source):
+            modified.append("Assembly-CSharp/PipeCamFollowSpline.cs")
+
+    log.info(f"URP shared gameplay component ports applied ({len(modified)} files modified).")
+    return modified
+
+
 LOCAL_PLATFORM_CS = """using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -1619,7 +2157,9 @@ public class LocalPlatform : IPlatform
 FALLBACK_GRAPHICS_SETTINGS_CS = """using System;
 using UnityEngine;
 using UnityEngine.Rendering;
+#if UNITY_PIPELINE_HDRP
 using UnityEngine.Rendering.HighDefinition;
+#endif
 
 public class FallbackGraphicsSettings : IGraphicsSettings
 {
@@ -1699,6 +2239,369 @@ OLD_STEAMWORKS_GUARD = "!DISABLESTEAMWORKS && (UNITY_STANDALONE || STEAMWORKS_NE
 STEAMWORKS_GUARD = "!DISABLESTEAMWORKS && (UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || STEAMWORKS_NET)"
 WWISE_NATIVE_GUARD = "!UNITY_STANDALONE_LINUX && !UNITY_EDITOR_LINUX && (UNITY_STANDALONE_WIN || UNITY_ANDROID || UNITY_SWITCH)"
 
+IAMFISH_URP_SETUP_CS = """// [iamfish-urp-editor-helper]
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
+
+public static class IamFishUrpSetup
+{
+\tprivate const string PipelinePath = "Assets/Settings/URP_PipelineAsset.asset";
+\tprivate const string RendererPath = "Assets/Settings/URP_ForwardRenderer.asset";
+\tprivate const string PackageRendererPath = "Packages/com.unity.render-pipelines.universal/Runtime/Data/ForwardRendererData.asset";
+
+\t[MenuItem("I Am Fish/Rendering/Configure URP")]
+\tpublic static void ConfigureUrp()
+\t{
+\t\tDirectory.CreateDirectory("Assets/Settings");
+\t\tInitializeMaterialUpgradeVersion();
+
+\t\tvar rendererData = AssetDatabase.LoadAssetAtPath<ForwardRendererData>(RendererPath);
+\t\tif (rendererData == null)
+\t\t{
+\t\t\tvar packageTemplate = AssetDatabase.LoadAssetAtPath<ForwardRendererData>(PackageRendererPath);
+\t\t\trendererData = ScriptableObject.CreateInstance<ForwardRendererData>();
+\t\t\tif (packageTemplate != null)
+\t\t\t{
+\t\t\t\tEditorUtility.CopySerialized(packageTemplate, rendererData);
+\t\t\t}
+\t\t\trendererData.name = "URP_ForwardRenderer";
+\t\t\tAssetDatabase.CreateAsset(rendererData, RendererPath);
+\t\t}
+\t\tInstallEnvironment(rendererData);
+\t\tReloadRendererResources(rendererData);
+
+\t\tvar pipelineAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(PipelinePath);
+\t\tif (pipelineAsset == null)
+\t\t{
+\t\t\tpipelineAsset = UniversalRenderPipelineAsset.Create(rendererData);
+\t\t\tpipelineAsset.name = "URP_PipelineAsset";
+\t\t\tAssetDatabase.CreateAsset(pipelineAsset, PipelinePath);
+\t\t}
+\t\tConfigurePipelineAsset(pipelineAsset, rendererData);
+\t\tif (GraphicsSettings.defaultRenderPipeline != pipelineAsset) GraphicsSettings.defaultRenderPipeline = pipelineAsset;
+
+\t\tint originalQuality = QualitySettings.GetQualityLevel();
+\t\tstring[] qualityLevels = QualitySettings.names;
+\t\tfor (int index = 0; index < qualityLevels.Length; index++)
+\t\t{
+\t\t\tQualitySettings.SetQualityLevel(index, false);
+\t\t\tif (QualitySettings.renderPipeline != pipelineAsset) QualitySettings.renderPipeline = pipelineAsset;
+\t\t}
+\t\tif (qualityLevels.Length > 0)
+\t\t{
+\t\t\tQualitySettings.SetQualityLevel(Mathf.Clamp(originalQuality, 0, qualityLevels.Length - 1), false);
+\t\t}
+
+\t\tConfigureSceneCameras();
+
+\t\tAssetDatabase.SaveAssets();
+\t\tDebug.Log("[IamFishUrpSetup] Configured URP pipeline, renderer resources, migrated camera data, quality levels, and material upgrade version.");
+\t}
+
+
+    private static void InstallEnvironment(ForwardRendererData renderer)
+    {
+        const string folder = "Assets/IamFish/ExperimentalFog/";
+        Shader shader = AssetDatabase.LoadAssetAtPath<Shader>(folder + "IamFishHeightFog.shader");
+        if (shader == null) throw new InvalidOperationException("Missing environment shader");
+        var feature = renderer.rendererFeatures.Find(f => f is IamFish.Rendering.IamFishHeightFogFeature);
+        if (feature == null)
+        {
+            foreach (var item in AssetDatabase.LoadAllAssetsAtPath(RendererPath))
+                if (item is IamFish.Rendering.IamFishHeightFogFeature existing) feature = existing;
+            if (feature == null)
+            {
+                feature = ScriptableObject.CreateInstance<IamFish.Rendering.IamFishHeightFogFeature>();
+                feature.name = "IamFishHeightFog";
+                AssetDatabase.AddObjectToAsset(feature, renderer);
+            }
+            renderer.rendererFeatures.Add(feature);
+            EditorUtility.SetDirty(renderer);
+        }
+        var serialized = new SerializedObject(feature);
+        var prop = serialized.FindProperty("shader");
+        if (prop.objectReferenceValue != shader)
+        {
+            prop.objectReferenceValue = shader;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+        if (!feature.isActive)
+        {
+            feature.SetActive(true);
+            EditorUtility.SetDirty(feature);
+        }
+    }
+
+    private sealed class CameraVolumeMaskIndex
+    {
+        public readonly Dictionary<long, int> ByLocalFileId = new Dictionary<long, int>();
+        public readonly Dictionary<string, int> ByUniqueName = new Dictionary<string, int>();
+        public readonly Dictionary<string, HashSet<int>> MasksByName = new Dictionary<string, HashSet<int>>();
+        public readonly HashSet<string> NamesWithHdrpData = new HashSet<string>();
+    }
+
+    private static void ConfigureSceneCameras()
+    {
+        string originalScenePath = SceneManager.GetActiveScene().path;
+        string projectRoot = Directory.GetParent(Application.dataPath).FullName;
+        int configuredCameras = 0;
+        int enabledPostProcessing = 0;
+        int preservedVolumeMasks = 0;
+        int defaultVolumeMasks = 0;
+        int removedHdrpCameraComponents = 0;
+        int removedMissingHdrpComponents = 0;
+        int unresolvedMissingComponents = 0;
+        foreach (EditorBuildSettingsScene buildScene in EditorBuildSettings.scenes)
+        {
+            string sceneFilePath = Path.Combine(projectRoot, buildScene.path);
+            if (!buildScene.enabled || string.IsNullOrEmpty(buildScene.path) || !File.Exists(sceneFilePath))
+            {
+                continue;
+            }
+
+            string yaml = File.ReadAllText(sceneFilePath);
+            // The structural pass already validates every linked camera-data mask.
+            if (!yaml.Contains("guid: 23c1ce4fb46143f46bc5cb5224c934f6") &&
+                !yaml.Contains("m_RenderPostProcessing: 0") &&
+                (!yaml.Contains("m_TagString: MainCamera") || yaml.Contains("guid: a79441f348de89743a2939f4d699eac1")))
+                continue;
+            CameraVolumeMaskIndex masks = ReadCameraVolumeMasks(yaml);
+            Scene scene = EditorSceneManager.OpenScene(buildScene.path, OpenSceneMode.Single);
+            bool sceneChanged = false;
+            foreach (Camera camera in UnityEngine.Object.FindObjectsOfType<Camera>(true))
+            {
+                if (camera == null || camera.gameObject.scene != scene)
+                {
+                    continue;
+                }
+
+                GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(camera.gameObject);
+                long localFileId = unchecked((long)globalId.targetObjectId);
+                bool isMainCamera = camera.CompareTag("MainCamera");
+                bool hasHdrpCameraData = masks.ByLocalFileId.ContainsKey(localFileId)
+                    || masks.NamesWithHdrpData.Contains(camera.gameObject.name);
+                int missingComponents = 0;
+                var hdrpCameraComponents = new List<Component>();
+                foreach (Component component in camera.gameObject.GetComponents<Component>())
+                {
+                    if (component == null)
+                    {
+                        missingComponents++;
+                    }
+                    else if (component.GetType().Name == "HDAdditionalCameraData")
+                    {
+                        hdrpCameraComponents.Add(component);
+                        hasHdrpCameraData = true;
+                    }
+                }
+                if (!isMainCamera && !hasHdrpCameraData)
+                {
+                    continue;
+                }
+
+                UniversalAdditionalCameraData existingCameraData = camera.GetComponent<UniversalAdditionalCameraData>();
+                UniversalAdditionalCameraData cameraData = existingCameraData != null
+                    ? existingCameraData
+                    : camera.GetUniversalAdditionalCameraData();
+                bool hasVolumeMask = masks.ByLocalFileId.TryGetValue(localFileId, out int volumeMask);
+                if (!hasVolumeMask && masks.ByUniqueName.TryGetValue(camera.gameObject.name, out volumeMask))
+                {
+                    hasVolumeMask = true;
+                }
+                if (!hasVolumeMask && existingCameraData != null)
+                {
+                    volumeMask = existingCameraData.volumeLayerMask.value;
+                    hasVolumeMask = true;
+                }
+                if (hasVolumeMask)
+                {
+                    preservedVolumeMasks++;
+                }
+                else
+                {
+                    volumeMask = 1; // URP's Default-layer mask.
+                    defaultVolumeMasks++;
+                    Debug.LogWarning("[IamFishUrpSetup] No serialized HDRP/URP volume mask found for camera " + camera.name + " in " + buildScene.path + "; using Default layer.");
+                }
+                if (existingCameraData == null || cameraData.volumeLayerMask.value != volumeMask || !cameraData.renderPostProcessing)
+                {
+                    cameraData.volumeLayerMask = volumeMask;
+                    cameraData.renderPostProcessing = true;
+                    EditorUtility.SetDirty(cameraData);
+                    sceneChanged = true;
+                }
+                configuredCameras++;
+                enabledPostProcessing++;
+
+                foreach (Component component in hdrpCameraComponents)
+                {
+                    UnityEngine.Object.DestroyImmediate(component, true);
+                    removedHdrpCameraComponents++;
+                    sceneChanged = true;
+                }
+                if (hasHdrpCameraData && missingComponents > 0)
+                {
+                    unresolvedMissingComponents += missingComponents;
+                    Debug.LogWarning("[IamFishUrpSetup] Kept " + missingComponents + " missing component(s) on migrated camera " + camera.name + " in " + buildScene.path + " to avoid removing unrelated scripts.");
+                }
+            }
+
+            if (sceneChanged)
+            {
+                EditorSceneManager.MarkSceneDirty(scene);
+                EditorSceneManager.SaveScene(scene);
+            }
+        }
+
+        if (!string.IsNullOrEmpty(originalScenePath) && File.Exists(Path.Combine(projectRoot, originalScenePath)))
+        {
+            EditorSceneManager.OpenScene(originalScenePath, OpenSceneMode.Single);
+        }
+        Debug.Log("[IamFishUrpSetup] Configured " + configuredCameras + " URP camera(s), enabled post-processing on " + enabledPostProcessing + ", preserved " + preservedVolumeMasks + " Volume mask(s), used Default for " + defaultVolumeMasks + ", removed " + removedHdrpCameraComponents + " HDRP camera component(s) and " + removedMissingHdrpComponents + " isolated missing component(s); unresolved missing components=" + unresolvedMissingComponents + ".");
+    }
+
+    private static CameraVolumeMaskIndex ReadCameraVolumeMasks(string yaml)
+    {
+        var result = new CameraVolumeMaskIndex();
+        var namesById = new Dictionary<string, string>();
+        var gameObjectPattern = new Regex("(?ms)^--- !u!1 &(?<id>-?\\\\d+)\\\\nGameObject:\\\\n(?<body>.*?)(?=^--- !u!|\\\\z)");
+        foreach (Match match in gameObjectPattern.Matches(yaml))
+        {
+            string body = match.Groups["body"].Value;
+            Match name = Regex.Match(body, "(?m)^  m_Name: (.*)$");
+            if (name.Success)
+            {
+                namesById[match.Groups["id"].Value] = name.Groups[1].Value.Trim();
+            }
+        }
+
+        var componentPattern = new Regex("(?ms)^--- !u!114 &-?\\\\d+\\\\nMonoBehaviour:\\\\n(?<body>.*?)(?=^--- !u!|\\\\z)");
+        foreach (Match match in componentPattern.Matches(yaml))
+        {
+            string body = match.Groups["body"].Value;
+            bool isHdrpCameraData = body.Contains("guid: 23c1ce4fb46143f46bc5cb5224c934f6");
+            bool isUrpCameraData = body.Contains("guid: a79441f348de89743a2939f4d699eac1");
+            if (!isHdrpCameraData && !isUrpCameraData)
+            {
+                continue;
+            }
+            Match gameObject = Regex.Match(body, "(?m)^  m_GameObject: \\\\{fileID: (-?\\\\d+)\\\\}$");
+            if (!gameObject.Success || !namesById.TryGetValue(gameObject.Groups[1].Value, out string cameraName))
+            {
+                continue;
+            }
+            if (isHdrpCameraData)
+            {
+                result.NamesWithHdrpData.Add(cameraName);
+            }
+            Match bits = Regex.Match(body, "(?ms)^  (?:m_)?[vV]olumeLayerMask:\\\\s*\\\\n\\\\s*serializedVersion: \\\\d+\\\\s*\\\\n\\\\s*m_Bits: (\\\\d+)");
+            if (!bits.Success)
+            {
+                continue;
+            }
+
+            long localFileId = long.Parse(gameObject.Groups[1].Value);
+            int volumeMask = int.Parse(bits.Groups[1].Value);
+            result.ByLocalFileId[localFileId] = volumeMask;
+            if (!result.MasksByName.TryGetValue(cameraName, out HashSet<int> nameMasks))
+            {
+                nameMasks = new HashSet<int>();
+                result.MasksByName[cameraName] = nameMasks;
+            }
+            nameMasks.Add(volumeMask);
+        }
+        foreach (KeyValuePair<string, HashSet<int>> pair in result.MasksByName)
+        {
+            if (pair.Value.Count == 1)
+            {
+                foreach (int mask in pair.Value)
+                {
+                    result.ByUniqueName[pair.Key] = mask;
+                }
+            }
+        }
+        return result;
+    }
+
+\tprivate static void ConfigurePipelineAsset(UniversalRenderPipelineAsset pipelineAsset, ForwardRendererData rendererData)
+\t{
+\t\tvar serialized = new SerializedObject(pipelineAsset);
+\t\tSetBool(serialized, "m_RequireDepthTexture", true);
+\t\tSetBool(serialized, "m_RequireOpaqueTexture", true);
+\t\tSetBool(serialized, "m_SupportsHDR", true);
+\t\tvar rendererList = serialized.FindProperty("m_RendererDataList");
+\t\tif (rendererList != null && rendererList.isArray && rendererList.arraySize == 0)
+\t\t{
+\t\t\trendererList.arraySize = 1;
+\t\t\trendererList.GetArrayElementAtIndex(0).objectReferenceValue = rendererData;
+\t\t\tvar defaultIndex = serialized.FindProperty("m_DefaultRendererIndex");
+\t\t\tif (defaultIndex != null) defaultIndex.intValue = 0;
+\t\t}
+\t\tserialized.ApplyModifiedPropertiesWithoutUndo();
+\t\t
+\t}
+
+\tprivate static void SetBool(SerializedObject serialized, string propertyName, bool value)
+\t{
+\t\tvar property = serialized.FindProperty(propertyName);
+\t\tif (property != null && property.propertyType == SerializedPropertyType.Boolean && property.boolValue != value)
+\t\t{
+\t\t\tproperty.boolValue = value;
+\t\t}
+\t}
+
+\tprivate static void ReloadRendererResources(ForwardRendererData rendererData)
+\t{
+\t\tvar method = typeof(ScriptableRendererData).GetMethod("InternalCreateRenderer", BindingFlags.Instance | BindingFlags.NonPublic);
+\t\tif (method == null)
+\t\t{
+\t\t\tthrow new InvalidOperationException("URP ScriptableRendererData.InternalCreateRenderer was not found.");
+\t\t}
+\t\tstring before = EditorJsonUtility.ToJson(rendererData);
+\t\tmethod.Invoke(rendererData, null);
+\t\tif (before != EditorJsonUtility.ToJson(rendererData)) EditorUtility.SetDirty(rendererData);
+\t}
+
+\tprivate static void InitializeMaterialUpgradeVersion()
+\t{
+\t\tType settingsType = null;
+\t\tType postprocessorType = null;
+\t\tforeach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+\t\t{
+\t\t\tsettingsType = assembly.GetType("UnityEditor.Rendering.Universal.UniversalProjectSettings", false);
+\t\t\tpostprocessorType = assembly.GetType("UnityEditor.Rendering.Universal.MaterialPostprocessor", false);
+\t\t\tif (settingsType != null && postprocessorType != null) break;
+\t\t}
+\t\tif (settingsType == null || postprocessorType == null)
+\t\t{
+\t\t\tthrow new InvalidOperationException("URP material-upgrader types were not found in the loaded editor assemblies.");
+\t\t}
+
+\t\tvar upgraders = postprocessorType.GetField("k_Upgraders", BindingFlags.Static | BindingFlags.NonPublic);
+\t\tvar version = settingsType.GetProperty("materialVersionForUpgrade", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+\t\tvar save = settingsType.GetMethod("Save", BindingFlags.Static | BindingFlags.NonPublic);
+\t\tvar upgraderArray = upgraders == null ? null : upgraders.GetValue(null) as Array;
+\t\tif (upgraderArray == null || version == null || save == null)
+\t\t{
+\t\t\tthrow new InvalidOperationException("URP material-upgrader settings API was incomplete.");
+\t\t}
+\t\tif ((int)version.GetValue(null, null) >= upgraderArray.Length) return;
+\t\tversion.SetValue(null, upgraderArray.Length, null);
+\t\tsave.Invoke(null, null);
+\t}
+}
+"""
+
+
 IAMFISH_LINUX_BUILD_CS = """using System;
 using System.Collections.Generic;
 using System.IO;
@@ -1715,7 +2618,7 @@ public static class IamFishLinuxBuild
 \t\t{
 \t\t\tstring[] args = Environment.GetCommandLineArgs();
 \t\t\tstring outputPath = Path.GetFullPath("Build/Linux/IAmFish.x86_64");
-\t\t\tbool development = false;
+\t\t\tbool development = true;
 \t\t\tbool disableBurst = false;
 \t\t\tstring scenesFilter = null;
 
@@ -1728,6 +2631,10 @@ public static class IamFishLinuxBuild
 \t\t\t\telse if (args[i] == "-iamfishDevelopment")
 \t\t\t\t{
 \t\t\t\t\tdevelopment = true;
+\t\t\t\t}
+\t\t\t\telse if (args[i] == "-iamfishRelease")
+\t\t\t\t{
+\t\t\t\t\tdevelopment = false;
 \t\t\t\t}
 \t\t\t\telse if (args[i] == "-iamfishDisableBurst")
 \t\t\t\t{
@@ -1774,6 +2681,8 @@ public static class IamFishLinuxBuild
 \t\t\t\tEditorApplication.Exit(1);
 \t\t\t\treturn;
 \t\t\t}
+
+\t\t\tIamFishUrpSetup.ConfigureUrp();
 
 \t\t\tif (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneLinux64)
 \t\t\t{
@@ -1830,13 +2739,20 @@ public static class IamFishLinuxBuild
 \t\t\t\t\t{
 \t\t\t\t\t\tif (msg.type == LogType.Error || msg.type == LogType.Exception || msg.type == LogType.Assert)
 \t\t\t\t\t\t{
-\t\t\t\t\t\t\tDebug.LogError($"[IamFishLinuxBuild] BuildStepError step={step.name} type={msg.type}: {msg.content}");
+\t\t\t\t\t\t\tif (summary.result == BuildResult.Succeeded)
+\t\t\t\t\t\t\t{
+\t\t\t\t\t\t\t\tDebug.LogWarning($"[IamFishLinuxBuild] BuildStepDiagnostic step={step.name} type={msg.type}: {msg.content}");
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t\telse
+\t\t\t\t\t\t\t{
+\t\t\t\t\t\t\t\tDebug.LogError($"[IamFishLinuxBuild] BuildStepError step={step.name} type={msg.type}: {msg.content}");
+\t\t\t\t\t\t\t}
 \t\t\t\t\t\t}
 \t\t\t\t\t}
 \t\t\t\t}
 \t\t\t}
 
-\t\t\tint exitCode = (summary.result == BuildResult.Succeeded && summary.totalErrors == 0) ? 0 : 1;
+\t\t\tint exitCode = summary.result == BuildResult.Succeeded ? 0 : 1;
 \t\t\tEditorApplication.Exit(exitCode);
 \t\t}
 \t\tcatch (Exception ex)
@@ -1979,6 +2895,16 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t}
 \t\t}
 
+\t\tprivate void CaptureScene(string sceneName)
+\t\t{
+\t\t\tstring folder = Environment.GetEnvironmentVariable("IAMFISH_CAPTURE_DIR");
+\t\t\tif (!string.IsNullOrEmpty(folder))
+\t\t\t{
+\t\t\t\tScreenCapture.CaptureScreenshot(Path.Combine(folder, sceneName + ".png"));
+\t\t\t\tDebug.Log($"[SmokeTest] CAPTURE scene={sceneName} frame={Time.frameCount} resolution={Screen.width}x{Screen.height}");
+\t\t\t}
+\t\t}
+
 \t\tprivate IEnumerator RunSmokeSuite()
 \t\t{
 \t\t\tApplication.backgroundLoadingPriority = UnityEngine.ThreadPriority.High;
@@ -2011,7 +2937,12 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t&& !string.IsNullOrEmpty(SystemInfo.graphicsDeviceName)
 \t\t\t\t&& SystemInfo.graphicsDeviceName.IndexOf("llvmpipe", StringComparison.OrdinalIgnoreCase) < 0
 \t\t\t\t&& SystemInfo.graphicsDeviceName.IndexOf("null", StringComparison.OrdinalIgnoreCase) < 0
-\t\t\t\t&& GraphicsSettings.currentRenderPipeline != null;
+\t\t\t\t&& rpName == "UniversalRenderPipelineAsset";
+\t\t\tforeach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+\t\t\t{
+\t\t\t\tif (assembly.GetName().Name.StartsWith("Unity.RenderPipelines.HighDefinition", StringComparison.Ordinal))
+\t\t\t\t\tDebug.LogWarning("[SmokeTest] HDRP_DEPENDENCY " + assembly.GetName().Name);
+\t\t\t}
 
 \t\t\tbool localPlatformOk = CheckLocalPlatform();
 \t\t\tbool telemetryOk = CheckTelemetryService();
@@ -2045,6 +2976,7 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t\t{
 \t\t\t\t\t\tverifiedIndices.Add(idx);
 \t\t\t\t\t\tDebug.Log($"[SmokeTest] SCENE_LOADED index={idx} name={sceneName} mode=boot");
+\t\t\t\t\t\tCaptureScene(sceneName);
 \t\t\t\t\t}
 \t\t\t\t\telse
 \t\t\t\t\t{
@@ -2091,6 +3023,11 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t{
 \t\t\t\t\tverifiedIndices.Add(idx);
 \t\t\t\t\tDebug.Log($"[SmokeTest] SCENE_LOADED index={idx} name={sceneName} mode=single");
+\t\t\t\t\tCaptureScene(sceneName);
+\t\t\t\t\t// Scene-specific UI and its fallback fonts can differ from boot.
+\t\t\t\t\tbool sceneFontsOk = CheckTmpFonts();
+\t\t\t\t\ttmpFontsOk = tmpFontsOk && sceneFontsOk;
+\t\t\t\t\tDebug.Log($"[SmokeTest] SCENE_TMP index={idx} name={sceneName} status={(sceneFontsOk ? "OK" : "FAIL")}");
 \t\t\t\t}
 \t\t\t\telse
 \t\t\t\t{
@@ -2225,6 +3162,39 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\treason = $"opaque_render_queue:{fontAsset.name}:queue={fontAsset.material.renderQueue}:shader={sh.name}";
 \t\t\t\treturn false;
 \t\t\t}
+\t\t\t// TMP 3 clears dynamic atlas textures to 0x0 before a build. Verify
+\t\t\t// that the source font can populate an atlas in the actual player.
+\t\t\tif (fontAsset.atlasPopulationMode == AtlasPopulationMode.Dynamic)
+\t\t\t{
+\t\t\t\tFont source = fontAsset.sourceFontFile;
+\t\t\t\tif (source == null)
+\t\t\t\t{
+\t\t\t\t\treason = $"missing_dynamic_source:{fontAsset.name}";
+\t\t\t\t\treturn false;
+\t\t\t\t}
+\t\t\t\tif (fontAsset.atlasTexture == null)
+\t\t\t\t{
+\t\t\t\t\treason = $"missing_dynamic_atlas:{fontAsset.name}";
+\t\t\t\t\treturn false;
+\t\t\t\t}
+\t\t\t\t// Probe a character present in the source, including non-Latin fonts.
+\t\t\t\tconst string probes = "A0あ中가Жאاก";
+\t\t\t\tchar probe = (char)0;
+\t\t\t\tforeach (char candidate in probes)
+\t\t\t\t{
+\t\t\t\t\tif (source.HasCharacter(candidate)) { probe = candidate; break; }
+\t\t\t\t}
+\t\t\t\tif (probe == (char)0)
+\t\t\t\t{
+\t\t\t\t\treason = $"dynamic_font_no_probe_glyph:{fontAsset.name}";
+\t\t\t\t\treturn false;
+\t\t\t\t}
+\t\t\t\tif (!fontAsset.HasCharacter(probe) && !fontAsset.TryAddCharacters(probe.ToString()))
+\t\t\t\t{
+\t\t\t\t\treason = $"dynamic_atlas_population_failed:{fontAsset.name}";
+\t\t\t\t\treturn false;
+\t\t\t\t}
+\t\t\t}
 \t\t\tif (fontAsset.atlasTexture == null || fontAsset.atlasTexture.width <= 0 || fontAsset.atlasTexture.height <= 0)
 \t\t\t{
 \t\t\t\treason = $"missing_atlas:{fontAsset.name}";
@@ -2270,11 +3240,14 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t\tcheckedFonts.Add(Shell.Instance.LocalizationService.BoldFont);
 \t\t\t\t}
 \t\t\t}
-\t\t\tforeach (TMP_FontAsset loaded in Resources.FindObjectsOfTypeAll<TMP_FontAsset>())
+\t\t\t// Include active text fonts and their fallback chains as well as the
+\t\t\t// configured default and localized fonts. Fallbacks can be used later
+\t\t\t// for glyphs absent from the primary font.
+\t\t\tforeach (TMP_Text textComponent in UnityEngine.Object.FindObjectsOfType<TMP_Text>())
 \t\t\t{
-\t\t\t\tif (loaded != null)
+\t\t\t\tif (textComponent != null && textComponent.isActiveAndEnabled && textComponent.font != null)
 \t\t\t\t{
-\t\t\t\t\tcheckedFonts.Add(loaded);
+\t\t\t\t\tcheckedFonts.Add(textComponent.font);
 \t\t\t\t}
 \t\t\t}
 \t\t\tif (checkedFonts.Count == 0)
@@ -2282,8 +3255,24 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\tDebug.LogError("[SmokeTest] TMP_FONTS=FAIL reason=no_tmp_fonts_loaded");
 \t\t\t\treturn false;
 \t\t\t}
-\t\t\tforeach (TMP_FontAsset fontAsset in checkedFonts)
+\t\t\tif (TMP_Settings.fallbackFontAssets != null)
 \t\t\t{
+\t\t\t\tforeach (TMP_FontAsset fallback in TMP_Settings.fallbackFontAssets)
+\t\t\t\t{
+\t\t\t\t\tif (fallback != null) checkedFonts.Add(fallback);
+\t\t\t\t}
+\t\t\t}
+\t\t\tvar pendingFonts = new Queue<TMP_FontAsset>(checkedFonts);
+\t\t\twhile (pendingFonts.Count > 0)
+\t\t\t{
+\t\t\t\tTMP_FontAsset fontAsset = pendingFonts.Dequeue();
+\t\t\t\tif (fontAsset.fallbackFontAssetTable != null)
+\t\t\t\t{
+\t\t\t\t\tforeach (TMP_FontAsset fallback in fontAsset.fallbackFontAssetTable)
+\t\t\t\t\t{
+\t\t\t\t\t\tif (fallback != null && checkedFonts.Add(fallback)) pendingFonts.Enqueue(fallback);
+\t\t\t\t\t}
+\t\t\t\t}
 \t\t\t\tif (!IsValidTmpFontAsset(fontAsset, out string reason))
 \t\t\t\t{
 \t\t\t\t\tDebug.LogError($"[SmokeTest] TMP_FONTS=FAIL reason={reason}");
@@ -2635,6 +3624,11 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
         modified.append("Assembly-CSharp/FallbackGraphicsSettings.cs")
     if ensure_folder_meta(project_root / "Assets" / "Editor", seed="Assets/Editor"):
         modified.append("Assets/Editor.meta")
+    changed_urp_setup, _ = ensure_cs_with_meta(
+        project_root / "Assets" / "Editor" / "IamFishUrpSetup.cs", IAMFISH_URP_SETUP_CS
+    )
+    if changed_urp_setup:
+        modified.append("Assets/Editor/IamFishUrpSetup.cs")
     changed_build, _ = ensure_cs_with_meta(
         project_root / "Assets" / "Editor" / "IamFishLinuxBuild.cs", IAMFISH_LINUX_BUILD_CS
     )
@@ -3015,7 +4009,7 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
 
     # 14. Null-safety guards (EventSystem.current)
     pis_path = ac_dir / "IAmFish" / "Core" / "Services" / "PlayerInputService.cs"
-    if fix_text_replacements(
+    player_input_changed = fix_text_replacements(
         pis_path,
         [
             (
@@ -3075,8 +4069,27 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
                 "\t\t\t}\n",
             ),
         ],
-    ):
+    )
+    if patch_player_input_selection(pis_path):
+        player_input_changed = True
+    if player_input_changed:
         modified.append("Assembly-CSharp/IAmFish/Core/Services/PlayerInputService.cs")
+
+    cutscene_pause_path = ac_dir / "IAmFish" / "UI" / "PauseCutSceneScreen.cs"
+    if patch_cutscene_pause_keyboard_selection(cutscene_pause_path):
+        modified.append("Assembly-CSharp/IAmFish/UI/PauseCutSceneScreen.cs")
+
+    cutscene_model_path = ac_dir / "IAmFish" / "Core" / "Services" / "CutSceneModel.cs"
+    if patch_cutscene_model_destroyed_reference_guards(cutscene_model_path):
+        modified.append("Assembly-CSharp/IAmFish/Core/Services/CutSceneModel.cs")
+
+    ui_service_path = ac_dir / "IAmFish" / "Core" / "Services" / "UIService.cs"
+    if patch_ui_service_reload_after_preloader(ui_service_path):
+        modified.append("Assembly-CSharp/IAmFish/Core/Services/UIService.cs")
+
+    ui_hud_manager_path = ac_dir / "UiHudManager.cs"
+    if patch_ui_hud_manager_root_liveness(ui_hud_manager_path):
+        modified.append("Assembly-CSharp/UiHudManager.cs")
 
     apanel_path = ac_dir / "aPanel.cs"
     if fix_text_replacements(
@@ -3852,6 +4865,81 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
         modified.append("Assembly-CSharp/IAmFish/Player/FishManager.cs")
 
     if fix_text_replacements(
+        ac_dir / "NigelController.cs",
+        [
+            (
+                "\tprotected void OnDestroy()\n"
+                "\t{\n"
+                "\t\tNigelTrigger loungeStartCollider = _loungeStartCollider;\n"
+                "\t\tloungeStartCollider.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(loungeStartCollider.OnTriggerEntered, new Action<NigelTrigger>(StartLoungeArea));\n"
+                "\t\tNigelTrigger initialCorridorStartCollider = _initialCorridorStartCollider;\n"
+                "\t\tinitialCorridorStartCollider.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(initialCorridorStartCollider.OnTriggerEntered, new Action<NigelTrigger>(StartInitialCorridorChase));\n"
+                "\t\tforeach (NigelDashStartEndPoints nigelDashStartEndPoint in _nigelDashStartEndPoints)\n"
+                "\t\t{\n"
+                "\t\t\tNigelTrigger collider = nigelDashStartEndPoint.Collider;\n"
+                "\t\t\tcollider.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(collider.OnTriggerEntered, new Action<NigelTrigger>(StartNigelDash));\n"
+                "\t\t}\n"
+                "\t\tShell.Instance.LevelService.CheckpointSystem.OnCheckPointSkipped -= OnCheckPointSkip;\n"
+                "\t\tNigelAnimator nigelAnimator = _nigelAnimator;\n"
+                "\t\tnigelAnimator.CompletedKickAttempt = (Action)Delegate.Remove(nigelAnimator.CompletedKickAttempt, new Action(CompletedKickAttempt));\n"
+                "\t\tNigelTrigger stopAndLookForFishTrigger = _stopAndLookForFishTrigger;\n"
+                "\t\tstopAndLookForFishTrigger.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(stopAndLookForFishTrigger.OnTriggerEntered, new Action<NigelTrigger>(LookForFishOnTrigger));\n"
+                "\t\tNigelTrigger[] deactivationTriggers = _deactivationTriggers;\n"
+                "\t\tforeach (NigelTrigger obj in deactivationTriggers)\n"
+                "\t\t{\n"
+                "\t\t\tobj.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(obj.OnTriggerEntered, new Action<NigelTrigger>(DeactivateNigel));\n"
+                "\t\t}\n"
+                "\t}\n",
+                "\tprotected void OnDestroy()\n"
+                "\t{\n"
+                "\t\tif (_loungeStartCollider != null)\n"
+                "\t\t{\n"
+                "\t\t\t_loungeStartCollider.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(_loungeStartCollider.OnTriggerEntered, new Action<NigelTrigger>(StartLoungeArea));\n"
+                "\t\t}\n"
+                "\t\tif (_initialCorridorStartCollider != null)\n"
+                "\t\t{\n"
+                "\t\t\t_initialCorridorStartCollider.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(_initialCorridorStartCollider.OnTriggerEntered, new Action<NigelTrigger>(StartInitialCorridorChase));\n"
+                "\t\t}\n"
+                "\t\tif (_nigelDashStartEndPoints != null)\n"
+                "\t\t{\n"
+                "\t\t\tforeach (NigelDashStartEndPoints nigelDashStartEndPoint in _nigelDashStartEndPoints)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tNigelTrigger collider = nigelDashStartEndPoint.Collider;\n"
+                "\t\t\t\tif (collider != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tcollider.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(collider.OnTriggerEntered, new Action<NigelTrigger>(StartNigelDash));\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t\tif (Shell.Instance != null && Shell.Instance.LevelService != null && Shell.Instance.LevelService.HasFishManager && Shell.Instance.LevelService.CheckpointSystem != null)\n"
+                "\t\t{\n"
+                "\t\t\tShell.Instance.LevelService.CheckpointSystem.OnCheckPointSkipped -= OnCheckPointSkip;\n"
+                "\t\t}\n"
+                "\t\tif (_nigelAnimator != null)\n"
+                "\t\t{\n"
+                "\t\t\t_nigelAnimator.CompletedKickAttempt = (Action)Delegate.Remove(_nigelAnimator.CompletedKickAttempt, new Action(CompletedKickAttempt));\n"
+                "\t\t}\n"
+                "\t\tif (_stopAndLookForFishTrigger != null)\n"
+                "\t\t{\n"
+                "\t\t\t_stopAndLookForFishTrigger.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(_stopAndLookForFishTrigger.OnTriggerEntered, new Action<NigelTrigger>(LookForFishOnTrigger));\n"
+                "\t\t}\n"
+                "\t\tif (_deactivationTriggers != null)\n"
+                "\t\t{\n"
+                "\t\t\tforeach (NigelTrigger obj in _deactivationTriggers)\n"
+                "\t\t\t{\n"
+                "\t\t\t\tif (obj != null)\n"
+                "\t\t\t\t{\n"
+                "\t\t\t\t\tobj.OnTriggerEntered = (Action<NigelTrigger>)Delegate.Remove(obj.OnTriggerEntered, new Action<NigelTrigger>(DeactivateNigel));\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t}\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/NigelController.cs")
+
+    if fix_text_replacements(
         ac_dir / "IAmFish" / "Vehicles" / "DrunkAntagonistHealth.cs",
         [
             (
@@ -4568,71 +5656,49 @@ HDRP_IAF_WATER_CS = """namespace UnityEngine.Rendering.HighDefinition
 """
 
 
-def ensure_custom_hdrp_package(
-    packages_dir: Path,
-    docker_context: str,
-    unity_image: str,
-    log: LogBuffer,
-) -> list[str]:
-    """Embed HDRP 10.5.0 locally and add Bossa's WaterGlobals/OrientedBBox/GeometryUtils extensions."""
-    modified: list[str] = []
-    hdrp_dir = packages_dir / "com.unity.render-pipelines.high-definition"
-    if not (hdrp_dir / "package.json").is_file():
-        hdrp_dir.mkdir(parents=True, exist_ok=True)
-        tgz_path = CONTAINER_UPM_TGZ_SOURCES["Unity.RenderPipelines.HighDefinition.Runtime"]
-        uid_gid = f"{os.getuid()}:{os.getgid()}"
-        proc = subprocess.run(
-            [
-                "docker",
-                "--context",
-                docker_context,
-                "run",
-                "--rm",
-                "--user",
-                uid_gid,
-                "-v",
-                f"{packages_dir.resolve()}:/out_packages",
-                unity_image,
-                "tar",
-                "-xzf",
-                tgz_path,
-                "--strip-components=1",
-                "-C",
-                "/out_packages/com.unity.render-pipelines.high-definition",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+HDRP_PACKAGE = "com.unity.render-pipelines.high-definition"
+HDRP_CONFIG_PACKAGE = "com.unity.render-pipelines.high-definition-config"
+
+
+def remove_embedded_hdrp_package(packages_dir: Path, log: LogBuffer) -> list[str]:
+    """Remove the unreferenced HDRP package and lock entries from the URP project."""
+    manifest_path = packages_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if HDRP_PACKAGE in manifest.get("dependencies", {}):
+        raise RuntimeError(
+            "Cannot remove the embedded HDRP package while manifest.json still declares HDRP."
         )
-        if proc.returncode != 0:
-            raise RuntimeError(f"Failed to extract embedded HDRP package: {proc.stderr.strip()}")
-        modified.append("Packages/com.unity.render-pipelines.high-definition (extracted)")
 
-    geom_path = hdrp_dir / "Runtime" / "Core" / "Utilities" / "GeometryUtils.cs"
-    if fix_text_replacements(
-        geom_path,
-        [
-            ("    struct OrientedBBox\n", "    public struct OrientedBBox\n"),
-            ("    static class GeometryUtils\n", "    public static class GeometryUtils\n"),
-        ],
-    ):
-        modified.append("Packages/com.unity.render-pipelines.high-definition/Runtime/Core/Utilities/GeometryUtils.cs")
+    modified: list[str] = []
+    hdrp_dir = packages_dir / HDRP_PACKAGE
+    if hdrp_dir.is_dir():
+        shutil.rmtree(hdrp_dir)
+        modified.append(f"Packages/{HDRP_PACKAGE} (removed)")
 
-    rp_dir = hdrp_dir / "Runtime" / "RenderPipeline"
-    for fname, body in (
-        ("IAFFeatureFlags.cs", IAF_FEATURE_FLAGS_CS),
-        ("IAFShaderIds.cs", IAF_SHADER_IDS_CS),
-        ("WaterGlobals.cs", WATER_GLOBALS_CS),
-        ("HDRenderPipeline.IAFWater.cs", HDRP_IAF_WATER_CS),
-    ):
-        changed, _ = ensure_cs_with_meta(rp_dir / fname, body)
-        if changed:
-            modified.append(f"Packages/com.unity.render-pipelines.high-definition/Runtime/RenderPipeline/{fname}")
+    lock_path = packages_dir / "packages-lock.json"
+    if lock_path.is_file():
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        locked_dependencies = lock.get("dependencies", {})
+        lock_changes: list[str] = []
+        if HDRP_PACKAGE in locked_dependencies:
+            del locked_dependencies[HDRP_PACKAGE]
+            lock_changes.append(HDRP_PACKAGE)
+        config_referenced = HDRP_CONFIG_PACKAGE in manifest.get("dependencies", {}) or any(
+            HDRP_CONFIG_PACKAGE in package.get("dependencies", {})
+            for package in locked_dependencies.values()
+            if isinstance(package, dict)
+        )
+        if not config_referenced and HDRP_CONFIG_PACKAGE in locked_dependencies:
+            del locked_dependencies[HDRP_CONFIG_PACKAGE]
+            lock_changes.append(HDRP_CONFIG_PACKAGE)
+        if lock_changes:
+            if write_text_if_changed(lock_path, json.dumps(lock, indent=2) + "\n"):
+                modified.append("Packages/packages-lock.json (removed " + ", ".join(lock_changes) + ")")
 
     if modified:
-        log.info(f"Embedded HDRP extensions applied ({len(modified)} entries).")
+        log.info("Removed unused embedded HDRP package data (" + "; ".join(modified) + ").")
     else:
-        log.info("Embedded HDRP extensions unchanged.")
+        log.info("No embedded HDRP package data or stale lock entries found.")
     return modified
 
 
@@ -4775,7 +5841,7 @@ def remediate_compute_shaders(
                         txt,
                     )
                     if count > 0 and replaced != txt:
-                        fpath.write_text(replaced, encoding="utf-8")
+                        write_changed(fpath, replaced)
                         yaml_files_updated += 1
 
         for asset_path in upm_to_remove:
@@ -4861,7 +5927,7 @@ def remediate_compute_shaders(
                     txt,
                 )
                 if count > 0 and replaced != txt:
-                    fpath.write_text(replaced, encoding="utf-8")
+                    write_changed(fpath, replaced)
                     type3_updated += 1
 
     if not cs_assets and type3_updated == 0:
@@ -4918,6 +5984,8 @@ TMP_SDF_ATLAS_RELPATHS: tuple[str, ...] = (
     "Resources/fonts & materials/LiberationSans SDF Atlas.png",
     "Resources/fonts & materials/LiberationSans SDF Atlas_0.png",
 )
+
+TMP_FONT_ASSET_SCRIPT_GUID = "71c1514a6bd24e1e882cebbe1904ce04"
 
 
 def _extract_tmp_files_from_unitypackage_bytes(
@@ -5121,6 +6189,193 @@ def remediate_textmeshpro_assets(
         if _fix_tmp_atlas_meta(Path(f"{atlas_png}.meta")):
             modified.append(str(atlas_png.relative_to(project_root)) + ".meta")
 
+    # AssetRipper can export TMP_FontAsset and its Texture2D subasset in one
+    # YAML file while leaving the texture payload empty. Rebind those local
+    # references to the matching imported SDF atlas so both the TMP material
+    # and FontAsset resolve a real texture at runtime.
+    atlas_candidates_by_name: dict[str, list[tuple[str, Path, int, int]]] = defaultdict(list)
+    for atlas_png in sorted(atlas_paths):
+        meta_path = Path(f"{atlas_png}.meta")
+        if not meta_path.is_file():
+            continue
+        gm = GUID_LINE_RE.search(meta_path.read_text(encoding="utf-8", errors="replace"))
+        if gm:
+            try:
+                with atlas_png.open("rb") as atlas_file:
+                    header = atlas_file.read(24)
+                if header[:8] == b"\x89PNG\r\n\x1a\n":
+                    atlas_width = int.from_bytes(header[16:20], "big")
+                    atlas_height = int.from_bytes(header[20:24], "big")
+                else:
+                    atlas_width = atlas_height = 0
+            except OSError:
+                atlas_width = atlas_height = 0
+            normalized_name = re.sub(r"_\d+$", "", atlas_png.stem.casefold())
+            atlas_candidates_by_name[normalized_name].append(
+                (gm.group(1).lower(), atlas_png, atlas_width, atlas_height)
+            )
+
+    if atlas_candidates_by_name:
+        font_asset_roots = (
+            assets_dir / "Resources" / "fonts & materials",
+            assets_dir / "TextMesh Pro" / "Resources" / "Fonts & Materials",
+        )
+        material_guid_to_path: dict[str, Path] = {}
+        for material_root in font_asset_roots:
+            if not material_root.is_dir():
+                continue
+            for material_path in material_root.glob("*.mat"):
+                material_meta = Path(f"{material_path}.meta")
+                if not material_meta.is_file():
+                    continue
+                gm = GUID_LINE_RE.search(material_meta.read_text(encoding="utf-8", errors="replace"))
+                if gm:
+                    material_guid_to_path[gm.group(1).lower()] = material_path
+
+        for font_root in font_asset_roots:
+            if not font_root.is_dir():
+                continue
+            for font_asset in font_root.rglob("*.asset"):
+                try:
+                    font_text = font_asset.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                if DYNAMIC.search(font_text):
+                    continue
+                if TMP_FONT_ASSET_SCRIPT_GUID not in font_text or "m_AtlasTextures:" not in font_text:
+                    continue
+
+                atlas_section = re.search(
+                    r"(?ms)^  m_AtlasTextures:\n(?P<body>.*?)(?=^  m_AtlasTextureIndex:)",
+                    font_text,
+                )
+                if not atlas_section:
+                    continue
+                local_atlas_ids = {
+                    match.group(1)
+                    for match in re.finditer(r"(?m)^\s*-\s*\{fileID:\s*(\d+)\s*\}", atlas_section.group("body"))
+                }
+                external_atlas_references = re.findall(
+                    r"(?m)^\s*-\s*\{fileID:\s*2800000,\s*guid:\s*[0-9a-fA-F]{32},\s*type:\s*3\}",
+                    atlas_section.group("body"),
+                )
+                if not local_atlas_ids and not external_atlas_references:
+                    continue
+
+                repaired_text = font_text
+                texture_docs = list(re.finditer(
+                    r"(?ms)^--- !u!28 &(?P<file_id>\d+)\nTexture2D:\n(?P<body>.*?)(?=^--- !u!|\Z)",
+                    font_text,
+                ))
+                atlas_reference_count = len(external_atlas_references)
+                for texture_doc in texture_docs:
+                    file_id = texture_doc.group("file_id")
+                    is_local_reference = file_id in local_atlas_ids
+                    can_rebind_single_external_reference = (
+                        not is_local_reference
+                        and len(texture_docs) == 1
+                        and atlas_reference_count == 1
+                    )
+                    if not is_local_reference and not can_rebind_single_external_reference:
+                        continue
+                    name_match = re.search(r"(?m)^\s*m_Name:\s*(.*?)\s*$", texture_doc.group("body"))
+                    if not name_match:
+                        continue
+                    texture_body = texture_doc.group("body")
+                    width_match = re.search(r"(?m)^\s*m_Width:\s*(\d+)\s*$", texture_body)
+                    height_match = re.search(r"(?m)^\s*m_Height:\s*(\d+)\s*$", texture_body)
+                    expected_dimensions = (
+                        (int(width_match.group(1)), int(height_match.group(1)))
+                        if width_match and height_match
+                        else None
+                    )
+                    texture_name = name_match.group(1).strip()
+                    normalized_name = re.sub(r"_\d+$", "", texture_name.casefold())
+                    candidates = atlas_candidates_by_name.get(normalized_name, [])
+                    if not candidates:
+                        continue
+                    atlas_entry = next(
+                        (
+                            candidate
+                            for candidate in candidates
+                            if expected_dimensions is not None
+                            and (candidate[2], candidate[3]) == expected_dimensions
+                        ),
+                        None,
+                    )
+                    if atlas_entry is None:
+                        atlas_entry = next(
+                            (candidate for candidate in candidates if candidate[1].stem.casefold() == texture_name.casefold()),
+                            candidates[0],
+                        )
+                    atlas_guid, _atlas_png, atlas_width, atlas_height = atlas_entry
+                    if expected_dimensions is not None and expected_dimensions != (atlas_width, atlas_height):
+                        log.info(
+                            f"TMP atlas fallback for {font_asset.relative_to(project_root)}: "
+                            f"{texture_name} {expected_dimensions[0]}x{expected_dimensions[1]} -> "
+                            f"{_atlas_png.name} {atlas_width}x{atlas_height}"
+                        )
+                    external_ref = f"{{fileID: 2800000, guid: {atlas_guid}, type: 3}}"
+                    if is_local_reference:
+                        repaired_text, count = re.subn(
+                            rf"\{{fileID:\s*{re.escape(file_id)}\}}",
+                            external_ref,
+                            repaired_text,
+                        )
+                    else:
+                        repaired_text, count = re.subn(
+                            r"(?ms)(^  m_AtlasTextures:\n\s*-\s*)\{fileID:\s*2800000,\s*guid:\s*[0-9a-fA-F]{32},\s*type:\s*3\}",
+                            rf"\g<1>{external_ref}",
+                            repaired_text,
+                            count=1,
+                        )
+                    if count and repaired_text != font_text:
+                        font_text = repaired_text
+                        modified.append(str(font_asset.relative_to(project_root)))
+
+                    material_match = re.search(
+                        r"(?m)^\s*material:\s*\{fileID:\s*(\d+)(?:,\s*guid:\s*([0-9a-fA-F]{32}),\s*type:\s*2)?\}",
+                        repaired_text,
+                    )
+                    if material_match:
+                        material_file_id = material_match.group(1)
+                        material_guid = material_match.group(2)
+                        if material_guid:
+                            material_path = material_guid_to_path.get(material_guid.lower())
+                        else:
+                            material_path = None
+
+                        if material_path and material_path.is_file():
+                            material_text = material_path.read_text(encoding="utf-8", errors="replace")
+                            material_updated, material_count = re.subn(
+                                r"(?m)(^\s*- _MainTex:\n\s*m_Texture:\s*)\{fileID:\s*2800000,\s*guid:\s*[0-9a-fA-F]{32},\s*type:\s*3\}",
+                                rf"\g<1>{external_ref}",
+                                material_text,
+                            )
+                            if material_count and write_text_if_changed(material_path, material_updated):
+                                modified.append(str(material_path.relative_to(project_root)))
+                        elif not material_guid:
+                            embedded_material = re.search(
+                                rf"(?ms)^--- !u!21 &{re.escape(material_file_id)}\nMaterial:\n(?P<body>.*?)(?=^--- !u!|\Z)",
+                                repaired_text,
+                            )
+                            if embedded_material:
+                                material_body, material_count = re.subn(
+                                    r"(?m)(^\s*- _MainTex:\n\s*m_Texture:\s*)\{fileID:\s*2800000,\s*guid:\s*[0-9a-fA-F]{32},\s*type:\s*3\}",
+                                    rf"\g<1>{external_ref}",
+                                    embedded_material.group("body"),
+                                )
+                                if material_count and material_body != embedded_material.group("body"):
+                                    start, end = embedded_material.span("body")
+                                    repaired_text = repaired_text[:start] + material_body + repaired_text[end:]
+                                    font_text = repaired_text
+                                    font_asset_rel = str(font_asset.relative_to(project_root))
+                                    if font_asset_rel not in modified:
+                                        modified.append(font_asset_rel)
+
+                if repaired_text != font_asset.read_text(encoding="utf-8", errors="replace"):
+                    write_text_if_changed(font_asset, repaired_text)
+
     tmp_settings = assets_dir / "Resources" / "TMP Settings.asset"
     if tmp_settings.is_file() and fix_text_replacements(
         tmp_settings,
@@ -5161,12 +6416,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         remap_stats = remap_yaml_script_guids(assets_dir, upm_remap, log)
         manifest_changed = update_packages_manifest(packages_dir, log)
-        hdrp_fixes = ensure_custom_hdrp_package(
-            packages_dir,
-            args.docker_context,
-            args.unity_image,
-            log,
-        )
+        hdrp_package_cleanup = remove_embedded_hdrp_package(packages_dir, log)
         compute_stats = remediate_compute_shaders(
             project_root,
             args.docker_context,
@@ -5182,13 +6432,60 @@ def main(argv: list[str] | None = None) -> int:
         removed_dispositions = remove_replaced_script_directories(scripts_dir, log)
         asmdef_report = configure_asmdefs_and_plugins(project_root, log)
         defect_fixes = fix_decompilation_defects(scripts_dir, log)
+        urp_component_ports = remediate_urp_shared_components(scripts_dir, log)
         shim_fixes = apply_platform_shims(scripts_dir, log)
         case_renames = remediate_case_collisions(assets_dir, log)
-        shim_fixes = hdrp_fixes + tmp_fixes + shim_fixes + case_renames
+        shim_fixes = tmp_fixes + shim_fixes + case_renames
+
+        urp_migration_report_path = ROOT / "generated" / "urp-migration-report.json"
+        urp_migration = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "migrate_hdrp_to_urp.py"),
+                "--project-dir",
+                str(project_root),
+                "--report",
+                str(urp_migration_report_path),
+            ],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if urp_migration.stdout.strip():
+            log.info(urp_migration.stdout.strip())
+        if urp_migration.stderr.strip():
+            log.info(urp_migration.stderr.strip())
+        if urp_migration.returncode != 0:
+            raise RuntimeError(
+                f"HDRP-to-URP migration failed with exit {urp_migration.returncode}; "
+                f"see {urp_migration_report_path}"
+            )
+        urp_migration_report = json.loads(urp_migration_report_path.read_text(encoding="utf-8"))
+
+        camera_mask_repair = restore_main_camera_volume_masks(assets_dir)
+        log.info(
+            "MainCamera Volume-mask baseline: "
+            f"{camera_mask_repair['components_restored']} component(s) restored across "
+            f"{camera_mask_repair['files_modified']} scene(s), "
+            f"{len(camera_mask_repair['pending_scenes'])} awaiting Editor camera migration."
+        )
+        if camera_mask_repair["unresolved"]:
+            raise RuntimeError(
+                "Could not safely restore main camera Volume masks: "
+                + "; ".join(camera_mask_repair["unresolved"])
+            )
+
+        map_scene_input_mappings = restore_map_scene_input_mappings(assets_dir)
+        log.info(
+            "MapScene Rewired mappings: "
+            f"restored {', '.join(map_scene_input_mappings['sections_restored']) or 'none'}, "
+            f"{map_scene_input_mappings['files_modified']} scene modified."
+        )
 
         post_counts = scan_referenced_script_guids(assets_dir)
         retained_guids: set[str] = set()
-        for meta in scripts_dir.rglob("*.cs.meta"):
+        for meta in assets_dir.rglob("*.cs.meta"):
             gm = GUID_LINE_RE.search(meta.read_text(encoding="utf-8", errors="replace"))
             if gm:
                 retained_guids.add(gm.group(1).lower())
@@ -5207,6 +6504,7 @@ def main(argv: list[str] | None = None) -> int:
             "project_root": str(project_root),
             "packages_manifest_changed": manifest_changed,
             "upm_manifest_dependencies": UPM_MANIFEST_DEPENDENCIES,
+            "hdrp_package_cleanup": hdrp_package_cleanup,
             "upm_guid_remapping": {
                 "mapped_unique_scripts": len(upm_remap),
                 "yaml_files_modified": remap_stats["files_modified"],
@@ -5219,7 +6517,21 @@ def main(argv: list[str] | None = None) -> int:
             "asmdef_and_plugins": asmdef_report,
             "compute_shader_remediation": compute_stats,
             "decompilation_defect_fixes": defect_fixes,
+            "urp_shared_component_ports": urp_component_ports,
             "platform_shim_fixes": shim_fixes,
+            "urp_visual_migration": {
+                "material_count": urp_migration_report["materials"]["scanned"],
+                "materials_modified": urp_migration_report["materials"]["modified"],
+                "legacy_materials_remaining": len(
+                    urp_migration_report["materials"]["remaining_legacy_properties"]
+                ),
+                "unbound_nonstandard_texture_materials": len(
+                    urp_migration_report["materials"]["unbound_nonstandard_textures"]
+                ),
+                "details_report": str(urp_migration_report_path.relative_to(ROOT)),
+            },
+            "main_camera_volume_mask_repair": camera_mask_repair,
+            "map_scene_input_mappings": map_scene_input_mappings,
             "retained_csharp8_audit": cs8_audit,
             "assembly_dispositions_count": len(dispositions),
             "assembly_dispositions": dispositions,

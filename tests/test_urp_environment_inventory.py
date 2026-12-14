@@ -1,0 +1,169 @@
+"""Coverage for environment provenance and missing override assets."""
+import tempfile
+import unittest
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from scripts.inventory_urp_environment import inventory, parameters
+from urp_environment import HDRP_GUID, VOLUMES, install
+from urp_io import Changes
+from migrate_hdrp_to_urp import VOLUME_SCRIPT_MIGRATIONS
+
+
+class EnvironmentInventoryTests(unittest.TestCase):
+    def test_volume_mappings_use_source_export_guids(self):
+        expected = {
+            '884e70f1e5f1dbac114c963a05079a70',  # VisualEnvironment
+            'aea17bbf022e5e00c577afeb4adeeea4',  # HDRISky
+            'cc4926af1d1b3e66549417efdd75b7a0',  # GradientSky
+            '08b3500920a9f2856cbafcba2eefb9df',  # PhysicallyBasedSky
+            '05e9345f4553f314dc456f890d7ebc1f',  # IndirectLightingController
+            'f3c83466a538e87de392c6930cca971c',  # HDShadowSettings
+            'deffcd3e11e00883e3c64bf19b194a54',  # ScreenSpaceReflection
+            '1e7be9fb04e6729cf11e9b0d9565b4ca',  # ScreenSpaceRefraction
+        }
+        self.assertEqual(set(VOLUMES), expected)
+        self.assertEqual(HDRP_GUID, '512aa77d8175cea7a89da2135d1a39c1')
+        self.assertEqual(set(VOLUME_SCRIPT_MIGRATIONS), {
+            '157a5d9b89ed9df807ed57b64daee335',  # Tonemapping
+            '5301cbabda7904e710d9da8236872c3b',  # Bloom
+            '169ab9c52cd4e4fd4273dc031596ad29',  # LiftGammaGain
+            '78acb0a8bca2d43db6711c8f8bc246b5',  # SplitToning
+            '8dc3409383074f235decde1db484983a',  # ShadowsMidtonesHighlights
+            '5810f201708766566ab831d9361013f1',  # Exposure
+            '86e50549de7d5febd7d16a461c25d4f0',  # DepthOfField
+            '95385f2cd1a10a1dda20cf9f3b03ec3f',  # Vignette
+        })
+
+    def test_clean_export_volume_guid_and_parameters_convert(self):
+        source_guid = '884e70f1e5f1dbac114c963a05079a70'
+        target_guid = 'ac15f3179b7c4b208c2eea9cd1b90134'
+        original = (
+            '%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n'
+            '  m_Script: {fileID: 11500000, guid: ' + source_guid + ', type: 3}\n'
+            '  skyType:\n    m_OverrideState: 1\n    m_Value: 0\n'
+            '  foreignValue:\n    m_OverrideState: 1\n    m_Value: 9\n'
+        )
+        clean = original.replace('m_Value: 0', 'm_Value: 3', 1)
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            assets = project / 'Assets'
+            profile = assets / 'MonoBehaviour/Visual.asset'
+            profile.parent.mkdir(parents=True)
+            profile.write_text(original)
+            install(assets, Changes(project, False), reference={
+                'volumes': {'MonoBehaviour/Visual.asset': {'text': clean}}
+            })
+            converted = profile.read_text()
+            self.assertIn(f'm_Script: {{fileID: 11500000, guid: {target_guid}, type: 3}}', converted)
+            self.assertIn('m_Value: 3', converted)
+            self.assertIn('foreignValue:', converted)
+            self.assertIn('m_Value: 9', converted)
+
+    def test_runtime_environment_defaults_come_from_clean_hdrp_default_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / 'Assets'
+            mono = assets / 'MonoBehaviour'
+            mono.mkdir(parents=True)
+            profile = mono / 'DefaultSettingsVolumeProfile.asset'
+            profile.write_text(
+                'components:\n'
+                '  - {fileID: 11400000, guid: 11111111111111111111111111111111, type: 2}\n'
+                '  - {fileID: 11400000, guid: 22222222222222222222222222222222, type: 2}\n'
+                '  - {fileID: 11400000, guid: 33333333333333333333333333333333, type: 2}\n')
+            for name, guid in (
+                ('VisualEnvironment.asset', '11111111111111111111111111111111'),
+                ('PhysicallyBasedSky.asset', '22222222222222222222222222222222'),
+                ('Fog.asset', '33333333333333333333333333333333'),
+            ):
+                (mono / f'{name}.meta').write_text(f'guid: {guid}\n')
+
+            def source(fields):
+                return ''.join(
+                    f'  {name}:\n    m_OverrideState: 1\n    m_Value: {value}\n'
+                    for name, value in fields.items())
+
+            visual = source({'skyType': '4'})
+            sky = source({
+                'airTint': '{r: 0.9, g: 0.9, b: 1, a: 1}',
+                'groundTint': '{r: 0.09, g: 0.08, b: 0.1, a: 1}',
+                'horizonTint': '{r: 0.9, g: 0.8, b: 1, a: 1}',
+                'zenithTint': '{r: 1, g: 1, b: 1, a: 1}',
+                'exposure': '1', 'multiplier': '2.5',
+            })
+            fog = source({
+                'enabled': '1', 'colorMode': '1', 'color': '{r: 0.5, g: 0.5, b: 0.5, a: 1}',
+                'tint': '{r: 1.6, g: 2, b: 2.4, a: 1}', 'maxFogDistance': '5000',
+                'mipFogMaxMip': '0.5', 'mipFogNear': '0', 'mipFogFar': '1000',
+                'baseHeight': '-100', 'maximumHeight': '120', 'meanFreePath': '62',
+                'enableVolumetricFog': '1', 'albedo': '{r: 0.6, g: 1, b: 0.8, a: 1}',
+                'globalLightProbeDimmer': '1', 'depthExtent': '64', 'anisotropy': '0.5',
+                'sliceDistributionUniformity': '0.75',
+            })
+            sources = {
+                'MonoBehaviour/VisualEnvironment.asset': {'type': 'VisualEnvironment', 'text': visual},
+                'MonoBehaviour/PhysicallyBasedSky.asset': {'type': 'PhysicallyBasedSky', 'text': sky},
+                'MonoBehaviour/Fog.asset': {'type': 'Fog', 'text': fog},
+            }
+            (mono / 'VisualEnvironment.asset').write_text('')
+            (mono / 'PhysicallyBasedSky.asset').write_text('')
+            (mono / 'Fog.asset').write_text('')
+            changes = Changes(root, False)
+            install(assets, changes, reference={'volumes': sources})
+
+            target = assets / 'IamFish/ExperimentalFog'
+            self.assertIn('NoInterpIntParameter(4)', (target / 'IamFishEnvironment.cs').read_text())
+            self.assertIn('FloatParameter(2.5f)', (target / 'IamFishAtmosphere.cs').read_text())
+            fog_code = (target / 'IamFishHeightFog.cs').read_text()
+            self.assertIn('BoolParameter(true)', fog_code)
+            self.assertIn('MinFloatParameter(62f, 1f)', fog_code)
+            self.assertIn('IamFishFogColorMode.SkyColor', fog_code)
+            mapping = changes.details['runtime_environment_defaults']
+            self.assertEqual(mapping['status'], 'mapped')
+            self.assertEqual(mapping['components']['IamFishAtmosphere']['source_asset'],
+                             'MonoBehaviour/PhysicallyBasedSky.asset')
+
+            again = Changes(root, False)
+            install(assets, again, reference={'volumes': sources})
+            self.assertEqual(again.changed, [])
+
+    def test_parameter_override_and_value_remain_distinct(self):
+        source = ('  meanFreePath:\n    m_OverrideState: 1\n    m_Value: 10\n'
+                  '  tint:\n    m_OverrideState: 0\n    m_Value: {r: 1, g: 2, b: 3, a: 1}\n')
+        self.assertEqual(parameters(source), {
+            'meanFreePath': {'override': True, 'value': '10'},
+            'tint': {'override': False, 'value': '{r: 1, g: 2, b: 3, a: 1}'},
+        })
+
+    def test_profiles_identify_attached_volume_and_missing_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory)
+            (assets / 'Scenes').mkdir()
+            (assets / 'MonoBehaviour').mkdir()
+            scene = assets / 'Scenes/Test.unity'
+            scene.write_text(''.join(f'  {field}: 0\n' for field in (
+                'm_Fog', 'm_FogColor', 'm_FogMode', 'm_FogDensity',
+                'm_LinearFogStart', 'm_LinearFogEnd', 'm_AmbientMode', 'm_SkyboxMaterial')) +
+                '--- !u!114 &19\nMonoBehaviour:\n'
+                '  m_Enabled: 1\n  m_GameObject: {fileID: 7}\n'
+                '  m_Script: {fileID: 11500000, guid: 172515602e62fb746b5d573b38a5fe58, type: 3}\n'
+                '  isGlobal: 1\n  priority: 2\n  weight: 1\n  blendDistance: 0\n'
+                '  sharedProfile: {fileID: 11400000, guid: 0123456789abcdef0123456789abcdef, type: 2}\n')
+            (assets / 'MonoBehaviour/Profile.asset.meta').write_text('guid: 0123456789abcdef0123456789abcdef\n')
+            component = assets / 'MonoBehaviour/Fog.asset'
+            component.write_text('  active: 1\n  enabled:\n    m_OverrideState: 1\n    m_Value: 1\n')
+            audit = {'scene_inventory': [{'scene': 'Scenes/Test.unity'}], 'volume_profile_audit': {
+                'profiles': [{'profile': 'MonoBehaviour/Profile.asset', 'scenes': ['Scenes/Test.unity'],
+                              'components': [{'type': 'HDRP Fog', 'asset': 'MonoBehaviour/Fog.asset'}]}]}}
+            report = inventory(audit, assets)
+            self.assertEqual(report['errors'], [])
+            self.assertEqual(report['scenes'][0]['profiles'][0]['urp_volume_file_ids'], ['19'])
+            self.assertEqual(report['scenes'][0]['urp_volumes'][0]['priority'], '2')
+            component.unlink()
+            self.assertIn('missing component: MonoBehaviour/Fog.asset', inventory(audit, assets)['errors'])
+
+
+if __name__ == '__main__':
+    unittest.main()

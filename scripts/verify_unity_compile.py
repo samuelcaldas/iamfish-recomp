@@ -801,6 +801,16 @@ def run_container_gate_a(args: argparse.Namespace) -> int:
         container_excludes,
         api_compatibility_level=int(ps_info["api_compatibility_level"]),
     )
+    project_package_refs: list[Path] = []
+    package_reference_candidates = (
+        project_dir / "Library" / "ScriptAssemblies" / "Unity.RenderPipelines.Universal.Runtime.dll",
+    )
+    base_ref_stems = {path.stem.lower() for path in base_refs}
+    for package_ref in package_reference_candidates:
+        if package_ref.is_file() and package_ref.stem.lower() not in base_ref_stems:
+            base_refs.append(package_ref)
+            project_package_refs.append(package_ref)
+            base_ref_stems.add(package_ref.stem.lower())
 
     compiled_dlls, builtin_records, log_chunks = compile_builtin_ugui(
         out_dir=out_dir,
@@ -1029,6 +1039,7 @@ def run_container_gate_a(args: argparse.Namespace) -> int:
         "defines": sorted(active_defines),
         "project_allow_unsafe_code": bool(ps_info["allow_unsafe_code"]),
         "original_upm_refs_used": sorted(str(p) for p in original_upm_index.values()),
+        "project_package_refs_used": sorted(str(p) for p in project_package_refs),
         "assemblies_total": len(assembly_records),
         "assemblies_compiled": len(compiled),
         "assemblies_skipped": len(skipped),
@@ -1064,9 +1075,18 @@ def build_base_docker_run(
         "HOME=/tmp/unity_home",
         "-v",
         f"{ROOT.resolve()}:/src",
-        "-v",
-        f"{resolved_project}:/work/unity_project",
     ]
+    from build_unity_linux import resolve_library_cache_dir, prepare_unity_project_overlay
+    configured = os.environ.get("IAMFISH_UNITY_LIBRARY_CACHE")
+    cache = resolve_library_cache_dir(resolved_project, Path(configured) if configured else None)
+    if (cache / "PackageCache").is_dir():
+        overlay = prepare_unity_project_overlay(resolved_project, cache)
+        cmd.extend(["-v", f"{overlay}:/work/unity_project"])
+        for folder in ("Assets", "Packages", "ProjectSettings", "UserSettings"):
+            if (resolved_project / folder).is_dir():
+                cmd.extend(["-v", f"{resolved_project / folder}:/work/unity_project/{folder}"])
+    else:
+        cmd.extend(["-v", f"{resolved_project}:/work/unity_project"])
     if original_dir.is_dir():
         cmd.extend(["-v", f"{original_dir.resolve()}:/work/original:ro"])
     if Path("/etc/machine-id").is_file():
@@ -1175,6 +1195,7 @@ def parse_unity_editor_log(log_path: Path) -> dict[str, Any]:
     if not log_path.is_file():
         return {
             "log_present": False,
+            "shader_errors": [],
             "cs_errors_count": 0,
             "cs_errors_sample": [],
             "scripts_have_compiler_errors": False,
@@ -1216,6 +1237,7 @@ def parse_unity_editor_log(log_path: Path) -> dict[str, Any]:
 
     return {
         "log_present": True,
+        "shader_errors": re.findall(r"(?im)^Shader error in .+$", text),
         "cs_errors_count": len(cs_errors),
         "cs_errors_sample": cs_errors,
         "scripts_have_compiler_errors": scripts_banner,
@@ -1316,6 +1338,12 @@ def run_gate_b(
             ]
         )
 
+    from build_unity_linux import handle_unity_lockfile, resolve_library_cache_dir
+    configured = os.environ.get("IAMFISH_UNITY_LIBRARY_CACHE")
+    cache = resolve_library_cache_dir(resolved_project, Path(configured) if configured else None)
+    handle_unity_lockfile(resolved_project, args.docker_context, args.image, cache)
+    if args.configure_urp:
+        cmd[-1] += " -executeMethod IamFishUrpSetup.ConfigureUrp"
     print(f"[gate-b] Running Unity 2020.3.9f1 Editor batchmode ({license_source})...")
     t0 = time.monotonic()
     proc = subprocess.run(
@@ -1332,6 +1360,8 @@ def run_gate_b(
         status = "BLOCKED_LICENSE_ERROR"
     elif (
         proc.returncode == 0
+        and log_audit["log_present"]
+        and not log_audit["shader_errors"]
         and log_audit["cs_errors_count"] == 0
         and not log_audit["scripts_have_compiler_errors"]
     ):
@@ -1349,6 +1379,7 @@ def run_gate_b(
         "duration_sec": elapsed,
         "unity_editor_status": status,
         "unity_editor_exit_code": proc.returncode,
+        "shader_errors": log_audit["shader_errors"],
         "unity_editor_cs_errors": log_audit["cs_errors_count"],
         "unity_editor_scripts_compiler_errors": log_audit["scripts_have_compiler_errors"],
         "license_errors_detected": log_audit["license_errors_detected"],
@@ -1387,6 +1418,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Unity Docker image tag (default: IAMFISH_UNITY_IMAGE or iamfish-unity:2020.3.9f1).",
     )
+    parser.add_argument("--configure-urp", action="store_true", help="Run the URP Editor setup during Gate B.")
     gate_group = parser.add_mutually_exclusive_group()
     gate_group.add_argument(
         "--gate-a-only",
