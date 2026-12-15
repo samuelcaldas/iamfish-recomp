@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -399,7 +400,7 @@ def _ensure_keyword(lines: list[str], keyword: str, enabled: bool) -> None:
             return
 
 
-def restore_properties(source, lines, reference, assets, changes, relative):
+def restore_properties(source, lines, reference, assets, changes, relative, texture_mappings=True):
     """Apply source-owned values while retaining target order and unrelated blocks."""
     original = source.splitlines()
     mappings = {
@@ -420,6 +421,8 @@ def restore_properties(source, lines, reference, assets, changes, relative):
         "m_Colors": {"_BaseColor": ("_BaseColor",), "_EmissionColor": ("_EmissiveColor",)},
     }
     for section, mapping in mappings.items():
+        if section == "m_TexEnvs" and not texture_mappings:
+            continue
         src = _properties(original, section)
         dst = _properties(lines, section)
         if not src or not dst:
@@ -480,10 +483,12 @@ def migrate_material(path, assets, reference, changes):
     elif lit:
         changes.pending.append(f"{relative}: missing source material")
     lines = original.splitlines()
+    target_shader_guid = None
     if clean_material and lit:
-        target = shader_for(relative, clean_material, reference)
+        target_shader_guid = shader_for(relative, clean_material, reference)
         index = original.count("\n", 0, shader.start())
-        lines[index] = lines[index].replace(shader[1], target)
+        lines[index] = lines[index].replace(shader[1], target_shader_guid)
+    custom_target = target_shader_guid in SHADERS.values()
     renamed_counts: dict[str, int] = {}
     tmp_font_material = _is_tmp_font_material(path, original)
 
@@ -514,9 +519,21 @@ def migrate_material(path, assets, reference, changes):
         renamed_counts["_DoubleSidedEnable->_Cull"] = 1
 
     explicit_texture_bindings: dict[str, str] = {}
-    for source, target in CUSTOM_TEXTURE_TARGETS.items():
-        if _copy_custom_texture(lines, source, target):
-            explicit_texture_bindings[source] = target
+    if not custom_target:
+        for source, target in CUSTOM_TEXTURE_TARGETS.items():
+            if _copy_custom_texture(lines, source, target):
+                explicit_texture_bindings[source] = target
+    else:
+        # Remove only aliases produced by earlier URP/Lit migration passes.
+        # The custom shader samples the original graph property directly.
+        supported_textures = _custom_shader_texture_bindings(assets).get(target_shader_guid, set())
+        for source, target in CUSTOM_TEXTURE_TARGETS.items():
+            tex_props = _properties(lines, "m_TexEnvs")
+            if source not in supported_textures or source not in tex_props or target not in tex_props:
+                continue
+            if (_block_has_texture(lines, tex_props[source]) and _block_has_texture(lines, tex_props[target])
+                    and _texture_reference(lines, tex_props[source]) == _texture_reference(lines, tex_props[target])):
+                _remove_property(lines, "m_TexEnvs", target)
 
     # A previous migration pass used a too-broad one-texture heuristic. Remove
     # those generated copies when the source field names a normal, occlusion,
@@ -535,7 +552,7 @@ def migrate_material(path, assets, reference, changes):
 
     heuristic_base_binding: str | None = None
     tex_props = _properties(lines, "m_TexEnvs")
-    if "_BaseMap" not in tex_props or not _block_has_texture(lines, tex_props["_BaseMap"]):
+    if not custom_target and ("_BaseMap" not in tex_props or not _block_has_texture(lines, tex_props["_BaseMap"])):
         candidates = [
             key for key, block in tex_props.items()
             if (
@@ -551,7 +568,10 @@ def migrate_material(path, assets, reference, changes):
             heuristic_base_binding = candidates[0]
 
     if clean_material and lit:
-        restore_properties(clean_material, lines, reference, assets, changes, relative)
+        restore_properties(
+            clean_material, lines, reference, assets, changes, relative,
+            texture_mappings=not custom_target,
+        )
     surface = _property_scalar(lines, "m_Floats", "_Surface")
     alpha_clip = _property_scalar(lines, "m_Floats", "_AlphaClip")
     # These menu plants were authored with Shader Graphs/Tree. Its exported
@@ -773,8 +793,40 @@ def migrate_volume_overrides(assets_dir: Path, changes) -> dict[str, Any]:
     }
 
 
-def _unbound_texture_materials(paths: list[Path]) -> list[dict[str, Any]]:
+@lru_cache(maxsize=4)
+def _custom_shader_texture_bindings(assets_dir: Path) -> dict[str, set[str]]:
+    """Texture inputs declared and sampled by non-placeholder project shaders."""
+    bindings: dict[str, set[str]] = {}
+    property_pattern = re.compile(
+        r'(?m)^\s*(?:\[[^\]]+\]\s*)*([A-Za-z_][A-Za-z_0-9]*)\s*\([^\n]*,\s*2D\s*\)\s*='
+    )
+    sample_pattern = re.compile(
+        r'\b(?:tex2D|SAMPLE_TEXTURE2D|SAMPLE_TEXTURE2D_LOD)\s*\(\s*(\w+)'
+    )
+    for meta in assets_dir.rglob("*.shader.meta"):
+        shader_path = meta.with_suffix("")
+        if not shader_path.is_file():
+            continue
+        guid_match = urp_reference.GUID.search(meta.read_text(encoding="utf-8", errors="replace"))
+        if not guid_match:
+            continue
+        source = shader_path.read_text(encoding="utf-8", errors="replace")
+        if "DummyShaderTextExporter" in source or not re.search(r'(?m)^Shader\s+"IAmFish/', source):
+            continue
+        properties = source.partition("Properties")[2].partition("SubShader")[0]
+        declared = set(property_pattern.findall(properties))
+        code = re.sub(r"(?s)/\*.*?\*/|//[^\n]*", "", source)
+        supported = declared & set(sample_pattern.findall(code))
+        if supported:
+            bindings[guid_match[1]] = supported
+    return bindings
+
+
+def _unbound_texture_materials(
+    paths: list[Path], assets_dir: Path | None = None
+) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
+    custom_bindings = _custom_shader_texture_bindings(assets_dir) if assets_dir else {}
     for path in paths:
         if "/resources/fonts & materials/" in path.as_posix().casefold():
             # TMP SDF materials intentionally bind their atlas through
@@ -782,11 +834,14 @@ def _unbound_texture_materials(paths: list[Path]) -> list[dict[str, Any]]:
             continue
         lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
         props = _properties(lines, "m_TexEnvs")
+        shader = re.search(r"(?m)^  m_Shader: .*guid: ([a-f0-9]{32})", "\n".join(lines))
+        custom_texture_properties = custom_bindings.get(shader[1], set()) if shader else set()
         bound = set(URP_TEXTURE_KEYS)
         bound.update(CUSTOM_TEXTURE_TARGETS)
         unbound = [
             key for key, block in props.items()
             if key not in bound and not key.startswith("unity_")
+            and key not in custom_texture_properties
             and _block_has_texture(lines, block)
         ]
         base_map = props.get("_BaseMap")
@@ -834,7 +889,7 @@ def main() -> int:
     materials = sorted(material_files(assets_dir))
     changed_materials = [result for path in materials if (result := migrate_material(path, assets_dir, reference, changes)) is not None]
     remaining_material_issues = _remaining_material_issues(materials)
-    unbound_texture_materials = _unbound_texture_materials(materials)
+    unbound_texture_materials = _unbound_texture_materials(materials, assets_dir)
     report = {
         "project_dir": str(args.project_dir),
         "manifest": manifest_res,

@@ -553,7 +553,7 @@ def build_scene_inventory(assets_dir: Path) -> list[dict]:
 def scan_unbound_material_textures(assets_dir: Path) -> list[dict]:
     return [{"file": str(Path(row["file"]).relative_to(assets_dir)),
              "texture_properties": row["nonstandard_texture_properties"]}
-            for row in _unbound_texture_materials(sorted(rg_files(assets_dir, "*.mat")))]
+            for row in _unbound_texture_materials(sorted(rg_files(assets_dir, "*.mat")), assets_dir)]
 
 
 def scan_texture_consumers(assets, shader_index):
@@ -582,7 +582,9 @@ def scan_texture_consumers(assets, shader_index):
         elif shader[1] in shader_index and not shader_index[shader[1]]["is_placeholder"]:
             code = (assets.parent / shader_index[shader[1]]["file"]).read_text(errors="replace")
             code = re.sub(r"(?s)/\*.*?\*/|//[^\n]*", "", code)
-            supported = set(re.findall(r"\b(?:tex2D|SAMPLE_TEXTURE2D)\s*\(\s*(\w+)", code))
+            supported = set(re.findall(
+                r"\b(?:tex2D|SAMPLE_TEXTURE2D|SAMPLE_TEXTURE2D_LOD)\s*\(\s*(\w+)", code
+            ))
         consumed = {next((l.strip() for l in lines[props[k][0]:props[k][1]] if "m_Texture:" in l), "")
                     for k in populated & supported}
         missing = sorted(k for k in populated - supported
@@ -829,31 +831,46 @@ def enrich_baseline_rows(rows, assets_dir, scene_usage, volumes, placeholders,
         if category == "material":
             record["texture_properties"] = unbound_by_file.get(key, [])
             record["shader_consumer_properties"] = consumer_by_file.get(key, [])
-            if record["status"] == "blocked" and record["reason"] != "requires player evidence":
+            if record["status"] == "blocked":
                 record["priority_detail"] = usage.get("priority_detail", "P3.5")
-                record["priority_basis"] = usage.get("priority_basis", "scene use unavailable")
+                usage_basis = usage.get("priority_basis", "scene use unavailable")
+                record["priority_basis"] = (
+                    "player evidence remains required; " + usage_basis
+                    if record["reason"] == "requires player evidence"
+                    else usage_basis
+                )
         elif category == "shader":
             detail = placeholder_by_id.get(key, {})
             record["shader_path"] = detail.get("shader")
             record["shader_guid"] = detail.get("shader_guid")
-            if record["status"] == "blocked" and record["reason"] != "requires player evidence":
+            if record["status"] == "blocked":
                 high_priority = set(scenes) & HIGH_PRIORITY_SCENES
                 record["priority_detail"] = "P4.1" if high_priority else "P4.2" if scenes else "P4.3"
-                record["priority_basis"] = (
+                usage_basis = (
                     "placeholder material has serialized scene consumers: " + ", ".join(scenes)
                     if scenes else "placeholder material has no serialized scene consumer; verify Resources/code use"
+                )
+                record["priority_basis"] = (
+                    "player evidence remains required; " + usage_basis
+                    if record["reason"] == "requires player evidence"
+                    else usage_basis
                 )
         elif category == "pass":
             detail = pass_by_id.get(key, {})
             record["source_type"] = detail.get("source_type")
             record["source_guarded"] = detail.get("source_guarded")
             record["required_resources"] = detail.get("required_resources", [])
-            if record["status"] == "blocked" and record["reason"] != "requires player evidence":
+            if record["status"] == "blocked":
                 high_priority = set(scenes) & HIGH_PRIORITY_SCENES
                 record["priority_detail"] = "P4.1" if high_priority else "P4.2" if scenes else "P4.4"
-                record["priority_basis"] = (
+                usage_basis = (
                     "candidate script is serialized in: " + ", ".join(scenes)
                     if scenes else "candidate pass has no serialized scene consumer; inspect code and runtime registration"
+                )
+                record["priority_basis"] = (
+                    "player evidence remains required; " + usage_basis
+                    if record["reason"] == "requires player evidence"
+                    else usage_basis
                 )
     return rows
 

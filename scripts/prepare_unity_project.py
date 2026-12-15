@@ -707,6 +707,92 @@ def fix_text_replacements(path: Path, replacements: list[tuple[str, str]]) -> bo
     return write_text_if_changed(path, updated)
 
 
+def patch_graphics_settings_options(path: Path) -> bool:
+    """Hide unsupported graphics rows and make option navigation safe for empty lists."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    marker = "// [iamfish-safe-graphics-options]"
+    if marker not in text:
+        setup_start = text.find("\tpublic void Setup(int value, UnityAction<int> callback, string[] options)")
+        selected_start = text.find("\n\tprivate void SetSelected(int value)", setup_start)
+        if setup_start < 0 or selected_start < 0:
+            raise RuntimeError(f"Could not locate graphics option setup methods in {path}")
+        setup = """\t// [iamfish-safe-graphics-options]
+\tpublic void Setup(int value, UnityAction<int> callback, string[] options)
+\t{
+\t\t_callback = callback;
+\t\t_options = options ?? new string[0];
+\t\tfor (int i = 0; i < _options.Length; i++)
+\t\t{
+\t\t\tLeanTranslation translation = LeanLocalization.GetTranslation(_options[i]);
+\t\t\tif (translation != null && !string.IsNullOrEmpty((string)translation.Data))
+\t\t\t\t_options[i] = (string)translation.Data;
+\t\t}
+\t\tbool available = _options.Length > 0;
+\t\tif (_prevBtn != null) _prevBtn.interactable = available;
+\t\tif (_nextBtn != null) _nextBtn.interactable = available;
+\t\tinteractable = available;
+\t\t_initialised = available;
+\t\tif (gameObject.activeSelf != available) gameObject.SetActive(available);
+\t\tSetSelected(value);
+\t}
+"""
+        text = text[:setup_start] + setup + text[selected_start:]
+
+        selected_start = text.find("\tprivate void SetSelected(int value)")
+        enable_start = text.find("\n\tprotected override void OnEnable()", selected_start)
+        if selected_start < 0 or enable_start < 0:
+            raise RuntimeError(f"Could not locate graphics option selection method in {path}")
+        selected = """\tprivate void SetSelected(int value)
+\t{
+\t\tif (_options == null || _options.Length == 0)
+\t\t{
+\t\t\t_selectedIndex = -1;
+\t\t\tif (_label != null) _label.text = string.Empty;
+\t\t\treturn;
+\t\t}
+\t\t_selectedIndex = Mathf.Clamp(value, 0, _options.Length - 1);
+\t\tif (_label != null) _label.text = _options[_selectedIndex];
+\t}
+"""
+        text = text[:selected_start] + selected + text[enable_start:]
+
+    for method_name in ("SelectPrevious", "SelectNext"):
+        method_start = text.find(f"\tprivate void {method_name}()")
+        if method_start < 0:
+            raise RuntimeError(f"Could not locate {method_name} in {path}")
+        brace = text.find("\n\t{\n", method_start)
+        if brace < 0:
+            raise RuntimeError(f"Could not locate {method_name} body in {path}")
+        insertion = brace + len("\n\t{\n")
+        empty_guard = "\t\tif (_options == null || _options.Length == 0) return;\n"
+        if not text.startswith(empty_guard, insertion):
+            text = text[:insertion] + empty_guard + text[insertion:]
+
+    text = text.replace(
+        "\t\t_prevBtn.onClick.AddListener(SelectPrevious);",
+        "\t\tif (_prevBtn != null) _prevBtn.onClick.AddListener(SelectPrevious);",
+    )
+    text = text.replace(
+        "\t\t_nextBtn.onClick.AddListener(SelectNext);",
+        "\t\tif (_nextBtn != null) _nextBtn.onClick.AddListener(SelectNext);",
+    )
+    text = text.replace(
+        "\t\t_prevBtn.onClick.RemoveAllListeners();",
+        "\t\tif (_prevBtn != null) _prevBtn.onClick.RemoveAllListeners();",
+    )
+    text = text.replace(
+        "\t\t_nextBtn.onClick.RemoveAllListeners();",
+        "\t\tif (_nextBtn != null) _nextBtn.onClick.RemoveAllListeners();",
+    )
+    text = text.replace(
+        "\t\t_label.text = _options[_selectedIndex];",
+        "\t\tif (_label != null) _label.text = _options[_selectedIndex];",
+    )
+    text = text.replace("\t\t_label.text = text;", "\t\tif (_label != null) _label.text = text;")
+
+    return write_text_if_changed(path, text)
+
+
 def patch_player_input_selection(path: Path) -> bool:
     """Keep keyboard navigation usable when Rewired classifies keyboard as MouseKeyboard."""
     return fix_text_replacements(
@@ -2155,6 +2241,7 @@ public class LocalPlatform : IPlatform
 """
 
 FALLBACK_GRAPHICS_SETTINGS_CS = """using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 #if UNITY_PIPELINE_HDRP
@@ -2163,72 +2250,204 @@ using UnityEngine.Rendering.HighDefinition;
 
 public class FallbackGraphicsSettings : IGraphicsSettings
 {
-\tprivate HDAdditionalCameraData _cameraData;
+\tprivate const string Prefix = "iamfish.urp.graphics.";
+\tprivate static readonly string[] DisplayModeOptions = { "fish.settings.screen.fullscreen", "fish.settings.screen.windowed" };
+\tprivate static readonly string[] TextureQualityOptions = { "fish.settings.display.graphics.high", "fish.settings.display.graphics.mid", "fish.settings.display.graphics.low" };
+\tprivate static readonly string[] FrameRateOptions = { "30", "60", "90", "120" };
+\tprivate static readonly string[] ShadowOptions = { "fish.settings.display.graphics.low", "fish.settings.display.graphics.mid", "fish.settings.display.graphics.high" };
+\tprivate Resolution[] _resolutions = new Resolution[0];
+\tprivate string[] _resolutionOptions = new string[0];
+\tprivate string[] _qualityOptions = new string[0];
 
 \tpublic void Initialise()
 \t{
+\t\tRefreshOptions();
 \t\tLoadGraphicsSettings();
 \t\tApplyNonHdrpSettings();
 \t}
 
+\tprivate void RefreshOptions()
+\t{
+\t\tResolution[] available = Screen.resolutions;
+\t\tvar resolutions = new List<Resolution>();
+\t\tif (available != null)
+\t\t{
+\t\t\tforeach (Resolution resolution in available)
+\t\t\t{
+\t\t\t\tif (resolution.width >= 1280 && resolution.height >= 720 &&
+\t\t\t\t\t!resolutions.Exists(item => item.width == resolution.width && item.height == resolution.height))
+\t\t\t\t\tresolutions.Add(resolution);
+\t\t\t}
+\t\t}
+\t\tif (resolutions.Count == 0)
+\t\t\tresolutions.Add(Screen.currentResolution);
+\t\t_resolutions = resolutions.ToArray();
+\t\t_resolutionOptions = new string[_resolutions.Length];
+\t\tfor (int i = 0; i < _resolutions.Length; i++)
+\t\t\t_resolutionOptions[i] = _resolutions[i].width + " x " + _resolutions[i].height;
+
+\t\t_qualityOptions = QualitySettings.names;
+\t\tif (_qualityOptions == null || _qualityOptions.Length == 0)
+\t\t\t_qualityOptions = new[] { "Default" };
+\t}
+
 \tpublic void LoadGraphicsSettings()
 \t{
+\t\tif (PlayerPrefs.HasKey(Prefix + "quality"))
+\t\t\tQualitySettings.SetQualityLevel(Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "quality"), 0, _qualityOptions.Length - 1), true);
+\t\tif (PlayerPrefs.HasKey(Prefix + "texture"))
+\t\t\tQualitySettings.masterTextureLimit = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "texture"), 0, TextureQualityOptions.Length - 1);
+\t\tif (PlayerPrefs.HasKey(Prefix + "vsync"))
+\t\t\tQualitySettings.vSyncCount = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "vsync"), 0, 1);
+\t\tif (PlayerPrefs.HasKey(Prefix + "fps"))
+\t\t\tApplication.targetFrameRate = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "fps"), 30, 120);
+\t\telse if (Application.targetFrameRate < 30)
+\t\t\tApplication.targetFrameRate = 60;
+\t\tif (PlayerPrefs.HasKey(Prefix + "shadows"))
+\t\t\tQualitySettings.shadowCascades = new[] { 0, 2, 4 }[Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "shadows"), 0, 2)];
+\t\tif (PlayerPrefs.HasKey(Prefix + "mode"))
+\t\t\tScreen.fullScreenMode = PlayerPrefs.GetInt(Prefix + "mode") == 0 ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
+\t\tif (PlayerPrefs.HasKey(Prefix + "resolution"))
+\t\t\tSetResolution(PlayerPrefs.GetInt(Prefix + "resolution"));
 \t}
 
 \tpublic void SaveGraphicsSettings()
 \t{
+\t\tPlayerPrefs.SetInt(Prefix + "quality", QualitySettings.GetQualityLevel());
+\t\tPlayerPrefs.SetInt(Prefix + "texture", QualitySettings.masterTextureLimit);
+\t\tPlayerPrefs.SetInt(Prefix + "vsync", QualitySettings.vSyncCount);
+\t\tPlayerPrefs.SetInt(Prefix + "fps", Application.targetFrameRate);
+\t\tPlayerPrefs.SetInt(Prefix + "shadows", CascadeIndex(QualitySettings.shadowCascades));
+\t\tPlayerPrefs.SetInt(Prefix + "mode", Screen.fullScreenMode == FullScreenMode.Windowed ? 1 : 0);
+\t\tPlayerPrefs.SetInt(Prefix + "resolution", CurrentResolutionIndex());
+\t\tPlayerPrefs.Save();
 \t}
 
-\tpublic void ApplyNonHdrpSettings()
-\t{
-\t}
+\tpublic void ApplyNonHdrpSettings() { }
 
-\tpublic void ApplyFrameSettings(HDAdditionalCameraData cameraData)
-\t{
-\t\t_cameraData = cameraData;
-\t}
+\tpublic void ApplyFrameSettings(HDAdditionalCameraData cameraData) { }
 
-\tpublic void ApplyVolumeSettings(Volume[] sceneVolumes)
+\tpublic void ApplyVolumeSettings(Volume[] sceneVolumes) { }
+
+\tpublic bool IsSettingSupported(GraphicsService.SettingOption setting)
 \t{
+\t\tswitch (setting)
+\t\t{
+\t\tcase GraphicsService.SettingOption.resolution:
+\t\tcase GraphicsService.SettingOption.displayMode:
+\t\tcase GraphicsService.SettingOption.vSync:
+\t\tcase GraphicsService.SettingOption.targetFrameRate:
+\t\tcase GraphicsService.SettingOption.textureQuality:
+\t\tcase GraphicsService.SettingOption.qualityLevel:
+\t\tcase GraphicsService.SettingOption.shadowsCascadeCount:
+\t\t\treturn true;
+\t\tdefault:
+\t\t\treturn false;
+\t\t}
 \t}
 
 \tpublic void ChangeSetting(GraphicsService.SettingOption setting, object value)
 \t{
+\t\tswitch (setting)
+\t\t{
+\t\tcase GraphicsService.SettingOption.resolution:
+\t\t\tSetResolution((int)value);
+\t\t\tbreak;
+\t\tcase GraphicsService.SettingOption.displayMode:
+\t\t\tScreen.fullScreenMode = (int)value == 0 ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
+\t\t\tbreak;
+\t\tcase GraphicsService.SettingOption.vSync:
+\t\t\tQualitySettings.vSyncCount = Mathf.Clamp(Convert.ToInt32(value), 0, 1);
+\t\t\tbreak;
+\t\tcase GraphicsService.SettingOption.targetFrameRate:
+\t\t\tApplication.targetFrameRate = Mathf.Clamp((int)value, 30, 120);
+\t\t\tbreak;
+\t\tcase GraphicsService.SettingOption.textureQuality:
+\t\t\tQualitySettings.masterTextureLimit = Mathf.Clamp((int)value, 0, TextureQualityOptions.Length - 1);
+\t\t\tbreak;
+\t\tcase GraphicsService.SettingOption.qualityLevel:
+\t\t\tQualitySettings.SetQualityLevel(Mathf.Clamp((int)value, 0, _qualityOptions.Length - 1), true);
+\t\t\tbreak;
+\t\tcase GraphicsService.SettingOption.shadowsCascadeCount:
+\t\t\tQualitySettings.shadowCascades = new[] { 0, 2, 4 }[Mathf.Clamp((int)value, 0, 2)];
+\t\t\tbreak;
+\t\tdefault:
+\t\t\treturn;
+\t\t}
+\t\tSaveGraphicsSettings();
+\t}
+
+\tprivate void SetResolution(int index)
+\t{
+\t\tif (_resolutions == null || _resolutions.Length == 0)
+\t\t\tRefreshOptions();
+\t\tindex = Mathf.Clamp(index, 0, _resolutions.Length - 1);
+\t\tResolution resolution = _resolutions[index];
+\t\tScreen.SetResolution(resolution.width, resolution.height, Screen.fullScreenMode, resolution.refreshRate);
+\t}
+
+\tprivate int CurrentResolutionIndex()
+\t{
+\t\tint width = Screen.width;
+\t\tint height = Screen.height;
+\t\tfor (int i = 0; i < _resolutions.Length; i++)
+\t\t\tif (_resolutions[i].width == width && _resolutions[i].height == height) return i;
+\t\treturn 0;
+\t}
+
+\tprivate static int CascadeIndex(int cascades)
+\t{
+\t\treturn cascades >= 4 ? 2 : cascades >= 2 ? 1 : 0;
 \t}
 
 \tpublic void RestoreDefaultSettings()
 \t{
+\t\tPlayerPrefs.DeleteKey(Prefix + "quality");
+\t\tPlayerPrefs.DeleteKey(Prefix + "texture");
+\t\tPlayerPrefs.DeleteKey(Prefix + "vsync");
+\t\tPlayerPrefs.DeleteKey(Prefix + "fps");
+\t\tPlayerPrefs.DeleteKey(Prefix + "shadows");
+\t\tPlayerPrefs.DeleteKey(Prefix + "mode");
+\t\tPlayerPrefs.DeleteKey(Prefix + "resolution");
+\t\tQualitySettings.SetQualityLevel(Mathf.Clamp(1, 0, _qualityOptions.Length - 1), true);
+\t\tQualitySettings.masterTextureLimit = 0;
+\t\tQualitySettings.vSyncCount = 0;
+\t\tApplication.targetFrameRate = 60;
+\t\tQualitySettings.shadowCascades = 2;
+\t\tScreen.fullScreenMode = FullScreenMode.FullScreenWindow;
+\t\tSetResolution(CurrentResolutionIndex());
+\t\tSaveGraphicsSettings();
 \t}
 
 \tpublic string[] GetGraphicOptions(GraphicsService.SettingOption setting)
 \t{
-\t\treturn new string[0];
+\t\tswitch (setting)
+\t\t{
+\t\tcase GraphicsService.SettingOption.resolution: return _resolutionOptions;
+\t\tcase GraphicsService.SettingOption.displayMode: return DisplayModeOptions;
+\t\tcase GraphicsService.SettingOption.qualityLevel: return _qualityOptions;
+\t\tcase GraphicsService.SettingOption.textureQuality: return TextureQualityOptions;
+\t\tcase GraphicsService.SettingOption.targetFrameRate: return FrameRateOptions;
+\t\tcase GraphicsService.SettingOption.shadowsCascadeCount: return ShadowOptions;
+\t\tdefault: return new string[0];
+\t\t}
 \t}
 
 \tpublic object GetSetting(GraphicsService.SettingOption setting)
 \t{
 \t\tswitch (setting)
 \t\t{
-\t\tcase GraphicsService.SettingOption.resolution:
-\t\tcase GraphicsService.SettingOption.displayMode:
-\t\tcase GraphicsService.SettingOption.monitorIndex:
-\t\tcase GraphicsService.SettingOption.antiAliasing:
-\t\tcase GraphicsService.SettingOption.refreshRat:
-\t\tcase GraphicsService.SettingOption.vSync:
-\t\tcase GraphicsService.SettingOption.textureQuality:
-\t\tcase GraphicsService.SettingOption.qualityLevel:
-\t\tcase GraphicsService.SettingOption.fogQuality:
-\t\tcase GraphicsService.SettingOption.ssrQuality:
-\t\tcase GraphicsService.SettingOption.shadowsMaxDistance:
-\t\tcase GraphicsService.SettingOption.shadowsCascadeCount:
-\t\tcase GraphicsService.SettingOption.targetFrameRate:
-\t\t\treturn 0;
+\t\tcase GraphicsService.SettingOption.resolution: return CurrentResolutionIndex();
+\t\tcase GraphicsService.SettingOption.displayMode: return Screen.fullScreenMode == FullScreenMode.Windowed ? 1 : 0;
+\t\tcase GraphicsService.SettingOption.vSync: return QualitySettings.vSyncCount;
+\t\tcase GraphicsService.SettingOption.targetFrameRate: return Application.targetFrameRate;
+\t\tcase GraphicsService.SettingOption.textureQuality: return Mathf.Clamp(QualitySettings.masterTextureLimit, 0, TextureQualityOptions.Length - 1);
+\t\tcase GraphicsService.SettingOption.qualityLevel: return Mathf.Clamp(QualitySettings.GetQualityLevel(), 0, _qualityOptions.Length - 1);
+\t\tcase GraphicsService.SettingOption.shadowsCascadeCount: return CascadeIndex(QualitySettings.shadowCascades);
 \t\tcase GraphicsService.SettingOption.ssao:
 \t\tcase GraphicsService.SettingOption.ssr:
-\t\tcase GraphicsService.SettingOption.stopNaN:
-\t\t\treturn false;
-\t\tdefault:
-\t\t\treturn 0;
+\t\tcase GraphicsService.SettingOption.stopNaN: return false;
+\t\tdefault: return 0;
 \t\t}
 \t}
 }
@@ -3126,7 +3345,78 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t}
 \t\t\tFieldInfo field = typeof(GraphicsService).GetField("_graphicsSettings", BindingFlags.NonPublic | BindingFlags.Instance);
 \t\t\tobject impl = field != null ? field.GetValue(Shell.Instance.GraphicsService) : null;
-\t\t\treturn impl is FallbackGraphicsSettings && Shell.Instance.GraphicsService.GetPCSettings() == null;
+\t\t\tif (!(impl is FallbackGraphicsSettings) || Shell.Instance.GraphicsService.GetPCSettings() != null)
+\t\t\t{
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tGraphicsService.SettingOption[] dropdownSettings =
+\t\t\t{
+\t\t\t\tGraphicsService.SettingOption.resolution,
+\t\t\t\tGraphicsService.SettingOption.displayMode,
+\t\t\t\tGraphicsService.SettingOption.targetFrameRate,
+\t\t\t\tGraphicsService.SettingOption.textureQuality,
+\t\t\t\tGraphicsService.SettingOption.qualityLevel,
+\t\t\t\tGraphicsService.SettingOption.shadowsCascadeCount
+\t\t\t};
+\t\t\tforeach (GraphicsService.SettingOption setting in dropdownSettings)
+\t\t\t{
+\t\t\t\tstring[] options = Shell.Instance.GraphicsService.GetGraphicOptions(setting);
+\t\t\t\tif (options == null || options.Length == 0)
+\t\t\t\t{
+\t\t\t\t\tDebug.LogError("[SmokeTest] GRAPHICS_OPTION_EMPTY " + setting);
+\t\t\t\t\treturn false;
+\t\t\t\t}
+\t\t\t}
+\t\t\tbool navigationOk = CheckGraphicsOptionNavigation();
+\t\t\tDebug.Log("[SmokeTest] GRAPHICS_OPTIONS supportedDropdowns=" + dropdownSettings.Length + " navigation=" + (navigationOk ? "OK" : "FAIL"));
+\t\t\treturn navigationOk;
+\t\t}
+
+\t\tprivate static bool CheckGraphicsOptionNavigation()
+\t\t{
+\t\t\tGameObject host = new GameObject("Linux graphics option navigation probe");
+\t\t\thost.SetActive(false);
+\t\t\ttry
+\t\t\t{
+\t\t\t\tGameSettingsOptions option = host.AddComponent<GameSettingsOptions>();
+\t\t\t\tMethodInfo previous = typeof(GameSettingsOptions).GetMethod("SelectPrevious", BindingFlags.Instance | BindingFlags.NonPublic);
+\t\t\t\tMethodInfo next = typeof(GameSettingsOptions).GetMethod("SelectNext", BindingFlags.Instance | BindingFlags.NonPublic);
+\t\t\t\tif (previous == null || next == null) return false;
+
+\t\t\t\toption.Setup(0, null, null);
+\t\t\t\tprevious.Invoke(option, null);
+\t\t\t\tnext.Invoke(option, null);
+\t\t\t\tif (option.Value != -1) return false;
+
+\t\t\t\toption.Setup(0, null, new string[0]);
+\t\t\t\tprevious.Invoke(option, null);
+\t\t\t\tnext.Invoke(option, null);
+\t\t\t\tif (option.Value != -1) return false;
+
+\t\t\t\toption.Setup(int.MaxValue, null, new[] { "only" });
+\t\t\t\tif (option.Value != 0) return false;
+\t\t\t\tprevious.Invoke(option, null);
+\t\t\t\tnext.Invoke(option, null);
+\t\t\t\tif (option.Value != 0) return false;
+
+\t\t\t\toption.Setup(int.MaxValue, null, new[] { "low", "medium", "high" });
+\t\t\t\tif (option.Value != 2) return false;
+\t\t\t\tprevious.Invoke(option, null);
+\t\t\t\tif (option.Value != 1) return false;
+\t\t\t\tnext.Invoke(option, null);
+\t\t\t\tnext.Invoke(option, null);
+\t\t\t\tif (option.Value != 0) return false;
+\t\t\t\treturn true;
+\t\t\t}
+\t\t\tcatch (Exception ex)
+\t\t\t{
+\t\t\t\tDebug.LogError("[SmokeTest] GRAPHICS_OPTION_NAVIGATION_EXCEPTION " + ex);
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tfinally
+\t\t\t{
+\t\t\t\tUnityEngine.Object.Destroy(host);
+\t\t\t}
 \t\t}
 
 \t\tprivate static bool CheckRewired()
@@ -3622,6 +3912,8 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
     )
     if changed_fg:
         modified.append("Assembly-CSharp/FallbackGraphicsSettings.cs")
+    if patch_graphics_settings_options(ac_dir / "GameSettingsOptions.cs"):
+        modified.append("Assembly-CSharp/GameSettingsOptions.cs")
     if ensure_folder_meta(project_root / "Assets" / "Editor", seed="Assets/Editor"):
         modified.append("Assets/Editor.meta")
     changed_urp_setup, _ = ensure_cs_with_meta(
@@ -3827,9 +4119,37 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
                 "\t\t_graphicsSettings = new FallbackGraphicsSettings();\n"
                 "#endif\n",
             )
+        ] + [
+            (
+                "\tpublic string[] GetGraphicOptions(SettingOption setting)\n",
+                "\tpublic bool IsSettingSupported(SettingOption setting)\n"
+                "\t{\n"
+                "\t\tif (_graphicsSettings is FallbackGraphicsSettings fallback) return fallback.IsSettingSupported(setting);\n"
+                "\t\treturn _graphicsSettings != null;\n"
+                "\t}\n\n"
+                "\tpublic string[] GetGraphicOptions(SettingOption setting)\n",
+            )
         ],
     ):
         modified.append("Assembly-CSharp/GraphicsService.cs")
+
+    if fix_text_replacements(
+        ac_dir / "GameSettingsVideo.cs",
+        [
+            (
+                "\t\tSSAO.Setup(value6, OnSSAOChanged);\n"
+                "\t\tSSR.Setup(value8, OnSSRChanged);\n"
+                "\t\tStopNan.Setup(value12, OnStopNanChanged);\n",
+                "\t\tSSAO.gameObject.SetActive(graphicsService.IsSettingSupported(GraphicsService.SettingOption.ssao));\n"
+                "\t\tSSR.gameObject.SetActive(graphicsService.IsSettingSupported(GraphicsService.SettingOption.ssr));\n"
+                "\t\tStopNan.gameObject.SetActive(graphicsService.IsSettingSupported(GraphicsService.SettingOption.stopNaN));\n"
+                "\t\tSSAO.Setup(value6, OnSSAOChanged);\n"
+                "\t\tSSR.Setup(value8, OnSSRChanged);\n"
+                "\t\tStopNan.Setup(value12, OnStopNanChanged);\n",
+            )
+        ],
+    ):
+        modified.append("Assembly-CSharp/GameSettingsVideo.cs")
 
     pc_gfx = ac_dir / "PCGraphicsSettings.cs"
     pc_gfx_txt = pc_gfx.read_text(encoding="utf-8", errors="replace")

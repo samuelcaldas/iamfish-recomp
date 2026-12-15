@@ -143,7 +143,11 @@ def transitions(assets, changes):
 SHADERS = {'Standard': '9849da350bd44eb39477174c5328dca4',
            'Water': '9849da350bd44eb39477174c5328dca1',
            'Lens': '9849da350bd44eb39477174c5328dca2',
-           'Layered': '9849da350bd44eb39477174c5328dca3'}
+           'Layered': '9849da350bd44eb39477174c5328dca3',
+           'Dissolve': '9849da350bd44eb39477174c5328dca5',
+           'BowlWater': '9849da350bd44eb39477174c5328dca6',
+           'Foliage': '9849da350bd44eb39477174c5328dca7',
+           'ParticleClip': '9849da350bd44eb39477174c5328dca8'}
 SOURCE = Path(__file__).parent / 'urp_shaders'
 
 
@@ -208,7 +212,11 @@ def install_shaders(assets, changes):
                 raise ValueError(f'Foreign shader at {path}')
         else:
             changes.write(meta, f'fileFormatVersion: 2\nguid: {guid}\nShaderImporter:\n  externalObjects: {{}}\n')
-        generators = {'Layered': layered_shader, 'Standard': standard_shader}
+        generators = {
+            'Layered': layered_shader,
+            'Standard': standard_shader,
+            'Dissolve': dissolve_shader,
+        }
         content = generators[name]() if name in generators else (SOURCE / f'{name}.shader').read_text()
         changes.write(path, content)
 
@@ -219,6 +227,14 @@ def shader_for(relative, source, reference):
     if '_lyr00BaseColour:' in source and '_lyr03BaseColour:' in source and '_SurfaceType: 1' not in source:
         return SHADERS['Layered']
     match = re.search(r'm_Shader: .*guid: ([a-f0-9]{32})', source)
+    if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_pbr_standard Disolve.shader.meta':
+        return SHADERS['Dissolve']
+    if match and reference['guid_paths'].get(match[1]) == 'Shader/IamFish_water_converted_Arbitrary Water Graph Custom Forward Stencil.shader.meta':
+        return SHADERS['BowlWater']
+    if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_Foliage_wind.shader.meta':
+        return SHADERS['Foliage']
+    if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_ParticleLitWaterClip.shader.meta':
+        return SHADERS['ParticleClip']
     if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_pbr_standard.shader.meta':
         return SHADERS['Standard']
     if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_WaterGraph.shader.meta':
@@ -245,3 +261,58 @@ def standard_shader():
     template = template.replace('// PARAMETERS', '\n'.join(parameters))
     template = template.replace('// TEXTURES', '\n'.join(f'TEXTURE2D({key});' for key in textures))
     return template.replace('// LAYERS', (SOURCE / 'standard.hlsl').read_text())
+
+
+def dissolve_shader():
+    """Port the serialized fish dissolve controls onto the source-aware standard shader."""
+    shader = standard_shader().replace('Shader "IAmFish/Standard"', 'Shader "IAmFish/Dissolve"', 1)
+    shader = shader.replace(
+        '_Cull ("Cull", Float) = 2',
+        '_Cull ("Cull", Float) = 2\n'
+        '        _disolveValue ("DisolveValue", Range(0,1)) = 0\n'
+        '        Vector1_5539ca0c36964186bbff7332efd87b79 ("EdgeThickness", Float) = 0.015\n'
+        '        Color_a7ac5dc1aa5a4414bce65266f7897e7d ("EdgeColor", Color) = (0.4531862,1.236573,1.433962,0)',
+        1,
+    )
+    shader = shader.replace(
+        'float4 _IamFishIndirect;',
+        'float4 _IamFishIndirect;\n'
+        '            float _disolveValue, Vector1_5539ca0c36964186bbff7332efd87b79;\n'
+        '            half4 Color_a7ac5dc1aa5a4414bce65266f7897e7d;\n'
+        '            float hash21(float2 p) {\n'
+        '                p = frac(p * float2(123.34, 456.21));\n'
+        '                p += dot(p, p + 45.32);\n'
+        '                return frac(p.x * p.y);\n'
+        '            }\n'
+        '            float valueNoise(float2 p) {\n'
+        '                float2 cell = floor(p);\n'
+        '                float2 blend = frac(p);\n'
+        '                blend = blend * blend * (3.0 - 2.0 * blend);\n'
+        '                float lower = lerp(hash21(cell), hash21(cell + float2(1,0)), blend.x);\n'
+        '                float upper = lerp(hash21(cell + float2(0,1)), hash21(cell + 1.0), blend.x);\n'
+        '                return lerp(lower, upper, blend.y);\n'
+        '            }',
+        1,
+    )
+    shader = shader.replace(
+        'albedo = base * lerp(half3(1,1,1), tint, _UseBaseColourTintMask);',
+        'albedo = base * lerp(half3(1,1,1), tint, _UseBaseColourTintMask);\n'
+        'float2 dissolveUV = i.uv * _UVs.xy + _UVs.zw;\n'
+        'dissolveUV += _Time.y * _autoUVOffsetSpeed * float2(_enableAutoUVOffsetU, _enableAutoUVOffsetV);\n'
+        'float dissolveNoise = valueNoise(dissolveUV * 48.0);\n'
+        'float dissolveAmount = saturate(_disolveValue);\n'
+        'clip(dissolveNoise - dissolveAmount + 0.00001);\n'
+        'half dissolveEdge = 1.0 - smoothstep(0.0, max(0.0001, Vector1_5539ca0c36964186bbff7332efd87b79), dissolveNoise - dissolveAmount);\n'
+        'dissolveEdge *= step(0.0001, dissolveAmount);\n'
+        'albedo = lerp(albedo, Color_a7ac5dc1aa5a4414bce65266f7897e7d.rgb, dissolveEdge);\n'
+        'emission += Color_a7ac5dc1aa5a4414bce65266f7897e7d.rgb * dissolveEdge;',
+        1,
+    )
+    if '_disolveValue' not in shader or 'clip(dissolveNoise - dissolveAmount' not in shader:
+        raise ValueError('Could not inject fish dissolve behavior into the URP standard shader')
+    # The stock depth and shadow passes would keep drawing the whole fish while
+    # the forward pass dissolves. Leave those passes off until matching clipped
+    # URP passes can be supplied; the forward pass still writes its own depth.
+    shader = shader.replace('        UsePass "Universal Render Pipeline/Lit/ShadowCaster"\n', '')
+    shader = shader.replace('        UsePass "Universal Render Pipeline/Lit/DepthOnly"\n', '')
+    return shader

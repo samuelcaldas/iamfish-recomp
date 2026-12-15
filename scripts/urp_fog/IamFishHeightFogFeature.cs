@@ -1,15 +1,24 @@
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using System;
+using System.Globalization;
 
 namespace IamFish.Rendering
 {
     public sealed class IamFishHeightFogFeature : ScriptableRendererFeature
     {
+        private static readonly int SceneColorId = Shader.PropertyToID("_IamFishSceneColor");
         [SerializeField] private Shader shader;
         private Material material;
         private FogPass pass;
         private LightingPass lighting;
+        private static bool? disableEnvironmentPassForDiagnostics;
+        private static bool diagnosticSwitchLogged;
+        private static bool? disableHeightFogForDiagnostics;
+        private static bool heightFogDiagnosticSwitchLogged;
+        private static int? environmentDebugMode;
+        private static bool environmentDebugModeLogged;
         public override void Create()
         {
             CoreUtils.Destroy(material);
@@ -26,9 +35,61 @@ namespace IamFish.Rendering
                 data.cameraData.camera.stereoEnabled || data.cameraData.renderType != CameraRenderType.Base)
                 return;
             renderer.EnqueuePass(lighting);
-            pass.target = renderer.cameraColorTarget;
+            if (IsEnvironmentPassDisabledForDiagnostics()) return;
+            int debugMode = GetEnvironmentDebugMode();
+            bool debugFinalTarget = debugMode > 0 && debugMode < 3 && data.cameraData.resolveFinalTarget;
+            pass.renderPassEvent = debugFinalTarget
+                ? RenderPassEvent.AfterRenderingPostProcessing
+                : RenderPassEvent.BeforeRenderingTransparents;
+            pass.target = debugFinalTarget
+                ? new RenderTargetIdentifier(BuiltinRenderTextureType.CameraTarget)
+                : renderer.cameraColorTarget;
+            pass.copyBackWithBlit = debugFinalTarget ||
+                (SystemInfo.copyTextureSupport & CopyTextureSupport.Basic) == 0;
             pass.material = material;
             renderer.EnqueuePass(pass);
+        }
+
+        private static bool IsEnvironmentPassDisabledForDiagnostics()
+        {
+            if (!Debug.isDebugBuild) return false;
+            if (!disableEnvironmentPassForDiagnostics.HasValue)
+            {
+                disableEnvironmentPassForDiagnostics = Array.IndexOf(
+                    Environment.GetCommandLineArgs(), "-iamfish-disable-environment-pass") >= 0;
+            }
+
+            if (disableEnvironmentPassForDiagnostics.Value && !diagnosticSwitchLogged)
+            {
+                Debug.LogWarning("[IamFishEnvironmentTrace] Diagnostic switch active: sky/height-fog pass skipped; lighting pass remains enabled.");
+                diagnosticSwitchLogged = true;
+            }
+            return disableEnvironmentPassForDiagnostics.Value;
+        }
+
+        private static int GetEnvironmentDebugMode()
+        {
+            if (!Debug.isDebugBuild) return 0;
+            if (!environmentDebugMode.HasValue)
+            {
+                var arguments = Environment.GetCommandLineArgs();
+                environmentDebugMode = Array.IndexOf(arguments, "-iamfish-environment-debug=depth") >= 0 ? 1 :
+                    Array.IndexOf(arguments, "-iamfish-environment-debug=background") >= 0 ? 2 :
+                    Array.IndexOf(arguments, "-iamfish-environment-debug=copy") >= 0 ? 3 :
+                    Array.IndexOf(arguments, "-iamfish-environment-debug=background-pre") >= 0 ? 4 : 0;
+            }
+
+            if (environmentDebugMode.Value != 0 && !environmentDebugModeLogged)
+            {
+                string mode = environmentDebugMode.Value == 1 ? "device-depth grayscale" :
+                    environmentDebugMode.Value == 2 ? "background mask on final target (white=background)" :
+                    environmentDebugMode.Value == 3 ? "camera color copy at production pass event" :
+                    "background mask at production pass event (white=background)";
+                Debug.LogWarning(string.Format(CultureInfo.InvariantCulture,
+                    "[IamFishEnvironmentTrace] Diagnostic mode active: {0} output.", mode));
+                environmentDebugModeLogged = true;
+            }
+            return environmentDebugMode.Value;
         }
 
         protected override void Dispose(bool disposing) { CoreUtils.Destroy(material); }
@@ -59,8 +120,11 @@ namespace IamFish.Rendering
         private sealed class FogPass : ScriptableRenderPass
         {
             private static readonly int TempId = Shader.PropertyToID("_IamFishHeightFogTemp");
+            private static string lastTraceKey;
+            private static float lastTraceTime = -1000f;
             public RenderTargetIdentifier target;
             public Material material;
+            public bool copyBackWithBlit;
             public override void Execute(ScriptableRenderContext context, ref RenderingData data)
             {
                 var stack = VolumeManager.instance.stack;
@@ -74,8 +138,19 @@ namespace IamFish.Rendering
                 {
                     int sky = env.skyType.value;
                     if (sky == 1 && hdri.hdriSky.value == null) sky = 0;
+                    int debugMode = GetEnvironmentDebugMode();
                     bool enabled = fog.active && fog.enabled.value;
-                    if (enabled || sky != 0)
+                    if (IsHeightFogDisabledForDiagnostics())
+                    {
+                        enabled = false;
+                        if (!heightFogDiagnosticSwitchLogged)
+                        {
+                            Debug.LogWarning("[IamFishEnvironmentTrace] Diagnostic switch active: analytical height fog disabled; sky pass remains enabled.");
+                            heightFogDiagnosticSwitchLogged = true;
+                        }
+                    }
+                    TraceEnvironment(data.cameraData, env, fog, sky, enabled);
+                    if (enabled || sky != 0 || debugMode != 0)
                     {
                         var desc = data.cameraData.cameraTargetDescriptor;
                         desc.depthBufferBits = 0;
@@ -99,13 +174,66 @@ namespace IamFish.Rendering
                         float mult = sky == 1 ? hdri.multiplier.value : sky == 3 ? gradient.multiplier.value : physical.multiplier.value;
                         material.SetFloat("_SkyGain", Mathf.Pow(2f, ev) * mult);
                         material.SetFloat("_Diffusion", sky == 3 ? gradient.gradientDiffusion.value : 1f);
-                        Blit(cmd, target, TempId, material, 0);
-                        Blit(cmd, TempId, target);
+                        material.SetFloat("_DepthReversedZ", SystemInfo.usesReversedZBuffer ? 1f : 0f);
+                        material.SetFloat("_DiagnosticMode", debugMode == 4 ? 2 : debugMode);
+                        cmd.SetGlobalTexture(SceneColorId, target);
+                        var temporaryColor = new RenderTargetIdentifier(TempId);
+                        CoreUtils.DrawFullScreen(cmd, material, temporaryColor);
+                        if (copyBackWithBlit)
+                        {
+                            Blit(cmd, temporaryColor, target);
+                        }
+                        else
+                        {
+                            cmd.CopyTexture(temporaryColor, target);
+                            CoreUtils.SetRenderTarget(cmd, target, ClearFlag.None);
+                        }
                         cmd.ReleaseTemporaryRT(TempId);
                     }
                     context.ExecuteCommandBuffer(cmd);
                 }
                 finally { CommandBufferPool.Release(cmd); }
+            }
+
+            private static bool IsHeightFogDisabledForDiagnostics()
+            {
+                if (!Debug.isDebugBuild) return false;
+                if (!disableHeightFogForDiagnostics.HasValue)
+                {
+                    disableHeightFogForDiagnostics = Array.IndexOf(
+                        Environment.GetCommandLineArgs(), "-iamfish-disable-height-fog") >= 0;
+                }
+                return disableHeightFogForDiagnostics.Value;
+            }
+
+            private static void TraceEnvironment(CameraData cameraData, IamFishEnvironment env,
+                IamFishHeightFog fog, int sky, bool fogEnabled)
+            {
+                if (!Debug.isDebugBuild) return;
+
+                var camera = cameraData.camera;
+                var trigger = cameraData.volumeTrigger;
+                string scene = camera.gameObject.scene.name;
+                string values = string.Format(CultureInfo.InvariantCulture,
+                    "scene={0} camera={1} skyType={2} envActive={3} fogActive={4} fogEnabled={5} " +
+                    "colorMode={6} meanFreePath={7:0.0} baseHeight={8:0.0} maximumHeight={9:0.0} " +
+                    "maxFogDistance={10:0.0} volumetric={11} tint={12} color={13} albedo={14} " +
+                    "anisotropy={15:0.00} depthReversedZ={16}",
+                    scene, camera.name, sky, env.active, fog.active, fogEnabled, fog.colorMode.value,
+                    fog.meanFreePath.value, fog.baseHeight.value, fog.maximumHeight.value,
+                    fog.maxFogDistance.value, fog.enableVolumetricFog.value,
+                    fog.tint.value.ToString("F2"), fog.color.value.ToString("F2"),
+                    fog.albedo.value.ToString("F2"), fog.anisotropy.value, SystemInfo.usesReversedZBuffer);
+                if (values == lastTraceKey && Time.unscaledTime - lastTraceTime < 5f) return;
+
+                string position = camera.transform.position.ToString("F1");
+                string triggerPosition = trigger != null ? trigger.position.ToString("F1") : "none";
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "[IamFishEnvironmentTrace] {0} cameraPosition={1} volumeMask={2} volumeTrigger={3}@{4}",
+                    values, position, cameraData.volumeLayerMask.value,
+                    trigger != null ? trigger.name : "none", triggerPosition));
+                lastTraceKey = values;
+                lastTraceTime = Time.unscaledTime;
             }
         }
     }

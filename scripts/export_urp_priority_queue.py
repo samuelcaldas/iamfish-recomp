@@ -36,7 +36,7 @@ def export_queue(report_path: Path, output_path: Path) -> int:
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=FIELDS)
+        writer = csv.DictWriter(stream, fieldnames=FIELDS, lineterminator="\n")
         writer.writeheader()
         for rank, queue_row in enumerate(queue, start=1):
             row = baseline_by_id[queue_row["id"]]

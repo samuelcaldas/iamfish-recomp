@@ -11,6 +11,125 @@
 
 The reference shows a dark green underwater background, detailed plants, shaded fish with visible eyes, and readable menu text.
 
+## 2026-12-14 graphics and visual repair run
+
+Player: `/mnt/svn/svn/iamfish_builds/linux-urp-graphics-repair-2026-12-14-runtime-check`. Unity's `BuildSummary` reports `Succeeded`, zero build/C# errors, and 5,051 warnings. The Development Build log is `generated/logs/unity_linux_build.log`. Its targeted Vulkan smoke passed **3/3** scenes on AMD Radeon RX 570 (RADV POLARIS10), with `GRAPHICS_OPTIONS supportedDropdowns=6 navigation=OK`, `FallbackGraphicsSettings=OK`, TMP fonts passing, and zero exceptions, `NullReferenceException`, or `DllNotFoundException`. Smoke report: `generated/linux-build-report.json` (`SMOKE_PASSED`; build stage was run separately).
+
+The keyboard UI flow also passed: Saves is visibly open, `MapScene` and `Gold_1_Master` load, and the start cutscene is skipped with the selected button. The report is `generated/linux-ui-flow-repair-2026-12-14.json`; log: `generated/logs/linux_ui_flow_repair_2026-12-14.log`. It records zero crashes, `NullReferenceException`, and `DllNotFoundException`. The graphics-options log has no `IndexOutOfRangeException`. The former `_disolveValue` warning is absent, but that alone does not prove the dissolve appearance is correct.
+
+The optimized strict scan against the color-copy-fix player completed in **4m51s** and wrote `generated/urp-audit-report-2026-12-14-color-copy-fix-current-player.json`. It confirms URP with no HDRP assemblies and reports 588 open records (133 Volume components, 129 unbound-material findings, 109 additional texture consumers, 12 placeholder-material references, 9 custom-pass candidates, and 196 records awaiting player evidence). `--strict` exited 1 because those records remain open. The audit now parses the reachable serialized dependency graph once and propagates scene membership across it. The 588 stable IDs and all scene-reachability fields match the preceding prioritized report; the reviewable queue was regenerated from the current report.
+
+The all-scene repair smoke subsequently passed **21/21** scenes on the AMD Radeon RX 570 (RADV POLARIS10), with TMP fonts and all four shims passing, zero exceptions/NRE/DLL errors, and process exit 0. Report: `generated/linux-smoke-repair-2026-12-14-all-scenes.json`; player log: `generated/logs/linux_player_smoke.log`; runner log: `generated/logs/linux_smoke_runner.log`. The smoke report contains two frames, not a reviewed visual set for each scene. The derived prioritized report was used to regenerate the final impact-ranked queue.
+
+### Development Build with runtime Volume trace — 2026-12-14
+
+Player: `/mnt/svn/svn/iamfish_builds/linux-urp-fog-stack-trace-2026-12-14`. Build report `generated/linux-build-fog-stack-trace-2026-12-14.json` records `BuildSummary: Succeeded`, 0 C# errors, and 0 build errors (782.47 seconds). The targeted Vulkan smoke passed **3/3** scenes (Main Menu, Puffer 1, Gold 1) on AMD Radeon RX 570, with zero exceptions/NRE/DLL errors. Report: `generated/linux-smoke-fog-stack-trace-2026-12-14.json`; player log: `generated/logs/linux_player_smoke.log`; selected runtime stack traces: [runtime-volume-stack-trace-2026-12-14.log](evidence/runtime-volume-stack-trace-2026-12-14.log).
+
+The Main Menu sample has default Fog active even though the scene profile does not contain a Fog component. Puffer 1 logs its authored global Fog with mean free path 4 at camera position `(7.8, 70.1, -20.5)`; the camera is well above the Fog base, so mean free path alone is not evidence for the pale image. The direct Gold 1 smoke sample uses the persistent Main Menu camera position and keeps menu UI onscreen. It does not establish gameplay appearance. The captures remain pending visual review and are not promoted to the evidence table below because they repeat the same uncontrolled framing.
+
+The keyboard-only and automatic X11 UI-flow attempts on this traced build did not open Saves; Rewired never switched to `MouseKeyboard`. No controlled Gold 1 gameplay capture was produced by this build. The previous successful UI-flow screenshots remain historical evidence for the earlier player, while this traced build's gameplay camera and Volume transition still require a reproducible route.
+
+### Controlled Main Menu environment-pass comparison — 2026-12-14
+
+Player: `/mnt/svn/svn/iamfish_builds/linux-urp-fog-pass-probe-2026-12-14`. Development Build `BuildSummary` succeeded with 0 C# errors and 0 build errors in 1,417.82 seconds; 5,051 Unity warnings remain. Both 1280×720 Vulkan smoke runs loaded `MainMenuEnvironment` and passed on AMD Radeon RX 570 (RADV POLARIS10), with TMP and platform-shim checks passing and zero exceptions, NREs or missing DLLs. The machine-readable report is `generated/linux-fog-pass-probe-2026-12-14.json`; player logs are `generated/logs/linux-player-pass-on-fog-pass-probe-2026-12-14.log` and `generated/logs/linux-player-pass-off-fog-pass-probe-2026-12-14.log`.
+
+The paired frames use the same player, camera, Volume stack, lighting and UI. The second run adds `-iamfish-disable-environment-pass`, which skips the custom sky/height-fog pass while leaving the lighting pass active.
+
+| Capture | Observation | SHA-256 |
+|---|---|---|
+| [Environment pass active](evidence/runtime-linux-main-menu-pass-on-fog-probe-2026-12-14.png) | The Main Menu camera is covered by a nearly uniform blue-gray wash; scene geometry and fish bodies are barely visible. Not approved. | `e148470600053928adc41bacf3f642a725fb65de5c68b49f71c36446ac225f05` |
+| [Environment pass disabled for diagnosis](evidence/runtime-linux-main-menu-pass-off-fog-probe-2026-12-14.png) | Scene geometry, floor and colored fish bodies are visible again. Foliage remains cyan and the palette is overbright; this diagnostic frame is not approved. | `470c1e35e386be450d574b0412638fef6cebeb83b1d5bb3f35f4bc07c24d858e` |
+
+This comparison isolates `IamFishHeightFogFeature`'s sky/height-fog pass as the direct cause of the blue-gray wash. The pass-off image also does not meet the original-game reference. The next comparison disables only analytical height fog to distinguish fog opacity from sky/depth handling.
+
+Player fingerprints: `Assembly-CSharp.dll` SHA-256 `310b97e4d2f6a1df3c9bb2b5b6aa3375e9febd0a6beeaf70964cfdd5a150de83`; `globalgamemanagers` SHA-256 `ec7f35e0e9360b19f604c1606752942ce4142d1cbfe32d33bce423f1f85deb6c`.
+
+### Height-fog-only comparison — 2026-12-14
+
+Player: `/mnt/svn/svn/iamfish_builds/linux-urp-heightfog-only-probe-2026-12-14`. The Development Build succeeded with zero C# and BuildSummary errors in 887.35 seconds. The Main Menu Vulkan smoke passed on AMD Radeon RX 570 with all platform shims and TMP checks passing and zero exceptions, NREs, or missing DLLs. Report: `generated/linux-heightfog-only-probe-2026-12-14.json`; build report: `generated/linux-build-heightfog-only-probe-2026-12-14.json`; log: `generated/logs/linux-player-height-fog-off-fog-pass-probe-2026-12-14.log`.
+
+| Capture | Observation | SHA-256 |
+|---|---|---|
+| [Sky pass active, analytical height fog disabled](evidence/runtime-linux-main-menu-sky-pass-height-fog-off-2026-12-14.png) | The image remains almost the same blue-gray wash as with fog enabled. Runtime trace confirms `fogEnabled=False`; analytical fog opacity is therefore not the direct cause. Not approved. | `92ba0d3fed51d80c76670ea50ea6b7c4d3498e65fc1439b259928502f8326b11` |
+
+Next, visualize sampled device depth and the current background mask in Development Builds. This will determine whether the sky replacement is classifying geometry as background or sampling depth with incorrect screen coordinates before any scene values are changed.
+
+### Depth and background classification probe — 2026-12-14
+
+Player: `/mnt/svn/svn/iamfish_builds/linux-urp-depth-debug-probe-2026-12-14`. The Development Build succeeded with zero C# and BuildSummary errors in 923.52 seconds. Three 1280×720 Vulkan runs of `MainMenuEnvironment` passed on AMD Radeon RX 570 (RADV POLARIS10); all platform-shim and TMP checks passed, with zero exceptions, NREs, and missing DLLs. Machine-readable results: `generated/linux-environment-depth-debug-probe-2026-12-14.json`; build report: `generated/linux-build-depth-debug-probe-2026-12-14.json`. Per-run logs are in `generated/logs/linux-player-environment-depth-debug-{depth,background,normal}-2026-12-14.log`.
+
+| Capture | Observation | SHA-256 |
+|---|---|---|
+| [Sampled device depth](evidence/runtime-linux-main-menu-depth-debug-2026-12-14.png) | Grayscale values vary with visible scene content, so the depth input is not blank. The background/geometry polarity still needs an unprocessed comparison. | `e68907944296f710bb2556d5bd55272471bfb2032810ad95b319c81639154151` |
+| [Current background mask](evidence/runtime-linux-main-menu-background-mask-debug-2026-12-14.png) | The rendered scene remains dark across nearly the whole view; only later UI elements are bright. Since scene post-processing runs after this diagnostic output, the image does not prove the mask values. Not approved. | `3c8c76238e43e5e0b9e579e24f86ef3d9fb4a6ba439ab57107c09dce4a7f000d` |
+| [Normal pass with URP normalized screen UV](evidence/runtime-linux-main-menu-uv-normalized-2026-12-14.png) | Scene structure is visible, but the sky/fog pass still washes out the menu. Not approved. | `ef65a8c8a57cceae5cadbe739f71a4f7c9a86c0f319a1ce649da2fa595ff82a0` |
+
+The implementation now uses URP's `GetNormalizedScreenSpaceUV` and traces the runtime depth convention. Player fingerprints: `Assembly-CSharp.dll` SHA-256 `f6608e502e33b4293435153f6e0cc37d76788c1f97a00d1977c96d3a057686c1`; `globalgamemanagers` SHA-256 `70bc772b2fc9a55662f0ea4361839fc3e53413868428e7af9e80bc44725d8692`.
+
+### Runtime depth convention confirmation — 2026-12-14
+
+Player: `/mnt/svn/svn/iamfish_builds/linux-urp-depth-convention-fix-2026-12-14`. Development Build succeeded with zero C# and BuildSummary errors in 901.8 seconds. Background-mask and normal Vulkan runs both passed on AMD Radeon RX 570 with zero exceptions, NREs, or missing DLLs. The trace reports `depthReversedZ=True`, so the runtime-selected low-depth threshold is the same threshold used by the earlier shader. Reports: `generated/linux-build-depth-convention-fix-2026-12-14.json`, `generated/linux-depth-convention-fix-2026-12-14.json`; logs: `generated/logs/linux-player-depth-convention-fix-background-2026-12-14.log` and `generated/logs/linux-player-depth-convention-fix-normal-2026-12-14.log`.
+
+| Capture | Observation | SHA-256 |
+|---|---|---|
+| [Background mask with runtime depth convention](evidence/runtime-linux-main-menu-background-mask-depth-convention-2026-12-14.png) | Still dark after capture. The pass is followed by exposure/tone mapping, so this image remains ambiguous about the binary mask. | `5c2988a4321569cdd573ef6b03cf873b6b1c737f2cabb8d4dd30cb73e3083f3a` |
+| [Normal rendering with runtime depth convention](evidence/runtime-linux-main-menu-depth-convention-normal-2026-12-14.png) | Still washed out; mean pixel difference from the prior normal capture is 0.81/255, consistent with animation and capture timing. The runtime threshold change does not visibly fix the menu. Not approved. | `0c872c06e00b3e2387056a634e184700d4c9b93709d2f352e6c3e3d468a389a7` |
+
+The reversed-Z assumption is confirmed on the tested GPU and is not the source of the wash. The remaining output-target problem was identified from URP 10.5's renderer source: post-processing resolves to `CameraTarget`, while the feature still referenced its intermediate target.
+
+### Final-target depth mask — 2026-12-14
+
+Player: `/mnt/svn/svn/iamfish_builds/linux-urp-depth-mask-final-target-probe-2026-12-14`. Development Build succeeded with zero C# or BuildSummary errors in 936.24 seconds. Depth, background-mask, and normal Vulkan runs passed on AMD Radeon RX 570; each reports zero exceptions, NREs, and missing DLLs. Runtime trace: `depthReversedZ=True`. Reports: `generated/linux-build-depth-mask-final-target-probe-2026-12-14.json`, `generated/linux-depth-mask-final-target-probe-2026-12-14.json`; logs: `generated/logs/linux-player-depth-mask-final-target-{depth,background,normal}-2026-12-14.log`.
+
+| Capture | Observation | SHA-256 |
+|---|---|---|
+| [Depth visualization on the final camera target](evidence/runtime-linux-main-menu-depth-final-target-2026-12-14.png) | Grayscale now covers the rendered scene; the later UI remains in color. The depth samples show distinct geometry and distance. | `4b880bf9d9ded370368cdc51d161b2c70dcfda856192033889875b05673cef27` |
+| [Background mask on the final camera target](evidence/runtime-linux-main-menu-background-mask-final-target-2026-12-14.png) | White marks only the small visible background openings; fish, rocks, and plants stay black. This confirms the pass is not classifying the whole scene as sky. | `7bbde2f5a4174d7618305454b60b320ac5eb9c5c974545ddb49ff73026dee1d4` |
+| [Normal render after target correction](evidence/runtime-linux-main-menu-final-target-normal-2026-12-14.png) | The normal image remains blue-gray/washed. The sky replacement covers only the mask's small background region, so the remaining wash is in the fog contribution or its world/depth math. Not approved. | `bbd4d45b91167d0c0fb72cd2617ceeee070c871faac25cc36fd4165cff1f8467` |
+
+The zero-extinction early return and finite interior sky ray are now implemented, but fog-off still looks like normal. The follow-up same-event probe below isolates the remaining color loss to the pass's color transfer.
+
+### Production-event color and depth probe — 2026-12-14
+
+Player: `/mnt/svn/svn/iamfish_builds/linux-urp-pass-stage-diagnostics-2026-12-14`. Development Build `BuildSummary` succeeded with zero C# and build errors in 909.37 seconds. Four same-player Main Menu Vulkan runs passed on AMD Radeon RX 570 (RADV POLARIS10), with zero exceptions, NREs, or missing DLLs. Report: `generated/linux-build-urp-pass-stage-diagnostics-2026-12-14.json`; run report: `generated/linux-urp-pass-stage-diagnostics-2026-12-14.json`.
+
+The `copy` diagnostic runs at the production event and returns the sampled camera color before sky replacement or fog. It is still washed (MAE 61.9/255 from the pass-off frame, 3.46/255 from normal). The `background-pre` mask runs at the same event and classifies visible geometry as foreground, matching the final-target mask's small background regions. This rules out fog opacity and depth classification as the current copy-only failure. The controlled same-player pass-off capture restores fish colors and scene materials.
+
+| Capture | Observation | SHA-256 |
+|---|---|---|
+| [Copy-only output at the production pass event](evidence/runtime-linux-main-menu-production-pass-copy-2026-12-14.png) | Washed output even though the shader returns only sampled camera color; no sky or fog contribution is applied. Not approved. | `4bb9a3d981853238cd0a5ace9c6df95c6b69a4dee18abde37a9aa642b3a6be43` |
+| [Background mask at the production pass event](evidence/runtime-linux-main-menu-production-pass-background-mask-2026-12-14.png) | Foreground stays black and only open background is white (tinted by later color grading); classification agrees with the final-target mask. | `db13170232c7e0084cbd21b9d83c082e8ca293493cf892492d1eb0d6c78ee880` |
+
+The pass now explicitly binds the camera-color texture, draws with a full-screen triangle, and copies the matching-format intermediate back without shader conversion. The resulting Development Build and scene probes are recorded below.
+
+### Explicit camera-color copy and priority-scene follow-up — 2026-12-14
+
+Player: `/mnt/svn/svn/iamfish_builds/linux-urp-color-copy-fix-2026-12-14`. The Development Build succeeded in 917.81 seconds with zero C# and BuildSummary errors (5,050 Unity warnings). The four-mode Main Menu Vulkan probe passed on AMD Radeon RX 570; report: `generated/linux-urp-color-copy-fix-2026-12-14-smoke.json`. The all-scene smoke then passed **21/21** scenes with zero exceptions, NREs, or missing DLLs; report: `generated/linux-smoke-urp-color-copy-fix-2026-12-14-all.json`.
+
+The copy-only Main Menu frame now preserves the colorful scene instead of the prior blue-gray wash. RGB MAE against the same-player environment-pass-disabled frame fell from 61.9/255 to about 8.3/255; the normal pass frame is about 14.7/255 from that reference because animation and capture timing differ. Fish textures and colors are visible with the environment pass active. The cyan foliage, bright palette, development console, and white foreground assets remain, so this is a partial visual repair rather than full parity.
+
+| Capture | Observation | SHA-256 |
+|---|---|---|
+| [Main Menu, normal environment pass](evidence/runtime-linux-main-menu-color-copy-fix-normal-2026-12-14.png) | Fish bodies and scene color are visible with sky/fog enabled. Cyan foliage, overbright areas, console, and the white foreground asset remain; not fully approved. | `c0285ccabcf7d2d23c044757b078aa90c872295d57f569c5e2c5a1a4d86031f7` |
+| [Main Menu, copy-only production pass](evidence/runtime-linux-main-menu-color-copy-fix-copy-only-2026-12-14.png) | Sampled scene color is returned before sky/fog; fish color and opaque geometry are retained. | `f53097bb361ddb568e6b9742b74f94220ec9acd877f46b413f477a54282ba7e7` |
+| [Puffer 1, normal pass after copy repair](evidence/runtime-linux-puffer-1-normal-after-copy-fix-2026-12-14.png) | Direct scene-load smoke remains pale and retains menu UI. Not a controlled Pet Shop view. | `50577ccdda46300534316181444162c17cab5887599e277ee06fb683af056a4d` |
+| [Puffer 1, environment pass disabled](evidence/runtime-linux-puffer-1-environment-pass-disabled-2026-12-14.png) | Same Development Build with `-iamfish-disable-environment-pass`; a textured puffer appears, but the menu overlay and uncontrolled framing remain. Diagnostic only. | `f998cc1d39b923d04a5eecc980e452159f94a1a2846c8123f9545391439b9940` |
+| [Puffer 1, production-event copy-only](evidence/runtime-linux-puffer-1-production-copy-only-2026-12-14.png) | The copy probe does not show the puffer in this direct-load frame. This occurs before transparent rendering and is not visual acceptance. | `81ff3c0bc613d9649f6826fe0541207e95ca1395e77dce48ad42f51248976009` |
+| [Gold 1 after cutscene, environment pass disabled](evidence/runtime-linux-gold-1-environment-pass-disabled-after-skip-2026-12-14.png) | Keyboard flow still completes, but the gameplay frame stays nearly white with a close camera view after the environment pass is skipped. The environment pass alone does not explain this Gold 1 artifact. | `3c33b695efcf5012c3b01185105f078c2b19612a348851065d00dc69538c14a3` |
+
+The final keyboard UI flow report is `generated/linux-ui-flow-urp-color-copy-fix-2026-12-14.json`: Saves opens, the existing slot reaches `MapScene` and `Gold_1_Master`, and the selected cutscene Skip action completes. It records zero crashes, NREs, or missing DLLs. The save-panel and cutscene-pause frames are linked above/below. The current player's smoke log also reports `GRAPHICS_OPTIONS supportedDropdowns=6 navigation=OK` and `FallbackGraphicsSettings=OK`; neither tested log contains `IndexOutOfRangeException` or the prior `_disolveValue` property warning. The pass-disabled Gold 1 frame remains unapproved. The current strict audit has 588 open records, including Puffer volume blending, priority material bindings, and visual evidence items; it completed in 4m51s and is recorded above.
+
+| Capture | Source and result | SHA-256 |
+|---|---|---|
+| [Main Menu](evidence/runtime-linux-main-menu-2026-12-14-repair-smoke.png) | Vulkan smoke, `MainMenuEnvironment`, 1280×720. The blue-gray background and low-contrast fish remain; development console is visible. Not approved. | `fe8fa28ffd8eedf84bca14737ecac7cb15ebbcd914249d7d394277362fc39abf` |
+| [Puffer 1](evidence/runtime-linux-puffer-1-2026-12-14-repair-smoke.png) | Vulkan smoke after direct `Puffer_1_Master` load. The persistent main-menu UI overlays the pale/white scene, so this is not a controlled Pet Shop comparison. | `f6f07effca1bd5d0b6ed3a42d006c1751923e310e0ede87bd57caf83fdf99823` |
+| [Gold 1 direct load](evidence/runtime-linux-gold-1-2026-12-14-repair-smoke.png) | Vulkan smoke after direct `Gold_1_Master` load. The persistent main-menu UI and initial scene framing make this unsuitable for visual acceptance. | `362f3b4ca6e75a25fa53fdd27922dd0285a57326a1211d05fe256aac4216ea6d` |
+| [Gold 1 after cutscene skip](evidence/runtime-linux-gold-1-gameplay-after-skip-2026-12-14.png) | Keyboard UI flow, gameplay camera after skipping `StartOfLevel`, 1280×720. The fish/world remain washed out with a close-up view and development-console messages. Not approved. | `97be83086de46da66b5ccbf168ecb5acd0098640cb6fad8b91e7e439bbfe4580` |
+| [Save panel](evidence/runtime-linux-save-panel-2026-12-14-repair.png) | UI-flow capture; OCR and X11 window capture both confirm `SELECIONAR JOGO` and the existing slot. | `d73132a7b772c05d5d1e36618cf4d16b562a16276b185453658c1e99060d8f7f` |
+| [Cutscene pause](evidence/runtime-linux-cutscene-pause-2026-12-14-repair.png) | Unity-internal capture with `PULAR CINEMÁTICA` selected before keyboard Submit. | `e0ebc4f03328a62a1530a9c8be05455b1545f6aee441917f98288f4266c74297` |
+
+Managed player fingerprints: `Assembly-CSharp.dll` SHA-256 `4391e72f74b4f5d2a238cf75abc5eb373c5651d3c17584cbff96f081c5090350`; `globalgamemanagers` SHA-256 `fa94dfa77ef845ce20339ed090d266639a061db61d855f502b017e4348446bb4`. The screen captures do not show visual equivalence. Main Menu, Puffer 1, and Gold 1 remain open for controlled camera/material/Volume diagnosis.
+
 ## Latest P0 keyboard-flow build — 2026-12-13
 
 Player: `/mnt/svn/svn/iamfish_builds/linux-urp-ui-cutscene-2026-12-13`. The development build completed with zero C# or BuildSummary errors. Vulkan smoke passed **21/21** scenes on the AMD Radeon RX 570 (RADV POLARIS10), with TMP and platform shims passing and zero crash, `NullReferenceException`, or `DllNotFoundException`. The UI-flow report records keyboard-only navigation from Saves through `MapScene` and `Gold_1_Master`, then `Escape` → selected `SKIP CUTSCENE` → `Enter`; the cutscene completed and the process exited cleanly.
@@ -18,7 +137,7 @@ Player: `/mnt/svn/svn/iamfish_builds/linux-urp-ui-cutscene-2026-12-13`. The deve
 - Build report: `generated/linux-build-ui-cutscene-2026-12-13-report.json` (`BUILD_PASSED`, build time 822.94 seconds).
 - Vulkan smoke report: `generated/linux-smoke-ui-cutscene-2026-12-13-report.json` (`SMOKE_PASSED`, 21/21 scenes, zero NRE/DLL errors).
 - UI-flow report/log: `generated/linux-ui-flow-keyboard-ui-cutscene-2026-12-13.json` and `generated/logs/linux_ui_flow_vulkan_keyboard_ui_cutscene-2026-12-13.log` (`flow_completed=true`, `gameplay_cutscene_skipped=true`, no mouse fallback, zero crash/NRE/DLL errors).
-- Gate 0: `python3 tools/check_all.py` passes 48 tests. Gate A compiled 18 assemblies with zero errors; licensed Gate B passed in 29.12 seconds with zero C# errors.
+- Current Gate 0: `python3 tools/check_all.py` passes 56 tests. Gate A compiled 18 assemblies with zero errors; licensed Gate B passed in the earlier December 13 verification with zero C# errors.
 - Player fingerprint: `Assembly-CSharp.dll` SHA-256 `89566f04c885572a6002f8613b421c11b09ad946bf59225d0eb911a2031441fe`; `globalgamemanagers` SHA-256 `5b4cad81098b2369d949b40c0551e86e934297cca026079115df0f399d2a7e9f`.
 
 | Capture | Source and result | SHA-256 |
@@ -28,7 +147,7 @@ Player: `/mnt/svn/svn/iamfish_builds/linux-urp-ui-cutscene-2026-12-13`. The deve
 | [Cutscene pause with Skip selected](evidence/runtime-linux-cutscene-pause-skip-keyboard-2026-12-13.png) | Unity `ScreenCapture`; `SKIP CUTSCENE` is highlighted and `Enter` ends the timeline. Development console warnings overlap the lower panel. | `9784e9eaebcd62f3762ce1d293e5fe343f7342a59372bb7e2a20db0f3753fda1` |
 | [Gold 1 after cutscene](evidence/runtime-linux-gold-1-post-cutscene-keyboard-2026-12-13.png) | Vulkan window capture after cutscene completion; the camera renders, but the fish is an overexposed close-up silhouette and the development console is open. The player repeatedly logs that `fishfoodtub_genericFish_dissovle` and `fishfoodtub_ourFish_dissolve` lack `_disolveValue` on URP/Lit. Not visually approved. | `e78ac02114e6b2b2b21ec747f9e0d93d2bd5b6c24eb7176d0abd54a87725ac96` |
 
-The P0 UI route is verified. Visual review remains open: Main Menu and Puffer 1 still have their recorded artifacts, and Gold 1 now has a runtime capture that needs camera/framing and material diagnosis. The 588 strict-audit records remain open; this player run did not resolve them.
+The P0 UI route is verified. Visual review remains open: Main Menu and Puffer 1 still have their recorded artifacts, and Gold 1 now has a runtime capture that needs camera/framing and material diagnosis. The 588 baseline records remain open; this player run did not resolve them.
 
 ## Environment baseline comparison
 

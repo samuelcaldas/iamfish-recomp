@@ -1,7 +1,7 @@
 # Plan: Prioritizing the 588 URP Audit Blockers
 
-- **Status:** P1 ledger and serialized-scene prioritization are implemented. P0 keyboard flow is verified through Saves → MapScene → `Gold_1_Master` and the cutscene Skip button. The gameplay transition works; the post-cutscene render is still visually defective. All 588 audit records remain open.
-- **Snapshot:** `generated/urp-audit-p1-ledger-report.json` (588 stable IDs, priority and evidence state included).
+- **Status:** P1 ledger and serialized-scene prioritization are implemented. P0 keyboard flow is verified through Saves → MapScene → `Gold_1_Master` and the cutscene Skip button. The Main Menu color-transfer fix restores visible fish color, while the post-cutscene Gold 1 render remains defective. The optimized current-player strict audit completed in 4m51s and reports all 588 baseline records open.
+- **Snapshot:** `generated/urp-audit-report-2026-12-14-color-copy-fix-current-player.json` (588 stable baseline IDs, priority and evidence state included). The reviewable [priority queue](priority-queue.csv) was regenerated from this report; its current evidence states distinguish live findings from baseline records that require player evidence.
 - **Parent plan:** [HDRP-to-URP remediation plan](plan.md).
 - **Evidence:** [visual evidence](visual-evidence.md) and [scene matrix](scene-matrix.md).
 
@@ -11,27 +11,27 @@ Resolve the current strict-audit blockers in an order that unlocks runtime valid
 
 ## Current blocker ledger
 
-The approved attachment used an earlier 473-item snapshot (314 texture records, 133 Volume records, 17 placeholder-shader materials, and nine pass candidates). The current strict audit reports 588 open records because it now separates 308 unbound-material records from 115 additional texture-consumer records, uses the current 12 direct placeholder-material references, and retains 11 evidence-only baseline records. The changed total is a classification and evidence-ledger change; it does not mean 115 newly introduced runtime defects. Use this current 588-record ledger as the queue.
+The approved attachment used an earlier 473-item snapshot (314 texture records, 133 Volume records, 17 placeholder-shader materials, and nine pass candidates). The 588-ID baseline remains the queue. The December 14 source scan now has 129 unbound-material files and 109 additional texture-consumer files; 12 placeholder-material references and nine custom-pass candidates remain. The unchanged 588 total includes 196 baseline materials/shader references that no longer appear in the structural scan but still need player evidence. A disappeared finding is not automatically resolved.
 
-The strict audit computes 588 open blockers from these current records:
+The last completed Development Build audit computed 588 open blockers from these disjoint records:
 
 | Records | Count | What the audit sees |
 |---|---:|---|
 | Unsupported HDRP Volume overrides | 133 | 42 HDRP Fog, 31 VisualEnvironment, 21 HDShadowSettings, 19 IndirectLightingController, 13 PhysicallyBasedSky, 3 SSR, 2 refraction, 1 HDRI Sky, and 1 Gradient Sky components. They occur across 80 referenced profiles. |
-| Materials with unbound non-standard texture properties | 308 | Material files with texture properties whose URP shader binding is not established. |
-| Additional unverified texture-consumer files | 115 | Consumer files beyond the 308 unbound-material files. The audit lists 237 consumer files total; 122 overlap the unbound-material set, so only 115 are added to the blocker total. |
+| Materials with unbound non-standard texture properties | 129 | Material files with texture properties whose URP shader binding is not established. |
+| Additional unverified texture-consumer files | 109 | Consumer files beyond the 129 unbound-material files. The audit lists 223 consumer files total; 114 overlap the unbound-material set, so only 109 are added to the blocker total. |
 | Materials referencing placeholder shaders | 12 | These reference assets from the set of 225 placeholder shaders. The shader count alone does not establish player use. |
 | Unverified custom-render-pass candidates | 9 | `PreWaterTransparentFX`, `PostWaterTransparentFX`, `WaterDepthPrePass`, `WaterIntersectionMask`, `TranslucentShadowManager`, `TranslucentShadowRenderer`, `WaterMaps`, `WaterForcesService`, and `VehicularWaterArbitrary`. |
-| Baseline records awaiting player evidence | 11 | Six hospital material records and five `WellFired` transition material records no longer match a current structural finding, but remain blocked until player evidence is recorded. |
+| Baseline records awaiting player evidence | 196 | These material and transition shader records no longer match a current structural finding, but remain blocked until player evidence or a reproducible no-runtime-consumer result is recorded. |
 | **Total** | **588** | Sum used by the strict audit. |
 
-The baseline now contains 588 stable IDs: 429 material/consumer files, 133 Volume components, 17 placeholder-material references, and nine custom-pass candidates. The live audit detects 577 of those records; the other 11 remain blocked until player evidence is recorded. Do not add the raw 237 consumer rows to the 308 unbound-material rows: 122 files overlap.
+The baseline contains 588 stable IDs: 429 material/consumer files, 133 Volume components, 17 placeholder-material references, and nine custom-pass candidates. The current live scan detects 392 baseline records; the other 196 remain blocked until player evidence is recorded. Do not add all 223 consumer rows to the 129 unbound-material rows: 114 files overlap.
 
 ## Current serialized-scene ranking
 
-`generated/urp-audit-p1-ledger-report.json` now carries the detailed priority fields, source GUID/fileID where available, affected scenes, texture/shader/pass details, and runtime reachability for all 588 stable IDs. The strict audit still reports 588 blocked records; this ranking does not close any item.
+The current audit report carries detailed priority fields, source GUID/fileID where available, affected scenes, texture/shader/pass details, and runtime reachability for all 588 stable IDs. The optimized rerun completed in 4m51s; it still reports 588 open records, and this ranking does not close any item.
 
-The reviewable, rank-ordered snapshot is [priority-queue.csv](priority-queue.csv). It includes the 588 currently open IDs with priority, evidence state, reachability, shared-consumer count, source identity, scene list, and ranking basis. Regenerate it from the latest audit report with `python3 scripts/export_urp_priority_queue.py`.
+The reviewable, rank-ordered snapshot is [priority-queue.csv](priority-queue.csv). It includes the 588 open IDs with priority, evidence state, reachability, shared-consumer count, source identity, scene list, and ranking basis. Records missing from the structural scan retain their affected-scene priority and remain blocked until player evidence is recorded. Regenerate it from the latest audit report with `python3 scripts/export_urp_priority_queue.py --report generated/urp-audit-report-2026-12-14-color-copy-fix-current-player.json`.
 
 | Priority detail | Count | Queue |
 |---|---:|---|
@@ -39,17 +39,24 @@ The reviewable, rank-ordered snapshot is [priority-queue.csv](priority-queue.csv
 | P2.1 | 13 | Unsupported Volume records referenced by MainMenu or Puffer 1. |
 | P2.2 | 10 | Volume records referenced by multiple scenes. |
 | P2.3 | 110 | Other unsupported Volume records; order by profile reuse and scene review. |
-| P3.1 | 58 | Material records referenced by MainMenu or Puffer 1. |
+| P3.1 | 58 | Material records referenced by MainMenu or Puffer 1, including records awaiting visual evidence. |
 | P3.2 | 165 | Material records shared across multiple serialized consumers or scenes. |
-| P3.3 | 165 | Material records with one serialized scene consumer. |
+| P3.3 | 171 | Material records with one serialized scene consumer, including records awaiting visual evidence. |
 | P3.4 | 4 | Material records under `Resources`; code-loaded use still needs inspection. |
 | P3.5 | 31 | Material records with no serialized scene path; runtime use is unverified. |
 | P4.1 | 4 | Custom-pass candidates referenced by serialized scenes, including the two priority scenes. |
-| P4.3 | 12 | Placeholder-material references under `Resources` without a serialized scene path. |
+| P4.3 | 17 | Placeholder-material references under `Resources` or awaiting evidence with no serialized scene path. |
 | P4.4 | 5 | Custom-pass candidates with no serialized scene path. |
-| P5 | 11 | Six hospital material records and five WellFired transition material records pending player evidence. |
 
-**Runtime evidence escalation:** the latest `Gold_1_Master` flow repeatedly logs that URP/Lit materials `fishfoodtub_genericFish_dissovle` and `fishfoodtub_ourFish_dissolve` lack the `_disolveValue` property while the post-cutscene frame shows a pale fish close-up. These are currently static P3.3 rows 405–406, each with one serialized consumer in `Gold_1_Master`. Keep both records open; after the P3.1 Main Menu/Puffer 1 materials and P3.2 shared-material batch, investigate this dissolve-material family before other P3.3 single-scene materials. The runtime warning identifies use, but does not prove the exact visual cause or justify closing either audit record.
+### P3.1 material mapping progress
+
+The P3.1 binding inventory covers all **58 unique material files** in the priority-scene queue. It resolves **346 non-null migrated texture slots** and **338 source texture slots** to imported files. The source labels support 26 `_BaseMap` candidates, 33 `_BumpMap` candidates, eight HDRP mask-map candidates for `_MetallicGlossMap` plus `_OcclusionMap`, and three TMP atlas bindings; 268 other source slots need a family-specific shader or remain unresolved. These are semantic candidates, not proof that the target shader samples the property or preserves graph behavior: AssetRipper's exported shader bodies are placeholders. Direct renderer references were found for 39 materials; 19 P3.1 materials still need prefab/indirect-consumer tracing.
+
+The shared-material mapping now also covers all **165 P3.2 files**. It adds **1,550 migrated slots** and **1,479 source texture slots**; 160 files have direct renderer names in serialized scenes, and five still require prefab/indirect tracing. Across P3.1/P3.2, the map contains 223 unique materials, 1,896 migrated texture slots, and 1,817 source slots. The strict audit still reports 129 unbound-material files and 109 additional unverified consumer files; no material finding is closed by the inventory. See [priority material binding map](priority-material-binding-map.csv).
+
+**Evidence state:** 196 baseline records no longer appear in the structural scan and still require player evidence. They retain blocked status and are ranked by affected scenes and shared use, so this evidence count overlaps the priority tiers rather than forming a separate lowest-priority bucket.
+
+**Runtime evidence escalation:** the December 14 player maps `fishfoodtub_genericFish_dissovle` and `fishfoodtub_ourFish_dissolve` to `IAmFish/Dissolve`, preserves their three source texture bindings, and exposes `_disolveValue`. The new Gold 1 log no longer has the missing-property warning, but the post-cutscene capture remains pale and close-up. Keep both records open: the property warning is fixed, while the visual cause and result are not confirmed.
 
 The report's reachability scan covers 21 serialized scenes and 455 material/shader/pass targets. Across all baseline rows, 531 have a serialized scene path, 21 are `Resources` runtime candidates, and 36 have no serialized path. The last two groups remain unverified: code-loaded, Addressables, and other string-based references are not ruled out. Scene reachability is a triage signal, not proof that an asset is visible in a particular camera view. The highest shared-consumer examples are `vfx_sewer_bubble.mat` (17 consuming files across 17 scenes), `goldfish_bowl_water_top.mat` (15 files across 12 scenes), and `mat_Bread_pickUp.mat` (15 files across 15 scenes).
 
@@ -64,7 +71,7 @@ This work is outside the 588 count, but it blocks visual checks of saves, the ma
 3. Capture the next rendered frame from Unity itself as well as the X11 window. `import -window` is stale for this Vulkan window and cannot prove the panel is absent.
 4. Keep the verified keyboard path as the regression flow. Explicitly select the cutscene Skip button before the Rewired Submit action; capture the Save and Pause panels with Unity's renderer when X11 capture is stale.
 
-**Progress:** the keyboard flow reaches the save panel, loads the existing slot into `MapScene`, selects Level 1, and loads `Gold_1_Master` without a mouse fallback. Rewired's keyboard-to-`MouseKeyboard` transition no longer blocks save activation. `PauseCutSceneScreen` now selects `SKIP CUTSCENE` on Show and after its transition; `Escape` then `Enter` ends the `StartOfLevel` timeline. The current flow report records zero crashes, `NullReferenceException`, and `DllNotFoundException`; the cutscene-pause capture proves the selected button. The post-cutscene frame shows a pale, close-up fish silhouette with the development console overlay, so this verifies scene entry and camera restoration, not visual acceptance.
+**Progress:** the December 14 keyboard flow visibly opens Saves, loads the existing slot into `MapScene`, selects Level 1, and loads `Gold_1_Master` without a mouse fallback. `PauseCutSceneScreen` selects `SKIP CUTSCENE` before Submit ends `StartOfLevel`. The report records zero crashes, `NullReferenceException`, and `DllNotFoundException`; the current Development Build also reports six supported graphics dropdowns and `navigation=OK` for null, empty, singleton, and multi-value option arrays. The post-cutscene frame still shows a pale close-up with development-console messages, so it verifies the UI route, not visual acceptance.
 
 **Exit criteria:** met for the UI path. The latest player report, internal Save/Pause captures, Map/Gold 1 frames, and build fingerprints are recorded in [visual evidence](visual-evidence.md). Game-scene visual approval remains open in P2/M5.
 
@@ -92,16 +99,20 @@ Use `MainMenuEnvironment` and `Puffer_1_Master` as controlled first targets. The
 
 **Exit criteria:** each converted Volume record has a source mapping and runtime evidence; the menu and Pet Shop captures show a measured improvement; no change silently alters unrelated profile fields.
 
+**Current evidence:** the Main Menu Volume selects physical sky (`skyType=4`) without a local physical-sky override; the registered feature uses defaults from the clean default profile. The new menu capture remains blue-gray, and the direct Puffer 1 smoke capture still includes the persistent menu UI over a pale scene. These are diagnostic results, not controlled before/after improvements; the 13 P2.1 records remain open.
+
 ### P3 — Resolve texture and material consumers by visible impact
 
-Treat the 308 unbound-material files and 115 additional consumer files as a combined queue of **423 unique files**, while retaining their separate audit categories.
+Treat the 129 unbound-material files and 109 additional consumer files as a combined queue of **238 unique files**, while retaining their separate audit categories.
 
 1. Map each material/property to its source texture, shader property, and actual renderer/scene consumers.
 2. Prioritize main-menu/Puffer 1 consumers, then materials shared across multiple reachable scenes, then water, foliage, transparency, and VFX families, then single-scene low-visibility assets.
 3. Bind standard PBR properties only where source semantics match URP/Lit. Implement or select a family-specific URP shader for layered blends, water, foliage, or VFX; do not guess by copying an unknown texture to `_BaseMap`.
 4. Record the before/after frame, material ID, consumer scenes, and shader property mapping. Verify repeated migration produces no material drift.
 
-**Exit criteria:** every one of the 423 files is fixed or has evidence of inapplicability; the strict audit removes only the corresponding proven records; shared materials pass visual review in every affected scene.
+**Exit criteria:** every one of the 238 files is fixed or has evidence of inapplicability; the strict audit removes only the corresponding proven records; shared materials pass visual review in every affected scene.
+
+**Current evidence:** source-aware custom shader implementations now cover fish dissolve, bowl water, foliage, and particle clip, while texture binding is accepted only when a target shader both declares and samples the property. The three-scene build confirms the dissolve warning is gone, but its Gold 1 frame and the Main Menu/Puffer 1 frames remain visually defective. No P3.1 or P3.2 records are closed from this pass.
 
 ### P4 — Triage placeholder materials and custom passes
 
@@ -112,9 +123,9 @@ Treat the 308 unbound-material files and 115 additional consumer files as a comb
 
 **Exit criteria:** all 12 material references and nine pass candidates are implemented or justified individually, with runtime or static evidence appropriate to the claim.
 
-### P5 — Close the 11 evidence-only baseline records and camera identities
+### P5 — Close evidence-only baseline records and camera identities
 
-1. Use the restored UI path and scene traversal to exercise the six hospital tile materials and five `WellFired` transition materials in their consuming scenes/cutscenes.
+1. Use the restored UI path and scene traversal to exercise each of the 196 materials and `WellFired` transition shader records that no longer match a live structural finding.
 2. Record a player frame or a reproducible no-runtime-consumer result for each record; keep it blocked when neither can be shown.
 3. Resolve the seven ambiguous source-camera identities separately: two in `Gold_1_Master`, one in `Gold_3_Master`, and four in `GameIntro`. These are migration `--check` pending items outside the 588 count.
 
@@ -131,6 +142,6 @@ Treat the 308 unbound-material files and 115 additional consumer files as a comb
 
 ## Work order at a glance
 
-`UI path → evidence-aware ledger → Main Menu/Puffer 1 environment → 423 texture/material files by consumer impact → 12 placeholder materials → 9 pass candidates → 11 evidence-only records and 7 camera identities → 21-scene release review`.
+`UI path → evidence-aware ledger → Main Menu/Puffer 1 environment → 238 texture/material files by consumer impact → 12 placeholder materials → 9 pass candidates → 196 evidence-only records and 7 camera identities → 21-scene release review`.
 
 After each shared asset or renderer change, build and review every consuming scene before continuing to the next family. Keep strict-audit findings open until the code or evidence ledger provides a reviewable resolution.

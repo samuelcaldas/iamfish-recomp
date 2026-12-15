@@ -140,9 +140,12 @@ def has_save_slots_title(text: str | None) -> bool:
     if not text:
         return False
     normalized = " ".join(text.casefold().split())
-    # AssetRipper's scene object is titled "SELECT GAME"; localization on some
-    # targets resolves that title to "SELECT SAVE DATA".
-    return "select save data" in normalized or "select game" in normalized
+    # AssetRipper's scene object is titled "SELECT GAME"; localization on
+    # some targets resolves it to English or Brazilian Portuguese.
+    return any(
+        title in normalized
+        for title in ("select save data", "select game", "selecionar jogo")
+    )
 
 
 def internal_frame_is_fresh(path: Path, previous_mtime_ns: int | None) -> bool:

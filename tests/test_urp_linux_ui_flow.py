@@ -26,6 +26,7 @@ class LinuxUIFlowEvidenceTests(unittest.TestCase):
     def test_save_panel_title_is_case_and_whitespace_insensitive(self):
         self.assertTrue(has_save_slots_title("  SELECT\nSAVE   DATA  "))
         self.assertTrue(has_save_slots_title(" SELECT GAME "))
+        self.assertTrue(has_save_slots_title("SELECIONAR JOGO"))
 
     def test_main_menu_text_does_not_count_as_open_save_panel(self):
         self.assertFalse(has_save_slots_title("PLAY GAME\nSETTINGS\nCREDITS\nEXIT"))

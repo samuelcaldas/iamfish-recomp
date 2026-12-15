@@ -67,35 +67,69 @@ def serialized_scene_reachability(assets: Path, targets: set[str]) -> dict[str, 
     target_paths = {path: (assets / path).resolve() for path in targets}
     existing_targets = {path: absolute for path, absolute in target_paths.items() if absolute.is_file()}
     target_by_path = {absolute: target for target, absolute in existing_targets.items()}
-    references_cache: dict[Path, Counter[str]] = {}
+    scenes = sorted(
+        (scene.resolve() for scene in _files(assets / "Scenes", "*.unity")),
+        key=lambda scene: scene.relative_to(assets).as_posix(),
+    )
+
+    # Build the reachable dependency graph once. The previous per-scene walk
+    # reread no files, but still repeated the full graph traversal for every
+    # scene. Unity projects have many shared prefabs, materials, and profiles,
+    # so that work grew roughly with scene_count * reachable_assets. Propagate
+    # scene membership through this graph instead; each serialized asset is
+    # parsed once and every scene's reachability is retained exactly.
+    graph: dict[Path, set[Path]] = {}
+    target_references: dict[Path, Counter[str]] = {}
+    pending = deque(scenes)
+    queued = set(scenes)
+    while pending:
+        source = pending.popleft()
+        refs = _guid_references(source)
+        outgoing: set[Path] = set()
+        direct_targets: Counter[str] = Counter()
+        for guid, count in refs.items():
+            dependency = guid_to_path.get(guid)
+            if dependency is None:
+                continue
+            target = target_by_path.get(dependency)
+            if target is not None:
+                direct_targets[target] += count
+            if dependency.suffix.lower() in YAML_ASSET_SUFFIXES and dependency.is_file():
+                outgoing.add(dependency)
+                if dependency not in queued:
+                    queued.add(dependency)
+                    pending.append(dependency)
+        graph[source] = outgoing
+        if direct_targets:
+            target_references[source] = direct_targets
+
+    scene_keys = [scene.relative_to(assets).as_posix() for scene in scenes]
+    scene_bits: dict[Path, int] = {scene: 1 << index for index, scene in enumerate(scenes)}
+    pending_sources = deque(scenes)
+    while pending_sources:
+        source = pending_sources.popleft()
+        source_bits = scene_bits[source]
+        for dependency in graph.get(source, ()):
+            combined = scene_bits.get(dependency, 0) | source_bits
+            if combined != scene_bits.get(dependency, 0):
+                scene_bits[dependency] = combined
+                pending_sources.append(dependency)
+
     scene_usage: dict[str, set[str]] = {path: set() for path in targets}
     reference_counts: Counter[str] = Counter()
     consumer_sources: dict[str, set[Path]] = {path: set() for path in targets}
-
-    for scene in _files(assets / "Scenes", "*.unity"):
-        scene_key = scene.relative_to(assets).as_posix()
-        pending = deque([scene.resolve()])
-        visited: set[Path] = set()
-        while pending:
-            source = pending.popleft()
-            if source in visited or source.suffix.lower() not in YAML_ASSET_SUFFIXES:
-                continue
-            visited.add(source)
-            refs = references_cache.get(source)
-            if refs is None:
-                refs = _guid_references(source)
-                references_cache[source] = refs
-            for guid, count in refs.items():
-                dependency = guid_to_path.get(guid)
-                if dependency is None:
-                    continue
-                target = target_by_path.get(dependency)
-                if target is not None:
-                    scene_usage[target].add(scene_key)
-                    reference_counts[target] += count
-                    consumer_sources[target].add(source)
-                if dependency.suffix.lower() in YAML_ASSET_SUFFIXES and dependency.is_file():
-                    pending.append(dependency)
+    for source, direct_targets in target_references.items():
+        reached_scenes = scene_bits.get(source, 0)
+        if not reached_scenes:
+            continue
+        for target, count in direct_targets.items():
+            scene_usage[target].update(
+                scene_keys[index]
+                for index in range(len(scene_keys))
+                if reached_scenes & (1 << index)
+            )
+            reference_counts[target] += count * reached_scenes.bit_count()
+            consumer_sources[target].add(source)
 
     result: dict[str, dict] = {}
     for target in sorted(targets):

@@ -6,6 +6,73 @@ from scripts.install_urp_height_fog import FOG_GUID, HDRP_GUID, install
 
 
 class FogInstallerTests(unittest.TestCase):
+    def test_development_trace_records_the_active_camera_and_volume_stack(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
+        self.assertIn('[IamFishEnvironmentTrace]', source)
+        self.assertIn('cameraData.volumeLayerMask.value', source)
+        self.assertIn('cameraData.volumeTrigger', source)
+        self.assertIn('fog.meanFreePath.value', source)
+        self.assertIn('fog.colorMode.value', source)
+
+    def test_diagnostic_can_skip_sky_and_fog_without_skipping_lighting(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
+        self.assertIn('if (!Debug.isDebugBuild) return false;', source)
+        self.assertIn('"-iamfish-disable-environment-pass"', source)
+        self.assertLess(source.index('renderer.EnqueuePass(lighting);'),
+                        source.index('if (IsEnvironmentPassDisabledForDiagnostics()) return;'))
+        self.assertIn('sky/height-fog pass skipped; lighting pass remains enabled', source)
+
+    def test_diagnostic_can_disable_height_fog_while_retaining_sky(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
+        self.assertIn('"-iamfish-disable-height-fog"', source)
+        self.assertIn('analytical height fog disabled; sky pass remains enabled', source)
+        self.assertIn('enabled = false;\n                        if (!heightFogDiagnosticSwitchLogged)', source)
+        self.assertIn('enabled ? 1f / Mathf.Max(1f, fog.meanFreePath.value) : 0f', source)
+
+    def test_depth_and_background_diagnostics_are_development_only(self):
+        root = Path(__file__).resolve().parents[1]
+        feature = (root / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
+        shader = (root / 'scripts/urp_fog/IamFishHeightFog.shader').read_text()
+        self.assertIn('if (!Debug.isDebugBuild) return 0;', feature)
+        self.assertIn('"-iamfish-environment-debug=depth"', feature)
+        self.assertIn('"-iamfish-environment-debug=background"', feature)
+        self.assertIn('material.SetFloat("_DiagnosticMode", debugMode == 4 ? 2 : debugMode);', feature)
+        self.assertIn('RenderPassEvent.AfterRenderingPostProcessing', feature)
+        self.assertIn('RenderPassEvent.BeforeRenderingTransparents', feature)
+        self.assertIn('bool debugFinalTarget = debugMode > 0 && debugMode < 3 && data.cameraData.resolveFinalTarget;', feature)
+        self.assertIn('new RenderTargetIdentifier(BuiltinRenderTextureType.CameraTarget)', feature)
+        self.assertIn('if (enabled || sky != 0 || debugMode != 0)', feature)
+        self.assertIn('GetNormalizedScreenSpaceUV(input.positionCS)', shader)
+        self.assertIn('"-iamfish-environment-debug=copy"', feature)
+        self.assertIn('"-iamfish-environment-debug=background-pre"', feature)
+        self.assertIn('debugMode == 4 ? 2 : debugMode', feature)
+        self.assertIn('camera color copy at production pass event', feature)
+        self.assertIn('background mask at production pass event', feature)
+        self.assertIn('cmd.SetGlobalTexture(SceneColorId, target);', feature)
+        self.assertIn('CoreUtils.DrawFullScreen(cmd, material, temporaryColor);', feature)
+        self.assertIn('cmd.CopyTexture(temporaryColor, target);', feature)
+        self.assertIn('CopyTextureSupport.Basic', feature)
+        self.assertLess(shader.index('if (_DiagnosticMode > 2.5)'),
+                        shader.index('SAMPLE_TEXTURE2D_X(_IamFishSceneColor, sampler_IamFishSceneColor, input.uv)'))
+        self.assertLess(shader.index('if (_DiagnosticMode > 0.5)'),
+                        shader.index('half4 scene = SAMPLE_TEXTURE2D_X(_IamFishSceneColor, sampler_IamFishSceneColor, input.uv)'))
+        self.assertIn('material.SetFloat("_DepthReversedZ", SystemInfo.usesReversedZBuffer ? 1f : 0f);', feature)
+        self.assertIn('depthReversedZ={16}', feature)
+        self.assertIn('depth >= 0.999999', shader)
+        self.assertIn('depth <= 0.000001', shader)
+        self.assertIn('float maskSignal = background ? 64.0 : 0.0;', shader)
+        self.assertIn('return half4(maskSignal, maskSignal, maskSignal, 1);', shader)
+        self.assertIn('return half4(depth, depth, depth, 1);', shader)
+
+    def test_zero_extinction_skips_fog_integral_and_background_uses_finite_ray(self):
+        shader = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFog.shader').read_text()
+        self.assertIn('float reconstructionDepth = background ? 0.5 : depth;', shader)
+        self.assertIn('if (!(rayLength > 0.0001) || rayLength > 1e20) return scene;', shader)
+        zero_extinction = shader.index('if (_Params.z <= 0.0) return scene;')
+        fog_integral = shader.index('OpticalDepthHeightFog(')
+        self.assertLess(zero_extinction, fog_integral)
+        self.assertIn('float fogDistance = background ? max(0.0, _Params.w) : min(rayLength, _Params.w);', shader)
+
     def test_explicit_conversion_preserves_other_serialized_data_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)

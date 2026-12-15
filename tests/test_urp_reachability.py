@@ -48,6 +48,42 @@ class TestSerializedSceneReachability(unittest.TestCase):
         self.assertEqual(result["Resources/DynamicOnly.mat"]["runtime_reachability"], "resources_candidate")
         self.assertEqual(result["Resources/DynamicOnly.mat"]["priority_detail"], "P3.4")
 
+    def test_shared_cyclic_dependency_graph_preserves_each_scene_and_reference_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            assets = Path(folder) / "Assets"
+            material_guid = "a" * 32
+            prefab_guid = "b" * 32
+            menu_guid = "c" * 32
+            puffer_guid = "d" * 32
+            menu = assets / "Scenes/Game/Menus/MainMenuEnvironment.unity"
+            puffer = assets / "Scenes/Game/Levels/Puffer_Journey/Puffer_1_Master.unity"
+            prefab = assets / "Prefabs/SharedFish.prefab"
+            material = assets / "Material/SharedFish.mat"
+            write_asset(material, material_guid, "--- !u!21 &2100000\nMaterial:\n")
+            write_asset(prefab, prefab_guid, (
+                f"--- !u!1 &1\nGameObject:\n"
+                f"  m_MaterialA: {{fileID: 2100000, guid: {material_guid}}}\n"
+                f"  m_MaterialB: {{fileID: 2100000, guid: {material_guid}}}\n"
+                f"  m_Origin: {{fileID: 1, guid: {menu_guid}}}\n"
+            ))
+            write_asset(menu, menu_guid, (
+                f"--- !u!1 &1\nGameObject:\n  m_Prefab: {{fileID: 100100000, guid: {prefab_guid}}}\n"
+            ))
+            write_asset(puffer, puffer_guid, (
+                f"--- !u!1 &1\nGameObject:\n  m_Prefab: {{fileID: 100100000, guid: {prefab_guid}}}\n"
+            ))
+
+            result = serialized_scene_reachability(assets, {"Material/SharedFish.mat"})
+
+        fish = result["Material/SharedFish.mat"]
+        self.assertEqual(fish["affected_scenes"], [
+            "Scenes/Game/Levels/Puffer_Journey/Puffer_1_Master.unity",
+            "Scenes/Game/Menus/MainMenuEnvironment.unity",
+        ])
+        self.assertEqual(fish["shared_consumer_count"], 1)
+        self.assertEqual(fish["serialized_reference_count"], 4)
+        self.assertEqual(fish["priority_detail"], "P3.1")
+
 
 if __name__ == "__main__":
     unittest.main()

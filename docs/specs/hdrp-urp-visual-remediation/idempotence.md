@@ -1,6 +1,10 @@
 # Correção idempotente da migração HDRP → URP
 
-## Execução atual — 2026-12-13
+## Verificação mais recente — 2026-12-14
+
+O build Development atual passou com zero erros de build e 5.051 avisos; o smoke Vulkan passou nas 21 cenas, e o fluxo de UI alcançou o gameplay sem `IndexOutOfRangeException`, `NullReferenceException` ou `DllNotFoundException`. Gate 0 passou em 55 testes e Gate A compilou 18 assemblies sem erros. A auditoria estrita, apontada explicitamente para esse player, confirma URP sem assemblies HDRP e mantém **588 bloqueios**: 133 Volumes, 129 materiais com bindings não confirmados, 109 consumidores adicionais, 12 referências a materiais placeholder, nove candidatos a passes e 196 registros à espera de evidência de jogador. Essa passagem não rodou o fluxo completo de duas preparações/Editor; a prova de repetibilidade abaixo é a execução licenciada anterior e não cobre as alterações desta rodada.
+
+## Execução anterior — 2026-12-13
 
 A contagem de **473** abaixo é a linha de base aprovada, não o estado atual. A auditoria estrita do projeto e player sem HDRP registra **588 bloqueios**: 133 overrides de Volume, 308 materiais com texturas não vinculadas, 12 materiais que referenciam shaders placeholder, 9 candidatos a passes visuais, 115 consumidores de textura sem evidência e 11 itens de baseline sem comprovação de resolução. A auditoria confirma ausência do pacote e de assemblies HDRP no player, e o pipeline ativo é URP; os dois bloqueios correspondentes foram resolvidos.
 

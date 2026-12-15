@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from audit_urp_migration import baseline_evidence, prioritized_blocker_queue
+from audit_urp_migration import baseline_evidence, enrich_baseline_rows, prioritized_blocker_queue
 
 
 class TestBaselineEvidence(unittest.TestCase):
@@ -44,6 +44,26 @@ class TestBaselineEvidence(unittest.TestCase):
         self.assertEqual(missing["rows"][0]["status"], "blocked")
         self.assertEqual(missing["rows"][0]["reason"], "requires player evidence")
         self.assertEqual(missing["rows"][0]["priority"], "P5")
+
+    def test_disappeared_material_stays_blocked_but_keeps_scene_impact_priority(self):
+        result = self.evaluate()
+        usage = {
+            "Material/fish.mat": {
+                "priority_detail": "P3.1",
+                "priority_basis": "serialized consumer in MainMenuEnvironment",
+                "affected_scenes": ["Scenes/Game/Menus/MainMenuEnvironment.unity"],
+                "shared_consumer_count": 1,
+                "runtime_reachability": "serialized_scene",
+            }
+        }
+        enrich_baseline_rows(result["rows"], self.root / "Assets", usage, [], [], [], [], [])
+
+        row = result["rows"][0]
+        self.assertEqual(row["status"], "blocked")
+        self.assertEqual(row["reason"], "requires player evidence")
+        self.assertEqual(row["priority_detail"], "P3.1")
+        self.assertIn("player evidence remains required", row["priority_basis"])
+        self.assertEqual(prioritized_blocker_queue(result["rows"])[0]["id"], "material:Material/fish.mat")
 
     def test_fixed_resolution_requires_item_to_disappear(self):
         resolution = {
