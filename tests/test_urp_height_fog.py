@@ -71,6 +71,16 @@ class FogInstallerTests(unittest.TestCase):
         self.assertIn('return half4(maskSignal, maskSignal, maskSignal, 1);', shader)
         self.assertIn('return half4(depth, depth, depth, 1);', shader)
 
+    def test_camera_depth_is_rebound_so_transparents_stay_occluded(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
+        execute = source[source.index('CoreUtils.DrawFullScreen(cmd, material, temporaryColor);'):]
+        copies = execute.index('cmd.CopyTexture(temporaryColor, target);')
+        restore = execute.index('RestoreCameraTarget(cmd, data.cameraData.renderer.cameraDepthTarget);')
+        self.assertLess(execute.index('Blit(cmd, temporaryColor, target);'), restore)
+        self.assertLess(copies, restore)
+        self.assertLess(restore, execute.index('cmd.ReleaseTemporaryRT(TempId);'))
+        self.assertIn('CoreUtils.SetRenderTarget(cmd, target, depth, ClearFlag.None);', source)
+
     def test_zero_extinction_skips_fog_integral_and_background_uses_finite_ray(self):
         shader = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFog.shader').read_text()
         self.assertIn('float reconstructionDepth = background ? 0.5 : depth;', shader)

@@ -191,13 +191,25 @@ namespace IamFish.Rendering
                         else
                         {
                             cmd.CopyTexture(temporaryColor, target);
-                            CoreUtils.SetRenderTarget(cmd, target, ClearFlag.None);
                         }
+                        RestoreCameraTarget(cmd, data.cameraData.renderer.cameraDepthTarget);
                         cmd.ReleaseTemporaryRT(TempId);
                     }
                     context.ExecuteCommandBuffer(cmd);
                 }
                 finally { CommandBufferPool.Release(cmd); }
+            }
+
+            // URP does not see targets changed inside Execute and keeps assuming color+depth are bound.
+            // Binding color alone would draw every later transparent without a depth test.
+            private void RestoreCameraTarget(CommandBuffer cmd, RenderTargetIdentifier depth)
+            {
+                if (depth == BuiltinRenderTextureType.CameraTarget)
+                {
+                    CoreUtils.SetRenderTarget(cmd, target, ClearFlag.None);
+                    return;
+                }
+                CoreUtils.SetRenderTarget(cmd, target, depth, ClearFlag.None);
             }
 
             private static float SkyGain(int sky, IamFishHdri hdri, IamFishGradient gradient, IamFishAtmosphere physical)
