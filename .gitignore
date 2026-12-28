@@ -40,3 +40,6 @@ __pycache__/
 .playwright-mcp/
 tmp/
 *.log
+
+# Git worktrees (per-agent checkouts)
+.worktrees/
