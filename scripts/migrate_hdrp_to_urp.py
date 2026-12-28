@@ -25,7 +25,8 @@ from urp_io import Changes, configure_manifest, write_changed, HDRP, VERSION
 from urp_conversion import LIT, RULE_VERSION, convert_cameras, transitions, resolve_texture
 from urp_conversion import LIGHTING, SHADERS, shader_for, install_shaders
 import urp_reference
-from urp_exposure import convert_exposure_volume, convert_light_scripts, emission_scale
+from urp_exposure import (
+    LIGHT_CLIPS, convert_exposure_volume, convert_light_clip, convert_light_scripts, emission_scale)
 from urp_pickers import bind_pickers
 from urp_camera_identity import source_masks
 import urp_environment
@@ -204,6 +205,16 @@ def migrate_cameras(assets, reference, changes):
         if not issues:
             changes.write(path, updated)
     return results
+
+
+def migrate_light_clips(assets, changes):
+    """Restore animated light intensity, which targeted a component removed with HDRP."""
+    for relative, ratio in LIGHT_CLIPS.items():
+        path = assets / relative
+        if not path.is_file():
+            changes.pending.append(f"{relative}: light clip missing")
+            continue
+        changes.write(path, convert_light_clip(path.read_text(), ratio))
 
 
 def _section_ranges(lines: list[str]) -> dict[str, tuple[int, int, int]]:
@@ -903,6 +914,7 @@ def main() -> int:
     upgrader_state = seed_urp_material_upgrade_state(args.project_dir, changes)
     guarded = guard_cs_files(assets_dir, changes)
     cameras = migrate_cameras(assets_dir, reference, changes)
+    migrate_light_clips(assets_dir, changes)
     transitions(assets_dir, changes)
     bind_pickers(assets_dir, changes)
     migrate_dynamic_fonts(assets_dir, changes)

@@ -16,6 +16,16 @@ LIGHT_SCRIPTS = {
     'f67cd2165878724372f6673833bd7bc8': {'unit': 'candela', 'fields': ('_minIntensity', '_maxIntensity')},
 }
 
+HDRP_LIGHT_DATA = '5559261a985257fbb7714583ed016d8c'
+# Animation clips that drive the HDRP light component: candela or lux per authored unit, measured on
+# the light each timeline track binds (Light.m_Intensity / HDAdditionalLightData.m_Intensity).
+LIGHT_CLIPS = {
+    'AnimationClip/Recorded (10)_2.anim': 17993812 / 6000000,       # Gold_1 light_cutscene_blinds
+    'AnimationClip/Recorded (1)_0.anim': 1.0,                       # GameIntro Directional Light (1)
+    'AnimationClip/Recorded (1)_13.anim': 731.7871 / 600,           # Gold_3 Point Light
+    'AnimationClip/Recorded (3)_8.anim': 197.50026 / 2481.8616,     # Gold_3 Point Light
+}
+
 
 def _number(value):
     return format(value, '.6g')
@@ -115,3 +125,20 @@ def convert_light_scripts(text, source):
         chunks[index] = doc
         del pending[header.split('&')[-1].split()[0]]
     return '\n--- !u!'.join(chunks), [f'light script {key} not converted' for key in pending]
+
+
+def convert_light_clip(text, ratio):
+    """Bind HDRP light intensity curves to the URP Light and scale them; converted clips are unchanged."""
+    script = rf'\{{fileID: 11500000, guid: {HDRP_LIGHT_DATA}, type: 3\}}'
+
+    def scale(match):
+        return match[1] + light_intensity(float(match[2]) * ratio)
+
+    def curve(match):
+        if not re.search(script, match[0]) or '\n    attribute: m_Intensity\n' not in match[0]:
+            return match[0]
+        block = re.sub(r'(?m)^( +(?:value|inSlope|outSlope): )(-?[\d.]+(?:e[-+]?\d+)?)$', scale, match[0])
+        return re.sub(rf'classID: 114\n    script: {script}', 'classID: 108\n    script: {fileID: 0}', block)
+
+    text = re.sub(r'(?ms)^  - curve:\n.*?^    script: [^\n]*\n', curve, text)
+    return re.sub(rf'script: {script}\n(\s+)typeID: 114', r'script: {fileID: 0}\n\1typeID: 108', text)

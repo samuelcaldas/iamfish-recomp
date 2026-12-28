@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from urp_exposure import (EXPOSURE, LIGHT_SCRIPTS, convert_exposure_volume, convert_light_scripts,
+from urp_exposure import (EXPOSURE, HDRP_LIGHT_DATA, LIGHT_SCRIPTS, convert_exposure_volume, convert_light_clip, convert_light_scripts,
                           light_intensity, light_scripts, post_exposure)
 from audit_urp_migration import audit_exposure_migration, URP_COLOR_ADJUSTMENTS_SCRIPT_GUID
 from migrate_hdrp_to_urp import convert_emission
@@ -114,6 +114,21 @@ class ExposureTests(unittest.TestCase):
         for shader in (standard_shader(), layered_shader(), dissolve_shader()):
             self.assertNotIn('REFERENCE_EXPOSURE', shader)
             self.assertIn(format(EXPOSURE, '.8g'), shader)
+
+    def test_light_clip_is_rebound_scaled_once_and_leaves_other_curves(self):
+        curve = ('  - curve:\n      m_Curve:\n      - time: 1\n        value: {v}\n        inSlope: -6e+03\n'
+                 '    attribute: {a}\n    path: \n    classID: 114\n    script: {{fileID: 11500000, guid: {g}, type: 3}}\n')
+        text = ('  m_FloatCurves:\n' + curve.format(v=6000, a='m_Intensity', g=HDRP_LIGHT_DATA)
+                + curve.format(v=7, a='other', g='b' * 32) + '    - path: 0\n      script: '
+                + f'{{fileID: 11500000, guid: {HDRP_LIGHT_DATA}, type: 3}}\n      typeID: 114\n')
+        once = convert_light_clip(text, 2)
+        self.assertIn('value: ' + light_intensity(12000), once)
+        self.assertIn('inSlope: ' + light_intensity(-12000), once)
+        self.assertIn('classID: 108\n    script: {fileID: 0}', once)
+        self.assertIn('typeID: 108', once)
+        self.assertIn('value: 7\n        inSlope: -6e+03', once)
+        self.assertNotIn(HDRP_LIGHT_DATA, once)
+        self.assertEqual(convert_light_clip(once, 2), once)
 
     def test_missing_target_component_is_reported(self):
         self.assertTrue(convert_light_scripts('%YAML 1.1\n', light_scripts(SCENE))[1])
