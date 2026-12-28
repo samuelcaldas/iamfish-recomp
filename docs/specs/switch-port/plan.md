@@ -1,6 +1,6 @@
 # Plan: Nintendo Switch Foundation
 
-[Spec](spec.md). Three modules are built in parallel and meet only at [`switch/include/iamfish_exports.h`](../../../switch/include/iamfish_exports.h).
+[Spec](spec.md). Three modules are built in parallel and meet only at [`switch/include/iamfish_exports.h`](../../../switch/include/iamfish_exports.h). The loader design, its findings and its open checks are in [loader.md](loader.md).
 
 | Module | Folder | Provides |
 |---|---|---|
