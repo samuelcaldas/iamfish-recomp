@@ -977,6 +977,18 @@ class TestLiveLinuxBuildAndSmokeArtifacts(unittest.TestCase):
 
 
 class TestEditorScripts(unittest.TestCase):
+    def test_compiled_scripts_are_discarded_and_other_caches_kept(self) -> None:
+        with mock.patch.object(sys, "path", [str(REPO_ROOT / "scripts"), *sys.path]):
+            import build_unity_linux
+            with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                    build_unity_linux.storage, "check", side_effect=lambda path: path):
+                library = Path(directory)
+                for name in ("ScriptAssemblies", "Artifacts"):
+                    (library / name).mkdir()
+                build_unity_linux.discard_compiled_scripts(library)
+                build_unity_linux.discard_compiled_scripts(library)
+                self.assertEqual([path.name for path in library.iterdir()], ["Artifacts"])
+
     def test_build_replaces_stale_editor_scripts(self) -> None:
         with mock.patch.object(sys, "path", [str(REPO_ROOT / "scripts"), *sys.path]):
             import build_unity_linux

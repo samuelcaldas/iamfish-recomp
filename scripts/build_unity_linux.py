@@ -381,6 +381,17 @@ def prepare_unity_library_cache(
     }
 
 
+def discard_compiled_scripts(library: Path) -> None:
+    """Make the editor compile its scripts again.
+
+    An interrupted build can leave scripts registered as imported but not compiled. The editor then serializes
+    old class layouts and the player build fails. Unity recreates this folder, so nothing is lost.
+    """
+    compiled = storage.check(library / "ScriptAssemblies")
+    if compiled.is_dir():
+        shutil.rmtree(compiled)
+
+
 def install_editor_scripts(project: Path) -> None:
     """Refresh every editor script that the build runs, so the project never builds with an older version."""
     from prepare_unity_project import IAMFISH_LINUX_BUILD_CS, IAMFISH_URP_SETUP_CS, ensure_cs_with_meta
@@ -1827,6 +1838,7 @@ def main(argv: list[str] | None = None) -> int:
             cache = resolve_library_cache_dir(resolved_project, args.library_cache_dir)
             storage.preflight(resolved_project, cache, args.docker_context, args.image, args.local_editor)
             install_editor_scripts(resolved_project)
+            discard_compiled_scripts(cache)
             storage.start(resolved_output, build_mode)
             passed = False
             try:
