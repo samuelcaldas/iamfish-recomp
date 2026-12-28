@@ -156,13 +156,17 @@ class RelatedFamiliesTest(unittest.TestCase):
         self.assertIn('ShadowVertex(Attributes a) { return (DepthVaryings)0; }', source)
         self.assertIn('ColorMask 0', shader_source('StencilOnly'))
 
-    def test_upper_layers_are_compiled_only_when_used(self):
+    def test_gles3_draws_the_top_layers_in_a_second_pass_with_every_map(self):
         source = shader_source('Layered')
-        self.assertIn('#pragma shader_feature_local _UPPER_LAYERS_ON', source)
-        gated = source.split('#if defined(_UPPER_LAYERS_ON)')[1].split('#endif')[0]
-        self.assertIn('LAYER_DETAIL(_lyr03NormalMap, uv, half4(0.5,0.5,1,1))', gated)
-        self.assertNotIn('_lyr00BaseColour, sampler', gated)
-        self.assertNotIn('SAMPLE_TEXTURE2D(_lyr01MGOE', source)
+        self.assertEqual(source.count('{'), source.count('}'))
+        desktop, small = source.split('    SubShader {')[1:]
+        self.assertEqual(desktop.count('#pragma exclude_renderers gles3'), desktop.count('HLSLPROGRAM'))
+        self.assertNotIn('exclude_renderers', small)
+        bottom, top = small.split('Name "UpperLayers"')
+        self.assertNotIn('SAMPLE_TEXTURE2D(_lyr02', bottom)
+        for name in ('BaseColour', 'TintMask', 'MGOE', 'NormalMap', 'VBMM'):
+            self.assertIn(f'SAMPLE_TEXTURE2D(_lyr03{name}', top)
+        self.assertIn('ZTest Equal', top)
 
     def test_bowl_water_follows_the_simulated_surface(self):
         source = shader_source('BowlWater')

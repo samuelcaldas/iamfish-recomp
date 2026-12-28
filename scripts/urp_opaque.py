@@ -4,7 +4,6 @@ Formulas come from the original programs recovered by
 scripts/urp_diagnostics/extract_original_shaders.py. Import only: used by
 scripts/urp_conversion.py, which writes the shaders into the Unity project.
 """
-import re
 from pathlib import Path
 
 from urp_exposure import EXPOSURE
@@ -175,7 +174,7 @@ def blend_weight(prefix, number):
 
 def layered_shader():
     """Expand the four serialized layer schemas of vertex_colour_blend_4lyrs."""
-    textures, body = {'_globalBaseColourNoiseMap': 'white'}, []
+    textures, body, weights = {'_globalBaseColourNoiseMap': 'white'}, [], []
     vectors = {f'_GBCNM{channel}UVs': NEUTRAL_UV for channel in 'RGB'}
     floats = {'_GBCNMIntensity': 0, '_GBCNMAutoUVOffsetSpeed': 0, '_GBCNMEnableAutoUVOffsetU': 0, '_GBCNMAutoUVOffsetV': 0}
     for number in range(4):
@@ -193,21 +192,49 @@ def layered_shader():
             floats.update({f'{prefix}VBMM{key}': 0 for key in BLEND_FLOATS})
             floats.update({enabled: 0, contrast: 1, name + 'Feather': 0, name + 'FloodErode': 0})
         weight = blend_weight(prefix, number) if number else '1'
-        layer = read('layer').replace('AUTO', auto).replace('LAYER', prefix).replace('WEIGHT', weight)
-        body.append(upper_layer(layer, prefix) if number else layer)
-    surface = body[0] + '#if defined(_UPPER_LAYERS_ON)\n' + ''.join(body[1:]) + '#endif\n'
-    return opaque_shader('Layered', ['_lyr00BaseColour'], textures, vectors, floats,
-                         surface + read('layer_noise'), functions=read('layer_detail') + read('layer_weight'),
-                         defines='#pragma shader_feature_local _UPPER_LAYERS_ON')
+        weights.append(weight)
+        body.append(read('layer').replace('AUTO', auto).replace('LAYER', prefix))
+    layers = [text.replace('WEIGHT', weight) for text, weight in zip(body, weights)]
+
+    def family(surface, **options):
+        return opaque_shader('Layered', ['_lyr00BaseColour', '_lyr02BaseColour'], textures, vectors, floats,
+                             surface + read('layer_noise'), functions=read('layer_weight'),
+                             defines='#pragma shader_feature_local _UPPER_LAYERS_ON', **options)
+
+    desktop = family(layers[0] + upper(''.join(layers[1:])))
+    return with_gles_layers(desktop, family(layers[0] + upper(layers[1])), family(
+        top_layers(body, weights), compose='lit.a = surface.transmittance.x;'))
 
 
-def upper_layer(layer, prefix):
-    """Let GLES3 replace the maps that do not fit in its 16 texture units."""
-    neutral = {'TintMask': 'half4(1,0,0,0)', 'MGOE': 'half4(0,0.5,1,0)', 'NormalMap': 'half4(0.5,0.5,1,1)'}
-    for name, constant in neutral.items():
-        layer = re.sub(rf'SAMPLE_TEXTURE2D\({prefix}{name}, sampler_lyr00BaseColour, (\w+)\)',
-                       rf'LAYER_DETAIL({prefix}{name}, \1, {constant})', layer)
-    return layer
+def upper(text):
+    return f'#if defined(_UPPER_LAYERS_ON)\n{text}#endif\n'
+
+
+def top_layers(body, weights):
+    """Layers 2 and 3 alone. Their joint coverage goes to alpha, so blending equals the desktop mix."""
+    text = (f'half second = {weights[2]};\nhalf third = {weights[3]};\n'
+            'half cover = 1 - (1 - second) * (1 - third);\nsurface.transmittance = cover;\n'
+            + body[2].replace('WEIGHT', '1') + body[3].replace('WEIGHT', 'third / max(cover, 0.001)'))
+    return text
+
+
+def with_gles_layers(desktop, bottom, top):
+    """GLES3 promises 16 textures, so it draws layers 2 and 3 in a second pass over the same depth."""
+    head, _, rest = desktop.partition('    SubShader {')
+    rest = rest.replace('HLSLPROGRAM', 'HLSLPROGRAM\n            #pragma exclude_renderers gles3')
+    small = bottom.partition('    SubShader {')[2]
+    # Unity prepends an HLSLINCLUDE block to every later program of the file, so it appears once.
+    small = small[:small.index('        HLSLINCLUDE')] + small.partition('ENDHLSL\n')[2]
+    start = top.index('        Pass {')
+    second = top[start:top.index('        Pass {', start + 1)]
+    # A sampler works only in a program that also reads the texture it is named after.
+    second = second.replace('sampler_lyr00BaseColour', 'sampler_lyr02BaseColour')
+    second = second.replace('"ForwardLit"', '"UpperLayers"', 1).replace('"UniversalForward"', '"UniversalForwardOnly"', 1)
+    second = second.replace('Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite]',
+                            'Blend SrcAlpha OneMinusSrcAlpha, Zero One ZWrite Off ZTest Equal', 1)
+    cut = small.index('        Pass {', small.index('        Pass {') + 1)
+    desktop_body = rest[:rest.rindex('}')]
+    return head + '    SubShader {' + desktop_body + '    SubShader {' + small[:cut] + second + small[cut:]
 
 
 OBJECT_UV = 'ObjectUV(uv0, _UVs, float2(_enableAutoUVOffsetU, _enableAutoUVOffsetV), _autoUVOffsetSpeed, objectOffset)'

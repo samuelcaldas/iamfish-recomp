@@ -20,7 +20,7 @@ Limits are the OpenGL ES 3.0 minimums: 16 fragment texture units, 16 vertex text
 
 | # | Blocker | Count | Severity | Status |
 |---|---|---|---|---|
-| 1 | Layered family had 25 textures in one program | 136 materials, 4 use the upper layers | resolved | 10 textures without upper layers, 16 with them on GLES3 |
+| 1 | Layered family had 25 textures in one program | 136 materials, 128 use the upper layers | resolved | split in two passes on GLES3, at most 16 each |
 | 2 | Sky and height-fog full-screen pass ran only on Vulkan | 1 pass | resolved | runs on GLES3, not yet seen on a device |
 | 3 | C# compute use with no `supportsComputeShaders` check | 23 files | hard | allow-listed; fix below |
 | 4 | Terrain/Lit forward pass: 18 certain (13 splat and control, 5 URP); audit upper bound 22 | 3 materials | hard | allow-listed; fix below |
@@ -40,15 +40,15 @@ Four layers (`_lyr00` to `_lyr03`). Layer 0 samples BaseColour, TintMask, MGOE a
 
 The shader gates each layer with a float, not a keyword. `IamFishLayered.shader` multiplies the layer's `lerp` weight by `(_ENABLELYR01 != 0)`, `(_ENABLLYR02 != 0)` or `(_ENABLELYR03 != 0)`. A weight of 0 returns the surface unchanged, so the output does not depend on the samples. The shader has no `#if` on these names, so its samples are unconditional.
 
-Measured in the material files (136 materials, shader GUID match):
+Measured in the 136 materials: 81 use layers 1 to 3, 22 use only layer 1, 11 use 1 and 2, 7 use 1 and 3, 4 use 2 and 3, 3 use a single other layer, and 8 use none. An earlier version of this page said that only 4 materials used them. That count missed the properties stored without a leading dash.
 
-- 4 materials have all three layer floats set.
-- 132 materials have none set. For these, only layer 0, the noise map and the URP inputs contribute: 4 + 1 + 5 = 10 textures, under 16.
+Built, with every map kept:
 
-Built:
+1. Desktop draws all layers in one pass, compiled only when the keyword `_UPPER_LAYERS_ON` is set.
+2. GLES3 has its own SubShader. The first pass draws layers 0 and 1 (15 textures). The second pass, `UniversalForwardOnly`, draws layers 2 and 3 (16 textures) over the same depth and blends by their coverage. The mix happens after lighting instead of before, so highlights can differ slightly.
+3. The migration switches the second pass off for the 30 materials that use neither layer 2 nor layer 3.
 
-1. The keyword `_UPPER_LAYERS_ON` compiles layers 1 to 3. The migration sets it from the three floats, which are always equal in this project. The other 132 materials look the same as before.
-2. On GLES3 the 4 materials that use the upper layers keep their colour and blend masks, 16 textures in total. Their tint masks are switched off in all four, so nothing is lost there. Metallic, gloss, occlusion and normal maps of the upper layers become neutral constants, which is a visible simplification on those 4 only. Desktop keeps every map.
+Tegra X1 with switch-mesa offers more texture units, but it runs the same GLES3 shaders.
 
 ## Terrain Lit
 

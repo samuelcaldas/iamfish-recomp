@@ -413,6 +413,26 @@ def _ensure_keyword(lines: list[str], keyword: str, enabled: bool) -> None:
             return
 
 
+def _disable_pass(lines: list[str], light_mode: str, disabled: bool) -> None:
+    """Skip a shader pass on one material. Unity stores the light mode in capitals."""
+    index = next((i for i, line in enumerate(lines) if line.startswith("  disabledShaderPasses:")), None)
+    if index is None:
+        return
+    entry = f"  - {light_mode}"
+    end = index + 1
+    while end < len(lines) and lines[end].startswith("  - "):
+        end += 1
+    if (entry in lines[index:end]) == disabled:
+        return
+    if disabled:
+        lines[index] = "  disabledShaderPasses:"
+        lines.insert(end, entry)
+        return
+    lines.remove(entry)
+    if end == index + 2:
+        lines[index] = "  disabledShaderPasses: []"
+
+
 def restore_properties(source, lines, reference, assets, changes, relative, texture_mappings=True):
     """Apply source-owned values while retaining target order and unrelated blocks."""
     original = source.splitlines()
@@ -668,8 +688,10 @@ def migrate_material(path, assets, reference, changes):
     if clean_material and target_shader_guid == SHADERS["Tree"]:
         convert_vegetation(clean_material, lines, source_shader_path, TREE_THICKNESS)
     if target_shader_guid == SHADERS["Layered"]:
-        flags = (_property_scalar(lines, "m_Floats", name) for name in ("_ENABLELYR01", "_ENABLLYR02", "_ENABLELYR03"))
-        _ensure_keyword(lines, "_UPPER_LAYERS_ON", any(flag not in (None, "0", "0.0") for flag in flags))
+        used = [_property_scalar(lines, "m_Floats", name) not in (None, "0", "0.0")
+                for name in ("_ENABLELYR01", "_ENABLLYR02", "_ENABLELYR03")]
+        _ensure_keyword(lines, "_UPPER_LAYERS_ON", any(used))
+        _disable_pass(lines, "UNIVERSALFORWARDONLY", not any(used[1:]))
     _ensure_keyword(lines, "_SURFACE_TYPE_TRANSPARENT", surface in ("1", "1.0"))
     _ensure_keyword(lines, "_ALPHATEST_ON", alpha_clip in ("1", "1.0"))
     _ensure_keyword(lines, "_NORMALMAP", bool(bump_map and _block_has_texture(lines, bump_map)))
