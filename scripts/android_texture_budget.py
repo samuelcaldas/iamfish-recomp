@@ -48,23 +48,50 @@ def scene_class(scene_path):
     return '/'.join(parts[:3]) if len(parts) > 3 else '/'.join(parts[:-1]) or 'root'
 
 
+NATIVE_PLANNED_BPT = {'lightmap': BYTES_PER_TEXEL['RGB9e5'], 'other': POLICY['color']['bytes_per_texel']}
+
+
+def native_planned_bytes(item):
+    """Planned bytes of a native texture: lightmaps to RGB9E5 (4 B/px), others to ASTC 6x6 (0.44 B/px)."""
+    if item['width'] is None or item['height'] is None:
+        return 0
+    kind = 'lightmap' if item['lightmap'] else 'other'
+    return bytes_for(item['width'], item['height'], bool(item['mips'] and item['mips'] > 1), NATIVE_PLANNED_BPT[kind])
+
+
+def native_budget(natives):
+    """Native .texture2D totals per scene class (by path under Scenes/), baseline and planned.
+
+    Natives are not traced through scene references, so a class total is the sum of the files stored
+    under that folder: an upper bound for the scene, not a measured peak.
+    """
+    classes = {}
+    for item in natives:
+        key = scene_class(item['asset']) if item['asset'].startswith('Scenes/') else 'outside Scenes'
+        entry = classes.setdefault(key, {'files': 0, 'baseline': 0, 'planned': 0})
+        entry['files'] += 1
+        entry['baseline'] += native_bytes(item)
+        entry['planned'] += native_planned_bytes(item)
+    return classes
+
+
 def budget(items, reachability):
     """Per-scene and per-class totals of reachable importer textures, baseline and planned.
 
     Class peak = the largest single scene in the class (one scene is resident at a time); class union
-    counts each texture once across its scenes. Textures no scene reaches are excluded and counted.
+    counts each texture once across its scenes. Textures no scene reaches are reported as unscoped.
     """
     by_asset = {item['asset']: item for item in items}
     per_scene = {}
     class_members = {}
-    unreached = 0
+    unscoped = []
     for asset, info in reachability.items():
         item = by_asset.get(asset)
         if item is None:
             continue
-        scenes = info.get('scenes', [])
+        scenes = info.get('affected_scenes', [])
         if not scenes:
-            unreached += 1
+            unscoped.append(item)
             continue
         for scene in scenes:
             entry = per_scene.setdefault(scene, {'textures': 0, 'baseline': 0, 'planned': 0})
@@ -81,4 +108,7 @@ def budget(items, reachability):
                         'union_planned': sum(planned_bytes(item) for item in members.values()),
                         'peak_scene': peak, 'peak_planned': per_scene[peak]['planned'],
                         'peak_baseline': per_scene[peak]['baseline']}
-    return {'per_scene': per_scene, 'classes': classes, 'unreached_textures': unreached}
+    return {'per_scene': per_scene, 'classes': classes,
+            'unscoped': {'textures': len(unscoped), 'baseline': sum(baseline_bytes(item) for item in unscoped),
+                         'planned': sum(planned_bytes(item) for item in unscoped),
+                         'note': 'no serialized scene reaches these; Resources or code loads are unverified'}}

@@ -85,7 +85,7 @@ def build_report(assets, items, natives, changes, skipped, reachability):
             'native_formats': {str(key): value for key, value in sorted(Counter(item['format'] for item in natives).items(), key=str)},
         },
         'budget': budget_model.budget(items, reachability),
-        'native_baseline_bytes': sum(budget_model.native_bytes(item) for item in natives),
+        'native_budget': budget_model.native_budget(natives),
         'skipped': skipped,
         'changes': [{key: value for key, value in change.items() if key != 'new_text'} for change in changes],
     }

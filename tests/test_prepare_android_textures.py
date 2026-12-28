@@ -105,10 +105,10 @@ class Budget(unittest.TestCase):
         items = [{'asset': 'T/a.png', 'role': 'color', 'width': 512, 'height': 512, 'alpha': False, 'mipmaps': False},
                  {'asset': 'T/b.png', 'role': 'color', 'width': 512, 'height': 512, 'alpha': False, 'mipmaps': False},
                  {'asset': 'T/c.png', 'role': 'color', 'width': 512, 'height': 512, 'alpha': False, 'mipmaps': False}]
-        reach = {'T/a.png': {'scenes': ['Scenes/Game/Levels/A/x.unity', 'Scenes/Game/Levels/A/y.unity']},
-                 'T/b.png': {'scenes': ['Scenes/Game/Levels/A/x.unity']}, 'T/c.png': {'scenes': []}}
+        reach = {'T/a.png': {'affected_scenes': ['Scenes/Game/Levels/A/x.unity', 'Scenes/Game/Levels/A/y.unity']},
+                 'T/b.png': {'affected_scenes': ['Scenes/Game/Levels/A/x.unity']}, 'T/c.png': {'affected_scenes': []}}
         result = budget.budget(items, reach)
-        self.assertEqual(result['unreached_textures'], 1)
+        self.assertEqual(result['unscoped']['textures'], 1)
         cls = result['classes']['Scenes/Game/Levels']
         self.assertEqual(cls['scenes'], 2)
         self.assertEqual(cls['union_textures'], 2)
@@ -121,6 +121,14 @@ class Inventory(unittest.TestCase):
             path = Path(tmp, 'a.png')
             path.write_bytes(png_bytes(64, 32, colour_type=6))
             self.assertEqual(inventory.image_size(path), (64, 32, True))
+
+    def test_exr_size_from_data_window(self):
+        header = (b'\x76\x2f\x31\x01\x02\x00\x00\x00' + b'dataWindow\x00box2i\x00' + struct.pack('<i', 16)
+                  + struct.pack('<iiii', 0, 0, 127, 63) + b'\x00')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'sky.exr')
+            path.write_bytes(header)
+            self.assertEqual(inventory.image_size(path), (128, 64, True))
 
     def test_bytes_for_caps_and_handles_one_pixel(self):
         self.assertEqual(inventory.bytes_for(4096, 2048, False, 1.0, 1024), 1024 * 512)
@@ -138,7 +146,7 @@ class CommandLine(unittest.TestCase):
         self.original = (self.assets / 'Texture2D' / 'a.png.meta').read_bytes()
         self._cache = cli.REACHABILITY_CACHE
         cli.REACHABILITY_CACHE = self.tmp / 'reach.json'
-        cli.REACHABILITY_CACHE.write_text(json.dumps({'Texture2D/a.png': {'scenes': []}}))
+        cli.REACHABILITY_CACHE.write_text(json.dumps({'Texture2D/a.png': {'affected_scenes': []}}))
 
     def tearDown(self):
         cli.REACHABILITY_CACHE = self._cache

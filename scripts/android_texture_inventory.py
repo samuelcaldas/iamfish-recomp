@@ -37,7 +37,7 @@ def image_size(path):
     at = data.find(b'dataWindow\x00box2i\x00')
     if at < 0:
         raise ValueError(f'no dataWindow in {path}')
-    left, top, right, bottom = struct.unpack('<iiii', data[at + 22:at + 38])
+    left, top, right, bottom = struct.unpack('<iiii', data[at + 21:at + 37])
     return right - left + 1, bottom - top + 1, True
 
 
