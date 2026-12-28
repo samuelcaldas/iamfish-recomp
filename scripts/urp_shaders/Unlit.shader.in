@@ -29,7 +29,7 @@ Shader "IAmFish/FAMILY"
             float _IamFishUnlitScale; // 2^-postExposure: HDRP does not expose unlit colour (ADR 0004)
 
             struct Attributes {
-                float3 position : POSITION; float2 uv : TEXCOORD0; half4 color : COLOR;
+                float3 position : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; half4 color : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
             struct Varyings {
@@ -39,6 +39,7 @@ Shader "IAmFish/FAMILY"
             // SOFT
             Varyings vert(Attributes a) {
                 UNITY_SETUP_INSTANCE_ID(a);
+                // VERTEX
                 Varyings o;
                 o.world = TransformObjectToWorld(a.position);
                 o.pos = TransformWorldToHClip(o.world);

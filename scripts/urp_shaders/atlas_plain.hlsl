@@ -1,0 +1,10 @@
+float2 cell = AtlasCell(i.uv.xy, i.seed.x, float2(_numberColumns, _numberRows));
+half4 base = SAMPLE_TEXTURE2D(_atlasMap, sampler_atlasMap, cell);
+half2 mask = SAMPLE_TEXTURE2D(Texture2D_8b08eda2f6814aef87bee1e4f4f9fb00, sampler_atlasMap, cell).rg;
+clip(_AlphaClip != 0 ? base.a - _alphaClipThreshold : 1);
+surface.albedo = base.rgb;
+surface.emission = base.rgb * Vector1_e48283908ae247d68a19f5cbaf232355 * REFERENCE_EXPOSURE;
+surface.metallic = mask.x * _metallicSrength;
+surface.smoothness = lerp(_glossMin, _glossMax, mask.y);
+surface.occlusion = 1;
+surface.normalTS = UnpackGraphNormal(SAMPLE_TEXTURE2D(_normalMap, sampler_atlasMap, cell), _normalStrength);

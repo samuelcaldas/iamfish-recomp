@@ -104,6 +104,7 @@ Not visual approval. The dark and unchanged scenes point to R4 (no lightmap in c
 - HDRP keeps specular at full strength on transparent surfaces and fades only the diffuse part. The transparent families set `_ALPHAPREMULTIPLY_ON` in the shader, so no material keyword is needed.
 - `ParticleLitSoft` reads its normal map without unpacking it, as `LitDiffuseTextureLerp` does.
 - The shader gate failed with `CS2011` whenever a player build was running. Both sandboxes shared `/tmp`, so the gate reached the build's C# compiler server, which sees another project. Each editor sandbox now has its own `/tmp`.
+- Hedge cutout does not use texture alpha: the original depth program mixes utility red and blue by vertex colour and cuts at 0.5.
 
 ## Player log
 

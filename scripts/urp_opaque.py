@@ -25,11 +25,12 @@ STANDALONE = 'Texture2D_de65cdccc62040f28bf1363eefaf12cd'
 OPACITY, ALPHA = 'Texture2D_EE867E53', 'Texture2D_B5D032B4'
 EDGE_WIDTH, EDGE_COLOUR = 'Vector1_5539ca0c36964186bbff7332efd87b79', 'Color_a7ac5dc1aa5a4414bce65266f7897e7d'
 
-CUBE = 'Cubemap_'
-HDR_COLOURS = ('_emissiveColour', '_EmissionColor', EDGE_COLOUR)
+CUBE = ('Cubemap_', '_cubemap')
+HDR_COLOURS = ('_emissiveColour', '_EmissionColor', EDGE_COLOUR, '_emissive_col', 'Color_13587CAC',
+               'Color_9d07a1f7ee1848e9abee686af108fcee', 'Color_aa3d1a374cb24345b334985c1e57f0e3')
 
 PIVOTS = tuple(f'_LodShrinkPivotOffset{index}' for index in range(3))
-RAW_VECTORS = (*PIVOTS, '_Transmittance', '_uvTilingOffset', 'Distortion_UVXY', '_boundsCenter', '_localBounds', '_EdgeTiling', '_ClipNoisePanning')
+RAW_VECTORS = (*PIVOTS, '_Transmittance', '_uvTilingOffset', 'Distortion_UVXY', '_boundsCenter', '_localBounds', '_EdgeTiling', '_ClipNoisePanning', '_FixedPosition', '_uvs')
 
 
 def property_kind(name):

@@ -1,0 +1,14 @@
+float4 streams = float4(i.uv.xy, i.streams.zw);
+float2 joined = streams.xy + streams.zw;
+half4 base = SAMPLE_TEXTURE2D(Texture2D_4A96AFDE, samplerTexture2D_4A96AFDE, i.uv.xy);
+half body = SAMPLE_TEXTURE2D(Texture2D_4A96AFDE, samplerTexture2D_4A96AFDE, (joined + Vector4_F06376AE.zw * _Time.y) * Vector4_F06376AE.xy).a * Vector1_F94B66B0;
+half noise = SAMPLE_TEXTURE2D(Texture2D_BC02E89F, samplerTexture2D_BC02E89F, (joined + Vector4_67BA8E58.zw * _Time.y) * Vector4_67BA8E58.xy).a * Vector1_2BAFF3DA;
+half glint = SAMPLE_TEXTURE2D(Texture2D_E5410D36, samplerTexture2D_E5410D36, (joined + _Time.y * float2(0.2, 0.4)) * Vector1_8C230980).b;
+half sparkle = SAMPLE_TEXTURE2D(Texture2D_E5410D36, samplerTexture2D_E5410D36, i.uv.xy).a * saturate((glint + Sparkle_Amount - 1) * 2.5) * Vector1_BE26FFA9;
+half fade = saturate(DepthBehind(i.pos, i.world) * Vector1_BEE0BD9);
+half cover = saturate(lerp(body, body * noise, Vector1_8C1AC9E) * i.color.a) * min(1, PositivePow(base.a, Vector1_4DE5785C));
+surface.albedo = i.color.rgb + sparkle;
+surface.emission = (Color_13587CAC.rgb * Vector1_FF361AD6 + sparkle) * REFERENCE_EXPOSURE;
+surface.alpha = saturate(cover * fade * Vector1_1C821E1D + sparkle);
+surface.occlusion = 1;
+surface.normalTS = half3(0, 0, 1);

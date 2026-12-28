@@ -26,6 +26,7 @@ FOAM_FLOATS = {
     'Vector1_eec1a5b7f7bd42d59bbff122147a95c4': 1}
 FOAM_SCALE = 'Vector1_0b9cbcb5e22d4c39a397de6c6740d32a'
 WOBBLE = 'a.position += Wobbled(a.uv.xy, TransformObjectToWorldNormal(a.normal));\n'
+WOBBLE_FUNCTIONS = read('noise') + read('water_wobble')
 SPRAY_COVER = """half mask = min(1, bubbles + Threshold(FoamLight(shore, grain * Vector1_d6a1c61e8a1941bfbe8c68983a75bb2c))) * fade;
 cover = mask * i.color.a * _alpha;
 smoothness *= 1 - foam;"""
@@ -84,7 +85,7 @@ def overflow_shader():
 
 
 def wobble_shader(family='WaterWobble'):
-    return sheet_shader(family, vectors=SINE_VECTORS, floats=SINE_FLOATS, functions=read('water_wobble'), vertex=WOBBLE)
+    return sheet_shader(family, vectors=SINE_VECTORS, floats=SINE_FLOATS, functions=WOBBLE_FUNCTIONS, vertex=WOBBLE)
 
 
 def old_wobble_shader():
@@ -97,14 +98,14 @@ def old_wobble_shader():
 def spray_shader():
     return sheet_shader(
         'WaterSpray', foam('x', FOAM_SCALE, '0', SPRAY_COVER, 'mask'), {NOISE: 'white', FOAM_NORMAL: 'white'},
-        {**SINE_VECTORS, **FOAM_COLOURS}, {**SINE_FLOATS, **FOAM_FLOATS, FOAM_SCALE: 1}, read('water_wobble'), WOBBLE)
+        {**SINE_VECTORS, **FOAM_COLOURS}, {**SINE_FLOATS, **FOAM_FLOATS, FOAM_SCALE: 1}, WOBBLE_FUNCTIONS, WOBBLE)
 
 
 def wave_shader():
     return sheet_shader(
         'WaterWave', foam('y', '1', WAVE_CONTACT, 'smoothness = lerp(smoothness, 0.3, bubbles);', 'fade'),
         {NOISE: 'white', FOAM_NORMAL: 'white'}, {**SINE_VECTORS, **FOAM_COLOURS, CONTACT_RANGE: '(0,1,0,0)'},
-        {**SINE_FLOATS, **FOAM_FLOATS, CONTACT_STRENGTH: 0}, read('water_wobble'), WOBBLE)
+        {**SINE_FLOATS, **FOAM_FLOATS, CONTACT_STRENGTH: 0}, WOBBLE_FUNCTIONS, WOBBLE)
 
 
 def splash_shader():

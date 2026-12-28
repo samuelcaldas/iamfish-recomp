@@ -1,0 +1,11 @@
+float2 uv = (float2(i.uv.x, i.uv.x * Vector1_07adb1a3bff64c35b8edf4694322f8ba + i.uv.y) + FLOW.zw * _Time.y) * FLOW.xy;
+half4 streak = SAMPLE_TEXTURE2D(STREAK, samplerSTREAK, uv);
+half rim = saturate(PositivePow(1 - saturate(dot(normalize(i.normal), view)), Vector1_638923684375449798f8b6603f37b6a8) * Vector1_cf75035ac50d4331a25ffedf9c897db0);
+half fade = saturate(DepthBehind(i.pos, i.world) / max(0.001, _DepthOpacity)) * _DepthFade;
+half cover = streak.a * i.color.a * _alpha * (1 - rim) * fade;
+half3 glow = (streak.rgb + Color_af6fe3747c3148f9a4577ce92ea76368.rgb) * exp2(Vector1_1c272a4104c24b939c91fc1544ddb06e - 3) * REFERENCE_EXPOSURE;
+surface.alpha = saturate(cover);
+surface.emission = glow * surface.alpha;
+surface.smoothness = Vector1_0a32e398d88d4f6b8a49527fbfc3bd31;
+surface.occlusion = 1;
+surface.normalTS = UnpackGraphNormal(SAMPLE_TEXTURE2D(RIPPLES, samplerSTREAK, uv), cover * Vector1_c9cc1f6a61be45e2ac3c11e5fe4e42a3);

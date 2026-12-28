@@ -1,0 +1,11 @@
+half4 utility = SAMPLE_TEXTURE2D(_utilityMap, sampler_utilityMap, i.uv.xy * _uvs.xy + _uvs.zw);
+half opacity = saturate(lerp(lerp(1, utility.r, i.color.r), utility.b, i.color.g));
+clip(_AlphaClip != 0 ? opacity - 0.5 : 1);
+half blend = lerp(1, saturate(i.streams.y - _gradientOffset), _gradientColourOpacity);
+if (_gradientColourInvert != 0) blend = 1 - blend;
+half shell = lerp(i.color.r, 1, _baseColourShellDarkening * 0.9);
+shell *= (1 - 0.2 * i.color.b) * _baseColourShellDarkening;
+surface.albedo = lerp(_gradientColour.rgb, lerp(_baseColourB.rgb, _baseColourA.rgb, utility.a), blend) * shell;
+surface.smoothness = lerp(_glossMin, _glossMax, utility.g);
+surface.occlusion = 1;
+surface.normalTS = half3(0, 0, 1);

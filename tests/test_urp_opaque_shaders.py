@@ -5,16 +5,21 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from urp_conversion import OPAQUE_FAMILIES, UNLIT_FAMILIES, WATER_FAMILIES, SHADERS, shader_for, shader_source
+from urp_conversion import (
+    GLOW_FAMILIES, OPAQUE_FAMILIES, PROP_FAMILIES, UNLIT_FAMILIES, WATER_FAMILIES, SHADERS, shader_for, shader_source)
+from urp_opaque import HDR_COLOURS
 
 PASSES = ('UniversalForward', 'ShadowCaster', 'DepthOnly', 'DepthNormals')
 VARIANTS = ('LIGHTMAP_ON', 'DIRLIGHTMAP_COMBINED', 'SHADOWS_SHADOWMASK', 'LIGHTMAP_SHADOW_MIXING',
             '_MAIN_LIGHT_SHADOWS_CASCADE', '_ADDITIONAL_LIGHTS', '_ADDITIONAL_LIGHT_SHADOWS', '_SHADOWS_SOFT')
 
+LIT_FAMILIES = (*OPAQUE_FAMILIES, *WATER_FAMILIES, *PROP_FAMILIES)
+UNLIT = (*UNLIT_FAMILIES, *GLOW_FAMILIES)
+
 
 class OpaqueShaderTest(unittest.TestCase):
     def test_every_family_lights_shadows_and_writes_depth(self):
-        for family in (*OPAQUE_FAMILIES, *WATER_FAMILIES):
+        for family in LIT_FAMILIES:
             source = shader_source(family)
             with self.subTest(family=family):
                 self.assertIn(f'Shader "IAmFish/{family}"', source)
@@ -29,7 +34,7 @@ class OpaqueShaderTest(unittest.TestCase):
                 self.assertNotRegex(source, r'// [A-Z]{4,}$')
 
     def test_material_buffer_is_shared_and_holds_every_scalar_property(self):
-        for family in (*OPAQUE_FAMILIES, *UNLIT_FAMILIES, *WATER_FAMILIES):
+        for family in (*LIT_FAMILIES, *UNLIT):
             source = shader_source(family)
             with self.subTest(family=family):
                 self.assertEqual(source.count('CBUFFER_START(UnityPerMaterial)'), 1)
@@ -39,16 +44,16 @@ class OpaqueShaderTest(unittest.TestCase):
                     self.assertRegex(buffer, rf'\b{name}\b')
 
     def test_colours_are_declared_as_colours_so_unity_converts_them_to_linear(self):
-        for family in (*OPAQUE_FAMILIES, *UNLIT_FAMILIES, *WATER_FAMILIES):
+        for family in (*LIT_FAMILIES, *UNLIT):
             properties = shader_source(family).partition('Properties {')[2].partition('SubShader')[0]
             for hdr, name, kind in re.findall(r'(?m)^\s*(\[HDR\] )?(\w+) \("[^"]*", (Vector|Color)\)', properties):
-                colour = re.search(r'(?i)tint[RGBA]$|colou?r|^_waterCol$|^Color_|^_uvMaskEmission', name) is not None
+                colour = re.search(r'(?i)tint[RGBA]$|colou?r|^_waterCol$|^_emissive_col$|_cubemapTint|^Color_|^_uvMaskEmission', name) is not None
                 with self.subTest(family=family, name=name):
                     self.assertEqual(kind == 'Color', colour)
-                    self.assertEqual(bool(hdr), name in ('_emissiveColour', '_EmissionColor') or name == 'Color_a7ac5dc1aa5a4414bce65266f7897e7d')
+                    self.assertEqual(bool(hdr), name in HDR_COLOURS)
 
     def test_unlit_families_cancel_exposure_and_weight_colour_by_alpha(self):
-        for family in UNLIT_FAMILIES:
+        for family in UNLIT:
             source = shader_source(family)
             with self.subTest(family=family):
                 self.assertIn('_IamFishUnlitScale', source)

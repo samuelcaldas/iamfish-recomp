@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from urp_exposure import light_intensity
 from urp_opaque import OPAQUE_FAMILIES, UNLIT_FAMILIES
+from urp_props import GLOW_FAMILIES, PROP_FAMILIES
 from urp_vfx_water import WATER_FAMILIES
 from urp_reference import GUID, MASK, OWNER, SCRIPT
 from urp_camera_masks import URP_CAMERA_DATA_GUID
@@ -174,7 +175,21 @@ SHADERS = {'Standard': '9849da350bd44eb39477174c5328dca4',
            'WaterWobbleOld': '9849da350bd44eb39477174c5328dcc1',
            'WaterSpray': '9849da350bd44eb39477174c5328dcc2',
            'WaterWave': '9849da350bd44eb39477174c5328dcc3',
-           'WaterSplash': '9849da350bd44eb39477174c5328dcc4'}
+           'WaterSplash': '9849da350bd44eb39477174c5328dcc4',
+           'JetSpray': '9849da350bd44eb39477174c5328dcc5',
+           'Mist': '9849da350bd44eb39477174c5328dcc6',
+           'Stomach': '9849da350bd44eb39477174c5328dcc7',
+           'Atlas': '9849da350bd44eb39477174c5328dcc8',
+           'Bottles': '9849da350bd44eb39477174c5328dcc9',
+           'Neon': '9849da350bd44eb39477174c5328dcca',
+           'Hedge': '9849da350bd44eb39477174c5328dccb',
+           'Web': '9849da350bd44eb39477174c5328dccc',
+           'Suction': '9849da350bd44eb39477174c5328dccd',
+           'Curtains': '9849da350bd44eb39477174c5328dcce',
+           'Blinds': '9849da350bd44eb39477174c5328dccf',
+           'Laser': '9849da350bd44eb39477174c5328dcd0',
+           'LaserGlow': '9849da350bd44eb39477174c5328dcd1',
+           'Sparkle': '9849da350bd44eb39477174c5328dcd2'}
 # Source shader files that map to one family whatever the material says.
 FAMILY_SOURCES = {
     'Shader Graphs_pbr_standard_transparent': 'Glass',
@@ -203,13 +218,28 @@ FAMILY_SOURCES = {
     'IamFish_VFX_Depricated_vfx_simple_wobbly_water': 'WaterWobbleOld',
     'IamFish_VFX_vfx_simple_water_spraying': 'WaterSpray',
     'IamFish_VFX_vfx_simple_water_spraying_wave': 'WaterWave',
-    'IamFish_VFX_vfx_simple_water_position_baked': 'WaterSplash'}
+    'IamFish_VFX_vfx_simple_water_position_baked': 'WaterSplash',
+    'IamFish_VFX_vfx_pressurised_spray': 'JetSpray',
+    'Shader Graphs_vfx_waterspray_particles': 'Mist',
+    'IamFish_Convereted_stomach stencil': 'Stomach',
+    'Shader Graphs_atlas_02': 'Atlas',
+    'Shader Graphs_atlas': 'Atlas',
+    'Shader Graphs_bar_bottles_WSP_dynamic_atlas_01': 'Bottles',
+    'Shader Graphs_mat_fx_neon_flickering': 'Neon',
+    'Shader Graphs_foliage_hedge': 'Hedge',
+    'Shader Graphs_spider_webs': 'Web',
+    'Shader Graphs_vfx_suction_shader': 'Suction',
+    'Shader Graphs_fake_window_curtains': 'Curtains',
+    'Shader Graphs_fake_window_blinds': 'Blinds',
+    'Shader Graphs_DjLaser_Shadergraph': 'Laser',
+    'Shader Graphs_DjLaser_glare_ShaderGraph': 'LaserGlow',
+    'Shader Graphs_vfx_ocean_sparkle': 'Sparkle'}
 SOURCE = Path(__file__).parent / 'urp_shaders'
 
 
 def shader_source(name):
     """Return the text of one installed family, generated or handwritten."""
-    generators = {**OPAQUE_FAMILIES, **UNLIT_FAMILIES, **WATER_FAMILIES}
+    generators = {**OPAQUE_FAMILIES, **UNLIT_FAMILIES, **WATER_FAMILIES, **PROP_FAMILIES, **GLOW_FAMILIES}
     if name in generators:
         return generators[name]()
     return (SOURCE / f'{name}.shader').read_text()
