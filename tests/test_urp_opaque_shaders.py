@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from urp_conversion import OPAQUE_FAMILIES, UNLIT_FAMILIES, SHADERS, shader_for, shader_source
+from urp_conversion import OPAQUE_FAMILIES, UNLIT_FAMILIES, WATER_FAMILIES, SHADERS, shader_for, shader_source
 
 PASSES = ('UniversalForward', 'ShadowCaster', 'DepthOnly', 'DepthNormals')
 VARIANTS = ('LIGHTMAP_ON', 'DIRLIGHTMAP_COMBINED', 'SHADOWS_SHADOWMASK', 'LIGHTMAP_SHADOW_MIXING',
@@ -14,7 +14,7 @@ VARIANTS = ('LIGHTMAP_ON', 'DIRLIGHTMAP_COMBINED', 'SHADOWS_SHADOWMASK', 'LIGHTM
 
 class OpaqueShaderTest(unittest.TestCase):
     def test_every_family_lights_shadows_and_writes_depth(self):
-        for family in OPAQUE_FAMILIES:
+        for family in (*OPAQUE_FAMILIES, *WATER_FAMILIES):
             source = shader_source(family)
             with self.subTest(family=family):
                 self.assertIn(f'Shader "IAmFish/{family}"', source)
@@ -29,7 +29,7 @@ class OpaqueShaderTest(unittest.TestCase):
                 self.assertNotRegex(source, r'// [A-Z]{4,}$')
 
     def test_material_buffer_is_shared_and_holds_every_scalar_property(self):
-        for family in (*OPAQUE_FAMILIES, *UNLIT_FAMILIES):
+        for family in (*OPAQUE_FAMILIES, *UNLIT_FAMILIES, *WATER_FAMILIES):
             source = shader_source(family)
             with self.subTest(family=family):
                 self.assertEqual(source.count('CBUFFER_START(UnityPerMaterial)'), 1)
@@ -39,10 +39,10 @@ class OpaqueShaderTest(unittest.TestCase):
                     self.assertRegex(buffer, rf'\b{name}\b')
 
     def test_colours_are_declared_as_colours_so_unity_converts_them_to_linear(self):
-        for family in (*OPAQUE_FAMILIES, *UNLIT_FAMILIES):
+        for family in (*OPAQUE_FAMILIES, *UNLIT_FAMILIES, *WATER_FAMILIES):
             properties = shader_source(family).partition('Properties {')[2].partition('SubShader')[0]
             for hdr, name, kind in re.findall(r'(?m)^\s*(\[HDR\] )?(\w+) \("[^"]*", (Vector|Color)\)', properties):
-                colour = re.search(r'(?i)tint[RGBA]$|colou?r|^Color_|^_uvMaskEmission', name) is not None
+                colour = re.search(r'(?i)tint[RGBA]$|colou?r|^_waterCol$|^Color_|^_uvMaskEmission', name) is not None
                 with self.subTest(family=family, name=name):
                     self.assertEqual(kind == 'Color', colour)
                     self.assertEqual(bool(hdr), name in ('_emissiveColour', '_EmissionColor') or name == 'Color_a7ac5dc1aa5a4414bce65266f7897e7d')
@@ -58,6 +58,13 @@ class OpaqueShaderTest(unittest.TestCase):
     def test_soft_particles_fade_against_scene_depth(self):
         for family in ('ParticleSoft', 'ParticleFoam', 'ParticleSpark', 'ParticleBubble', 'ParticleUnlit'):
             self.assertIn('DepthBehind(i.pos, i.world)', shader_source(family))
+
+    def test_water_composites_the_scene_and_leaves_no_placeholder(self):
+        for family in WATER_FAMILIES:
+            source = shader_source(family)
+            with self.subTest(family=family):
+                self.assertIn('SceneThroughWater(i, data.normalWS, data.viewDirectionWS) * (1 - surface.alpha), 1)', source)
+                self.assertNotRegex(source, r'// SHEET|FOAM_(AXIS|SCALE|COVER|RIPPLE)|= CONTACT;')
 
     def test_cutout_emission_ignores_an_intensity_its_graphs_do_not_have(self):
         self.assertNotIn('_emissiveColourIntensity', shader_source('Cutout'))

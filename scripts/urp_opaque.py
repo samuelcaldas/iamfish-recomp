@@ -29,7 +29,7 @@ CUBE = 'Cubemap_'
 HDR_COLOURS = ('_emissiveColour', '_EmissionColor', EDGE_COLOUR)
 
 PIVOTS = tuple(f'_LodShrinkPivotOffset{index}' for index in range(3))
-RAW_VECTORS = (*PIVOTS, '_Transmittance', '_uvTilingOffset', 'Distortion_UVXY')
+RAW_VECTORS = (*PIVOTS, '_Transmittance', '_uvTilingOffset', 'Distortion_UVXY', '_boundsCenter', '_localBounds', '_EdgeTiling', '_ClipNoisePanning')
 
 
 def property_kind(name):
@@ -39,7 +39,7 @@ def property_kind(name):
     """
     if name in HDR_COLOURS:
         return '[HDR] ', 'Color'
-    return '', 'Vector' if name.endswith('UVs') or name.startswith(('Vector2_', 'Vector4_')) or name in RAW_VECTORS else 'Color'
+    return '', 'Vector' if name.endswith('UVs') or name.startswith(('Vector2_', 'Vector3_', 'Vector4_', '_sine')) or name in RAW_VECTORS else 'Color'
 
 
 def read(name):
@@ -47,7 +47,7 @@ def read(name):
 
 
 def opaque_shader(family, samplers, textures, vectors, floats, surface, functions='', vertex='', clip='',
-                  transmission=False, defines='', template='Opaque', soft=''):
+                  transmission=False, defines='', template='Opaque', soft='', compose=''):
     """Expand the template. Every scalar property lands in the shared material buffer."""
     properties = [f'{key} ("{key}", {"Cube" if key.startswith(CUBE) else "2D"}) = "{value}" {{}}' for key, value in textures.items()]
     for key, value in vectors.items():
@@ -59,7 +59,7 @@ def opaque_shader(family, samplers, textures, vectors, floats, surface, function
         'TEXTURES': '\n'.join([f'TEXTURE{"CUBE" if key.startswith(CUBE) else "2D"}({key});' for key in textures] + [f'SAMPLER(sampler{key});' for key in samplers]),
         'PARAMETERS': '\n'.join([f'float4 {key};' for key in vectors] + [f'float {key};' for key in floats]),
         'FUNCTIONS': functions + (read('transmission') if transmission else ''),
-        'TRANSMISSION': TRANSMITTED if transmission else '', 'VERTEX': vertex, 'CLIP': clip, 'SURFACE': surface}
+        'TRANSMISSION': TRANSMITTED if transmission else compose, 'VERTEX': vertex, 'CLIP': clip, 'SURFACE': surface}
     shader = (SOURCE / f'{template}.shader.in').read_text().replace('FAMILY', family, 1)
     for key, text in sections.items():
         shader = shader.replace(f'// {key}\n', text.rstrip('\n') + '\n', 1)

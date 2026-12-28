@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from urp_exposure import light_intensity
 from urp_opaque import OPAQUE_FAMILIES, UNLIT_FAMILIES
+from urp_vfx_water import WATER_FAMILIES
 from urp_reference import GUID, MASK, OWNER, SCRIPT
 from urp_camera_masks import URP_CAMERA_DATA_GUID
 
@@ -166,7 +167,14 @@ SHADERS = {'Standard': '9849da350bd44eb39477174c5328dca4',
            'Plastic': '9849da350bd44eb39477174c5328dcba',
            'ParticleUnlit': '9849da350bd44eb39477174c5328dcbb',
            'Unlit': '9849da350bd44eb39477174c5328dcbc',
-           'Twinkle': '9849da350bd44eb39477174c5328dcbd'}
+           'Twinkle': '9849da350bd44eb39477174c5328dcbd',
+           'WaterDroplet': '9849da350bd44eb39477174c5328dcbe',
+           'WaterOverflow': '9849da350bd44eb39477174c5328dcbf',
+           'WaterWobble': '9849da350bd44eb39477174c5328dcc0',
+           'WaterWobbleOld': '9849da350bd44eb39477174c5328dcc1',
+           'WaterSpray': '9849da350bd44eb39477174c5328dcc2',
+           'WaterWave': '9849da350bd44eb39477174c5328dcc3',
+           'WaterSplash': '9849da350bd44eb39477174c5328dcc4'}
 # Source shader files that map to one family whatever the material says.
 FAMILY_SOURCES = {
     'Shader Graphs_pbr_standard_transparent': 'Glass',
@@ -187,13 +195,21 @@ FAMILY_SOURCES = {
     'IamFish_Transparent_Simple-Lit-TransparentFX': 'Plastic',
     'Shader Graphs_ParticleUnlitSoft': 'ParticleUnlit',
     'HDRP_Unlit': 'Unlit',
-    'Shader Graphs_fx_twinkle_lights_01': 'Twinkle'}
+    'Shader Graphs_fx_twinkle_lights_01': 'Twinkle',
+    'Shader Graphs_vfx_water_droplet-shadergraph': 'WaterDroplet',
+    'IamFish_VFX_vfx_simple_water_overflow_Improved': 'WaterOverflow',
+    'IamFish_VFX_vfx_simple_water_wobbling': 'WaterWobble',
+    'IamFish_VFX_vfx_simple_wobbly_water_jw_mod': 'WaterWobbleOld',
+    'IamFish_VFX_Depricated_vfx_simple_wobbly_water': 'WaterWobbleOld',
+    'IamFish_VFX_vfx_simple_water_spraying': 'WaterSpray',
+    'IamFish_VFX_vfx_simple_water_spraying_wave': 'WaterWave',
+    'IamFish_VFX_vfx_simple_water_position_baked': 'WaterSplash'}
 SOURCE = Path(__file__).parent / 'urp_shaders'
 
 
 def shader_source(name):
     """Return the text of one installed family, generated or handwritten."""
-    generators = {**OPAQUE_FAMILIES, **UNLIT_FAMILIES}
+    generators = {**OPAQUE_FAMILIES, **UNLIT_FAMILIES, **WATER_FAMILIES}
     if name in generators:
         return generators[name]()
     return (SOURCE / f'{name}.shader').read_text()

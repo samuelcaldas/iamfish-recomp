@@ -100,6 +100,7 @@ Not visual approval. The dark and unchanged scenes point to R4 (no lightmap in c
 
 - **Tree canopies were flat and still.** The `Tree` graph turns each leaf card towards the camera and applies wind in the vertex stage. `URP/Lit` does neither. 31 materials use it.
 - **Unity dropped colours that `URP/Lit` does not declare.** `_UnlitColor` was missing from the five `HDRP/Unlit` materials in the migrated project. The migration now restores, from the source material, every colour that the target shader declares.
+- VFX water draws the refracted scene itself and outputs opaque colour: `lerp(diffuse, scene * tint * (1 - F), 1 - opacity) + specular`. Under `URP/Lit` it was plain alpha blending, so drops looked like milky glass.
 - HDRP keeps specular at full strength on transparent surfaces and fades only the diffuse part. The transparent families set `_ALPHAPREMULTIPLY_ON` in the shader, so no material keyword is needed.
 - `ParticleLitSoft` reads its normal map without unpacking it, as `LitDiffuseTextureLerp` does.
 - The shader gate failed with `CS2011` whenever a player build was running. Both sandboxes shared `/tmp`, so the gate reached the build's C# compiler server, which sees another project. Each editor sandbox now has its own `/tmp`.
