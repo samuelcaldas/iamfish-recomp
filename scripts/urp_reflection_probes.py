@@ -35,7 +35,8 @@ HALF_MAX = 65504.0
 ROWS_PER_BLOCK = 16
 CUSTOM_MODE = 2
 CLIPPED_TOLERANCE = 4
-META_CHANGES = {'sRGBTexture': 0, 'cubemapConvolution': 1, 'seamlessCubemap': 1}
+# Without mips Unity's roughness filter stores the largest half float in every texel.
+META_CHANGES = {'enableMipMap': 1, 'sRGBTexture': 0, 'cubemapConvolution': 1, 'seamlessCubemap': 1}
 DOCUMENT = re.compile(r'(?ms)^--- !u!(\d+) &(-?\d+)[^\n]*\n(.*?)(?=^--- !u!|\Z)')
 BAKED = re.compile(r'm_BakedTexture: \{fileID: 8900000, guid: (\w{32})')
 

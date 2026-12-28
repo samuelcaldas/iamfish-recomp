@@ -74,8 +74,8 @@ class ReflectionProbes(unittest.TestCase):
         np.testing.assert_allclose(decode(data, 20, 5), pixels, rtol=2e-3, atol=1e-4)
 
     def test_importer_becomes_linear_and_filtered(self):
-        text = 'T:\n    sRGBTexture: 1\n  cubemapConvolution: 0\n  seamlessCubemap: 0\n'
-        self.assertEqual(hdr_meta(text), 'T:\n    sRGBTexture: 0\n  cubemapConvolution: 1\n  seamlessCubemap: 1\n')
+        text = 'T:\n    enableMipMap: 0\n    sRGBTexture: 1\n  cubemapConvolution: 0\n  seamlessCubemap: 0\n'
+        self.assertEqual(hdr_meta(text), 'T:\n    enableMipMap: 1\n    sRGBTexture: 0\n  cubemapConvolution: 1\n  seamlessCubemap: 1\n')
         with self.assertRaises(ValueError):
             hdr_meta('T:\n')
 

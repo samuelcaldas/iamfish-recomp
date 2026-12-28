@@ -122,6 +122,13 @@ The player passes the smoke test: 20 of 20 scenes, 0 exceptions. The build itsel
 - The 11 probe sets that `urp_baked_lighting.py --check` kept listing only differed in number format. The check now compares values.
 - **R9 fixed.** The original probes are half-float and hold up to 63,488 nits; the export clipped them to 8 bits. All 108 were matched to their originals by content.
 
+## Result of P3 in a real build, 2026-12-28
+
+The build and the smoke test passed (0 errors, 20 of 20 scenes, 0 exceptions), but 14 scenes were one flat color. The captures say nothing about the P3 shaders and must be repeated.
+
+- **Cause**: the converted probes asked Unity for roughness filtering without mips. Unity then stored 65,504, the largest half float, in every texel. The EXR files were correct. In a scratch project, turning mips on is enough: the imported mean is within 5% of the source.
+- **New gates**: `scripts/check_probe_import.py` reads probes back after a real import, and `scripts/check_captures.py` rejects flat captures. Piranha_3 also fails the second one in P1 and P2, because its start camera faces a dark wall; judge that scene from another view.
+
 ## P4 findings, 2026-12-28
 
 | Defect | Cause | State |
