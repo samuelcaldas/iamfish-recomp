@@ -243,7 +243,7 @@ class TestVisualRules(unittest.TestCase):
             for src in MAPPING:
                 (mono / (src + '.asset')).write_text(
                     f'%YAML 1.1\n  m_Script: {{fileID: 11500000, guid: {src}, type: 3}}\n  active: 1\n')
-            self.assertEqual(len(install(assets, Changes(root, False))), 9)
+            self.assertEqual(len(install(assets, Changes(root, False))), 10)
             for src, target in MAPPING.items():
                 self.assertIn(target, (mono / (src + '.asset')).read_text())
             self.assertEqual(binary.read_bytes(), b'\x80\xff')

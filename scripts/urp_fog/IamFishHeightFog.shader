@@ -141,5 +141,52 @@ Shader "Hidden/IAmFish/ExperimentalHeightFog"
             }
             ENDHLSL
         }
+        Pass
+        {
+            Name "ToneCurve"
+            ZWrite Off ZTest Always Cull Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/ACES.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+            TEXTURE2D(_MainTex);
+            SAMPLER(sampler_PointClamp);
+            float4 _ToneCurve;       // x: one over the white point, y: end of the toe, z: start of the shoulder
+            float4 _ToneSegments[6]; // toe, middle, shoulder; each as offset and scale, then ln(A) and B
+            float _ToneMode;
+            struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes input)
+            {
+                Varyings output;
+                output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+                output.uv = input.uv;
+                return output;
+            }
+            float Segment(float value, float4 place, float2 power)
+            {
+                float x = (value - place.x) * place.z;
+                return (x > 0 ? exp(power.x + power.y * log(x)) : 0) * place.w + place.y;
+            }
+            float Curve(float value)
+            {
+                value *= _ToneCurve.x;
+                if (value < _ToneCurve.y) return Segment(value, _ToneSegments[0], _ToneSegments[1].xy);
+                if (value < _ToneCurve.z) return Segment(value, _ToneSegments[2], _ToneSegments[3].xy);
+                return Segment(value, _ToneSegments[4], _ToneSegments[5].xy);
+            }
+            float4 Frag(Varyings input) : SV_Target
+            {
+                float3 color = SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_PointClamp, input.uv, 0).rgb;
+                if (_ToneMode > 2.5) color = float3(Curve(color.r), Curve(color.g), Curve(color.b));
+                else if (_ToneMode > 1.5) color = AcesTonemap(unity_to_ACES(color));
+                else if (_ToneMode > 0.5) color = NeutralTonemap(color);
+                return float4(color, 1);
+            }
+            ENDHLSL
+        }
     }
 }

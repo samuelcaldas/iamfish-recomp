@@ -22,11 +22,11 @@ class EnvironmentInventoryTests(unittest.TestCase):
             'f3c83466a538e87de392c6930cca971c',  # HDShadowSettings
             'deffcd3e11e00883e3c64bf19b194a54',  # ScreenSpaceReflection
             '1e7be9fb04e6729cf11e9b0d9565b4ca',  # ScreenSpaceRefraction
+            '157a5d9b89ed9df807ed57b64daee335',  # Tonemapping
         }
         self.assertEqual(set(VOLUMES), expected)
         self.assertEqual(HDRP_GUID, '512aa77d8175cea7a89da2135d1a39c1')
         self.assertEqual(set(VOLUME_SCRIPT_MIGRATIONS), {
-            '157a5d9b89ed9df807ed57b64daee335',  # Tonemapping
             '5301cbabda7904e710d9da8236872c3b',  # Bloom
             '169ab9c52cd4e4fd4273dc031596ad29',  # LiftGammaGain
             '78acb0a8bca2d43db6711c8f8bc246b5',  # SplitToning
@@ -35,6 +35,20 @@ class EnvironmentInventoryTests(unittest.TestCase):
             '86e50549de7d5febd7d16a461c25d4f0',  # DepthOfField
             '95385f2cd1a10a1dda20cf9f3b03ec3f',  # Vignette
         })
+
+    def test_custom_tone_curve_survives_and_older_conversions_are_repaired(self):
+        clean = ('%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n'
+                 '  m_Script: {fileID: 11500000, guid: 157a5d9b89ed9df807ed57b64daee335, type: 3}\n  active: 1\n'
+                 '  mode:\n    m_OverrideState: 1\n    m_Value: 3\n  toeStrength:\n    m_OverrideState: 1\n    m_Value: 0.65\n')
+        older = clean.replace('157a5d9b89ed9df807ed57b64daee335', '97c23e3b12dc18c42a140437e53d3951').replace('m_Value: 3', 'm_Value: 2')
+        for start in (clean, older):
+            with tempfile.TemporaryDirectory() as directory:
+                project = Path(directory)
+                asset = project / 'Assets/MonoBehaviour/Tone.asset'
+                asset.parent.mkdir(parents=True)
+                asset.write_text(start)
+                install(project / 'Assets', Changes(project, False), reference={'volumes': {'MonoBehaviour/Tone.asset': {'text': clean}}})
+                self.assertEqual(asset.read_text(), clean.replace('157a5d9b89ed9df807ed57b64daee335', 'ac15f3179b7c4b208c2eea9cd1b9013c'))
 
     def test_clean_export_volume_guid_and_parameters_convert(self):
         source_guid = '884e70f1e5f1dbac114c963a05079a70'
@@ -73,11 +87,14 @@ class EnvironmentInventoryTests(unittest.TestCase):
                 'components:\n'
                 '  - {fileID: 11400000, guid: 11111111111111111111111111111111, type: 2}\n'
                 '  - {fileID: 11400000, guid: 22222222222222222222222222222222, type: 2}\n'
-                '  - {fileID: 11400000, guid: 33333333333333333333333333333333, type: 2}\n')
+                '  - {fileID: 11400000, guid: 33333333333333333333333333333333, type: 2}\n'
+                + ''.join(f'  - {{fileID: 11400000, guid: {digit * 32}, type: 2}}\n' for digit in '4567'))
             for name, guid in (
                 ('VisualEnvironment.asset', '11111111111111111111111111111111'),
                 ('PhysicallyBasedSky.asset', '22222222222222222222222222222222'),
                 ('Fog.asset', '33333333333333333333333333333333'),
+                ('Tone.asset', '4' * 32), ('Shadow.asset', '5' * 32),
+                ('Reflection.asset', '6' * 32), ('Refraction.asset', '7' * 32),
             ):
                 (mono / f'{name}.meta').write_text(f'guid: {guid}\n')
 
@@ -110,6 +127,13 @@ class EnvironmentInventoryTests(unittest.TestCase):
                 'MonoBehaviour/VisualEnvironment.asset': {'type': 'VisualEnvironment', 'text': visual},
                 'MonoBehaviour/PhysicallyBasedSky.asset': {'type': 'PhysicallyBasedSky', 'text': sky},
                 'MonoBehaviour/Fog.asset': {'type': 'Fog', 'text': fog},
+                'MonoBehaviour/Tone.asset': {'type': 'Tonemapping', 'text': source({
+                    'mode': '3', 'toeStrength': '0.54', 'toeLength': '0.553', 'shoulderStrength': '0',
+                    'shoulderLength': '0.5', 'shoulderAngle': '0', 'gamma': '1'})},
+                'MonoBehaviour/Shadow.asset': {'type': 'HDShadowSettings', 'text': source({'maxShadowDistance': '80'})},
+                'MonoBehaviour/Reflection.asset': {'type': 'ScreenSpaceReflection', 'text': source({
+                    'enabled': '1', 'screenFadeDistance': '0.1', 'depthBufferThickness': '0.01'})},
+                'MonoBehaviour/Refraction.asset': {'type': 'ScreenSpaceRefraction', 'text': source({'screenFadeDistance': '0.001'})},
             }
             (mono / 'VisualEnvironment.asset').write_text('')
             (mono / 'PhysicallyBasedSky.asset').write_text('')
@@ -131,6 +155,8 @@ class EnvironmentInventoryTests(unittest.TestCase):
             self.assertIn('BoolParameter(true)', fog_code)
             self.assertIn('MinFloatParameter(62f, 1f)', fog_code)
             self.assertIn('IamFishFogColorMode.SkyColor', fog_code)
+            self.assertIn('toeStrength = new FloatParameter(0.54f)', (target / 'IamFishTone.cs').read_text())
+            self.assertIn('maxShadowDistance = new FloatParameter(80f)', (target / 'IamFishShadow.cs').read_text())
             # A value that the profile has but does not switch on never reached HDRP's stack.
             self.assertIn('ColorParameter albedo = new ColorParameter(Color.white)', fog_code)
             mapping = changes.details['runtime_environment_defaults']

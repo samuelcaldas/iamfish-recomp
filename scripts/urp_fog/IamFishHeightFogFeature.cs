@@ -13,7 +13,9 @@ namespace IamFish.Rendering
         private Material material;
         private FogPass pass;
         private LightingPass lighting;
+        private TonePass tone;
         private IamFishSky sky;
+        private static GameObject defaults;
         // Stored lights already carry the reference exposure; other authored nits still need it (ADR 0004).
         internal const float ReferenceExposure = 1f / (1.2f * 2048f);
         private bool disableLighting;
@@ -31,10 +33,29 @@ namespace IamFish.Rendering
                 Environment.GetCommandLineArgs(), "-iamfish-disable-lighting-pass") >= 0;
             if (disableLighting) Debug.LogWarning("[IamFishEnvironmentTrace] Diagnostic switch active: lighting pass skipped.");
             lighting = new LightingPass { renderPassEvent = RenderPassEvent.BeforeRenderingOpaques };
+            tone = new TonePass { renderPassEvent = RenderPassEvent.BeforeRenderingPrepasses + 1 };
             pass = new FogPass { renderPassEvent = RenderPassEvent.BeforeRenderingTransparents };
             pass.ConfigureInput(ScriptableRenderPassInput.Depth);
             sky?.Release();
             sky = new IamFishSky();
+        }
+
+        /// <summary>
+        /// Bloom and vignette of HDRP's default profile (Bloom_3 and Vignette_0), below every authored volume.
+        /// The other default components are constructor values of the IamFish classes.
+        /// </summary>
+        private static void EnsureDefaults()
+        {
+            if (defaults != null || !Application.isPlaying) return;
+            defaults = new GameObject("IamFish default volume") { hideFlags = HideFlags.HideAndDontSave };
+            DontDestroyOnLoad(defaults);
+            var volume = defaults.AddComponent<Volume>();
+            volume.isGlobal = true;
+            volume.priority = -1000;
+            volume.profile.Add<Bloom>().intensity.Override(0.155f);
+            var vignette = volume.profile.Add<Vignette>();
+            vignette.intensity.Override(0.366f);
+            vignette.color.Override(Color.black);
         }
 
         /// <summary>One camera owns the sky, so that cameras with other volume masks do not rebuild it in turns.</summary>
@@ -90,6 +111,13 @@ namespace IamFish.Rendering
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data)
         {
+            EnsureDefaults();
+            // URP builds one grading table per camera, overlays included.
+            if (material != null && data.cameraData.postProcessEnabled)
+            {
+                tone.material = material;
+                renderer.EnqueuePass(tone);
+            }
             if (data.cameraData.renderType != CameraRenderType.Base) return;
             // Shaders read these globals on every graphics API. Only the full-screen pass below is Vulkan-only.
             UpdateSky(ref data);
@@ -202,6 +230,48 @@ namespace IamFish.Rendering
                 lost = Vector3.LerpUnclamped(mean, lost, physical.alphaSaturation.value) * physical.alphaMultiplier.value;
                 Color color = light.finalColor;
                 cmd.SetGlobalVector("_MainLightColor", new Vector4(color.r * (1 - lost.x), color.g * (1 - lost.y), color.b * (1 - lost.z), color.a));
+            }
+        }
+
+        /// <summary>
+        /// Applies HDRP's tone curve to URP's grading table. URP only knows ACES and Neutral, and nearly every
+        /// authored profile uses the custom curve. URP's own tonemapping stays off, so its table holds graded HDR.
+        /// </summary>
+        private sealed class TonePass : ScriptableRenderPass
+        {
+            private static readonly int TableId = Shader.PropertyToID("_InternalGradingLut");
+            private static readonly int CopyId = Shader.PropertyToID("_IamFishToneTable");
+            private readonly HableCurve curve = new HableCurve();
+            private readonly Vector4[] segments = new Vector4[6];
+            public Material material;
+            public override void Execute(ScriptableRenderContext context, ref RenderingData data)
+            {
+                var settings = VolumeManager.instance.stack.GetComponent<IamFishTone>();
+                int mode = settings.mode.value;
+                if (mode < 1 || mode > 3 || data.postProcessingData.gradingMode != ColorGradingMode.HighDynamicRange) return;
+                curve.Init(settings.toeStrength.value, settings.toeLength.value, settings.shoulderStrength.value,
+                    settings.shoulderLength.value, settings.shoulderAngle.value, settings.gamma.value);
+                segments[0] = curve.uniforms.toeSegmentA;
+                segments[1] = curve.uniforms.toeSegmentB;
+                segments[2] = curve.uniforms.midSegmentA;
+                segments[3] = curve.uniforms.midSegmentB;
+                segments[4] = curve.uniforms.shoSegmentA;
+                segments[5] = curve.uniforms.shoSegmentB;
+                int size = data.postProcessingData.lutSize;
+                var cmd = CommandBufferPool.Get("IAmFish tone curve");
+                try
+                {
+                    cmd.GetTemporaryRT(CopyId, size * size, size, 0, FilterMode.Point, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+                    cmd.SetGlobalVector("_ToneCurve", curve.uniforms.curve);
+                    cmd.SetGlobalVectorArray("_ToneSegments", segments);
+                    cmd.SetGlobalFloat("_ToneMode", mode);
+                    cmd.Blit(TableId, CopyId, material, 2);
+                    cmd.SetGlobalFloat("_ToneMode", 0);
+                    cmd.Blit(CopyId, TableId, material, 2);
+                    cmd.ReleaseTemporaryRT(CopyId);
+                    context.ExecuteCommandBuffer(cmd);
+                }
+                finally { CommandBufferPool.Release(cmd); }
             }
         }
 

@@ -70,6 +70,7 @@ _ENVIRONMENT_VOLUME_LABELS = {
     "IamFishShadow": "HDShadowSettings",
     "IamFishReflection": "HDRP Screen Space Reflection",
     "IamFishRefraction": "HDRP Screen Space Refraction",
+    "IamFishTone": "HDRP Tonemapping",
 }
 _URP_VOLUME_LABELS = {
     "97c23e3b12dc18c42a140437e53d3951": "HDRP Tonemapping",

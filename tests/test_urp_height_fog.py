@@ -120,11 +120,11 @@ class FogInstallerTests(unittest.TestCase):
                         '  meanFreePath:\n    m_OverrideState: 1\n    m_Value: 4\n'
                         '  enableVolumetricFog:\n    m_OverrideState: 1\n    m_Value: 1\n')
             fog.write_text(original)
-            self.assertEqual(install(project, []), (13, 0))
+            self.assertEqual(install(project, []), (14, 0))
             self.assertEqual(fog.read_text(), original)
-            self.assertEqual(install(project, [fog]), (13, 1))
+            self.assertEqual(install(project, [fog]), (14, 1))
             self.assertEqual(fog.read_text(), original.replace(HDRP_GUID, FOG_GUID))
-            self.assertEqual(install(project, [fog]), (13, 0))
+            self.assertEqual(install(project, [fog]), (14, 0))
 
     def test_invalid_selection_is_rejected_before_installing_anything(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -160,6 +160,12 @@ class FogInstallerTests(unittest.TestCase):
         self.assertLess(source.index('UpdateSky(ref data);'), source.index('GraphicsDeviceType.Vulkan'))
         self.assertIn('IamFishSkyModel.SunTransmittance', source)
         self.assertEqual(source.count('return ReferenceExposure * Intensity('), 2)
+
+    def test_tone_curve_runs_on_an_hdr_table_for_every_camera(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
+        self.assertLess(source.index('renderer.EnqueuePass(tone);'), source.index('renderType != CameraRenderType.Base'))
+        self.assertIn('ColorGradingMode.HighDynamicRange', (root / 'scripts/prepare_unity_project.py').read_text())
 
 
 class SkyModelTests(unittest.TestCase):

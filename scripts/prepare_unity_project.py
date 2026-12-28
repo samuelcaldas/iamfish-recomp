@@ -2757,6 +2757,9 @@ public static class IamFishUrpSetup
 \t\tSetBool(serialized, "m_RequireDepthTexture", true);
 \t\tSetBool(serialized, "m_RequireOpaqueTexture", true);
 \t\tSetBool(serialized, "m_SupportsHDR", true);
+\t\t// HDRP grades before tonemapping. The low range mode clips first, and the tone pass needs HDR values.
+\t\tvar grading = serialized.FindProperty("m_ColorGradingMode");
+\t\tif (grading != null) grading.intValue = (int)ColorGradingMode.HighDynamicRange;
 \t\tvar rendererList = serialized.FindProperty("m_RendererDataList");
 \t\tif (rendererList != null && rendererList.isArray && rendererList.arraySize == 0)
 \t\t{

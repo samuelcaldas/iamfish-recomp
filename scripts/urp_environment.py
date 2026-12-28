@@ -11,6 +11,9 @@ SKY_INTENSITY = {
     'upperHemisphereLuxValue': 'MinFloatParameter(1f, 0f)',
 }
 
+HDRP_TONE = '157a5d9b89ed9df807ed57b64daee335'
+URP_TONE = '97c23e3b12dc18c42a140437e53d3951'  # what earlier migrations wrote; it cannot hold the custom curve
+
 # Source and target script IDs are separate from the GUIDs of Volume sub-assets.
 VOLUMES = {
     '884e70f1e5f1dbac114c963a05079a70': ('IamFishEnvironment', 'ac15f3179b7c4b208c2eea9cd1b90134',
@@ -39,6 +42,10 @@ VOLUMES = {
     '1e7be9fb04e6729cf11e9b0d9565b4ca': ('IamFishRefraction', 'ac15f3179b7c4b208c2eea9cd1b9013b',
         {'screenFadeDistance': 'FloatParameter(0.1f)'}),
 }
+VOLUMES[HDRP_TONE] = ('IamFishTone', 'ac15f3179b7c4b208c2eea9cd1b9013c',
+    {'mode': 'NoInterpIntParameter(0)', 'toeStrength': 'FloatParameter(0f)', 'toeLength': 'FloatParameter(0.5f)',
+     'shoulderStrength': 'FloatParameter(0f)', 'shoulderLength': 'FloatParameter(0.5f)',
+     'shoulderAngle': 'FloatParameter(0f)', 'gamma': 'FloatParameter(1f)'})
 MAPPING = {src: value[1] for src, value in VOLUMES.items()}
 MAPPING[HDRP_GUID] = FOG_GUID
 
@@ -48,6 +55,10 @@ DEFAULT_COMPONENTS = {
     'IamFishEnvironment': 'VisualEnvironment',
     'IamFishAtmosphere': 'PhysicallyBasedSky',
     'IamFishHeightFog': 'Fog',
+    'IamFishTone': 'Tonemapping',
+    'IamFishShadow': 'HDShadowSettings',
+    'IamFishReflection': 'ScreenSpaceReflection',
+    'IamFishRefraction': 'ScreenSpaceRefraction',
 }
 COMPONENT_DECLARATION = re.compile(
     r'(?m)^(\s*public\s+\w+\s+(\w+)\s*=\s*new\s+)([^;]+)(;)$'
@@ -140,7 +151,7 @@ def _default_profile_sources(assets, reference, changes):
     for guid in re.findall(r'guid: ([0-9a-f]{32})', profile.read_text(errors='replace')):
         relative = guid_to_path.get(guid)
         source = sources.get(relative) if relative else None
-        if source and source.get('type') in ('VisualEnvironment', 'PhysicallyBasedSky', 'Fog'):
+        if source and source.get('type') in DEFAULT_COMPONENTS.values():
             found[source['type']] = {**source, 'asset': relative}
     missing = set(DEFAULT_COMPONENTS.values()) - found.keys()
     if missing:
@@ -212,7 +223,7 @@ def install(assets, changes, profiles=True, reference=None):
         return len(files)
     converted = []
     sources = (reference or {}).get('volumes', {})
-    reverse = {value: key for key, value in MAPPING.items()}
+    reverse = {URP_TONE: HDRP_TONE, **{value: key for key, value in MAPPING.items()}}
     fog_fields = set(re.findall(r'public \w+Parameter (\w+) = ', files['IamFishHeightFog.cs'][1]))
 
     for path in sorted((assets / 'MonoBehaviour').glob('*.asset')):

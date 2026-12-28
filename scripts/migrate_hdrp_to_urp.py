@@ -83,7 +83,6 @@ URP_MATERIAL_UPGRADER_VERSION = 4
 TREE_THICKNESS = "Vector1_C403C013"
 VOLUME_SCRIPT_MIGRATIONS = {
     # HDRP override script GUID -> URP override script GUID.
-    "157a5d9b89ed9df807ed57b64daee335": "97c23e3b12dc18c42a140437e53d3951",  # Tonemapping
     "5301cbabda7904e710d9da8236872c3b": "0b2db86121404754db890f4c8dfe81b2",  # Bloom
     "169ab9c52cd4e4fd4273dc031596ad29": "5485954d14dfb9a4c8ead8edb0ded5b1",  # LiftGammaGain
     "78acb0a8bca2d43db6711c8f8bc246b5": "70afe9e12c7a7ed47911bb608a23a8ff",  # SplitToning
@@ -92,7 +91,6 @@ VOLUME_SCRIPT_MIGRATIONS = {
     "86e50549de7d5febd7d16a461c25d4f0": "c01700fd266d6914ababb731e09af2eb",  # Depth of Field
     "95385f2cd1a10a1dda20cf9f3b03ec3f": "899c54efeace73346a0a16faa3afe726",  # Vignette
 }
-HDRP_TONEMAPPING_SCRIPT_GUID = "157a5d9b89ed9df807ed57b64daee335"
 HDRP_EXPOSURE_SCRIPT_GUID = "5810f201708766566ab831d9361013f1"
 URP_COLOR_ADJUSTMENTS_SCRIPT_GUID = "66f335fb1ffd8684294ad653bf1c7564"
 KNOWN_NON_BASE_TEXTURE_KEYS = {
@@ -782,20 +780,6 @@ def migrate_volume_overrides(assets_dir: Path, changes) -> dict[str, Any]:
             details["exposure_mapping"] = "adr_0004_reference_exposure"
             if issue:
                 exposure_review.append({"asset": details["asset"], "name": component_name, "reason": issue})
-
-        elif source_guid == HDRP_TONEMAPPING_SCRIPT_GUID:
-            mode_match = re.search(r"(?ms)^  mode:\s*\n^\s*m_OverrideState:\s*(\d+)\s*\n^\s*m_Value:\s*(-?\d+)", text)
-            if mode_match:
-                source_mode = int(mode_match.group(2))
-                target_mode = min(max(source_mode, 0), 2)
-                details["source_mode"] = source_mode
-                details["urp_mode"] = target_mode
-                new_text = re.sub(
-                    r"(?ms)(^  mode:\s*\n^\s*m_OverrideState:\s*\d+\s*\n^\s*m_Value:)\s*-?\d+",
-                    rf"\g<1> {target_mode}",
-                    new_text,
-                    count=1,
-                )
 
         new_text = new_text[:script_match.start(2)] + target_guid + new_text[script_match.end(2):]
         if new_text != text:

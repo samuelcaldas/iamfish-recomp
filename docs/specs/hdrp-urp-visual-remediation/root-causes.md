@@ -130,6 +130,8 @@ The player passes the smoke test: 20 of 20 scenes, 0 exceptions. The build itsel
 | Blue-white fog | HDRP sent fog and sky colors as typed. The port converted them from gamma, so a tint of 2.43 became about 7 | Fixed in code |
 | White sky and fog with a constant color | HDRI, gradient and constant fog color were never multiplied by `E` | Fixed in code |
 | Sunlight too blue | HDRP filtered the sun through the atmosphere on every lit surface. At noon it keeps 94/88/74% of red/green/blue; in Piranha_3, 75/55/25% | Fixed in code |
+| Wrong contrast in every scene | 26 of 27 profiles use HDRP's custom tone curve. The port replaced it with ACES, and URP graded in low range, which clips before grading | Fixed in code: `IamFishTone` applies the original curve to URP's grading table, now in high range |
+| Default profile mostly ignored | Only 3 of its 11 components were used. Judging by global volumes, 6 of the 17 level, menu and cutscene scenes had no tone curve and 12 had no vignette | Tone, shadow distance, reflection, refraction, bloom and vignette added. Ambient occlusion and the default exposure are still missing |
 | No ambient light or fallback reflection from the sky | URP does not derive them from a Volume | [ADR 0006](../../adr/0006-cpu-sky-and-ambient.md) |
 
 ### Families left for P5
