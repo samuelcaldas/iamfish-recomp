@@ -170,7 +170,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         reference = urp_reference.load(args.reference)
-        if reference['version'] not in (2, 3):
+        if reference['version'] not in (2, 3, 4):
             raise ValueError('environment comparison requires a v2 or newer HDRP reference')
         report = inventory(json.loads(args.audit_report.read_text()), args.project_dir / 'Assets', reference)
     except (OSError, KeyError, ValueError) as exc:

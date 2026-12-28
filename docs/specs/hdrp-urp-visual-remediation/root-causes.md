@@ -8,7 +8,7 @@
 | # | Cause | Reach | Confidence |
 |---|---|---|---|
 | R1 | Baked GI still in nits, used by URP as if near 1 | 13 of 21 scenes, 11 probe sets, 109 lightmaps | Confirmed by experiment |
-| R2 | Light intensity rescaled by an arbitrary clamp; scripts and clips write raw physical values | 1,555 lights: 370 over 2x too bright, 582 under half; 15 `SetLightIntensityDistance`, 4 clips | Confirmed by experiment (Gold 1) |
+| R2 | Light intensity rescaled by an arbitrary clamp; scripts and clips write raw physical values | 1,555 lights: 370 over 2x too bright, 582 under half. 677 of them are baked-only and do not light the scene at runtime, so 878 matter on screen. 15 `SetLightIntensityDistance`, 1 `FlashingLight`, 1 `Piranha3MotorwayCrash`, and 4 clips that target the removed HDRP component and no longer play | Confirmed by experiment (Gold 1) |
 | R3 | Fog pass left only the color target bound, so transparents ignored depth ("glass spheres" over the eyes, water, particles) | Every scene where the pass runs | Confirmed by A/B capture; fixed in `ddfbdee` and confirmed in the 2026-12-28 build |
 | R4 | Custom shaders have no `LIGHTMAP_ON` path | about 9,477 of 13,748 lightmapped material slots | Confirmed in source |
 | R5 | Handwritten shaders differ from the originals: tint alpha ignored, linear emission instead of `exp2(x - 3)`, unlit cutout, no foliage shadows | 827 `pbr_standard` materials (176 lose a visible tint, 49 emissive), plus cutout, foliage and dissolve | Confirmed against original bytecode |

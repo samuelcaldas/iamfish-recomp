@@ -25,6 +25,7 @@ from urp_io import Changes, configure_manifest, write_changed, HDRP, VERSION
 from urp_conversion import LIT, RULE_VERSION, convert_cameras, transitions, resolve_texture
 from urp_conversion import LIGHTING, SHADERS, shader_for, install_shaders
 import urp_reference
+from urp_exposure import convert_exposure_volume, convert_light_scripts
 from urp_pickers import bind_pickers
 from urp_camera_identity import source_masks
 import urp_environment
@@ -54,7 +55,7 @@ TREE_GRAPH_SOURCE = "Shader/Shader Graphs_Tree.shader.meta"
 
 # Channel layouts match URP/Lit: metallic is R and smoothness is A; normal maps
 # use the same tangent-space convention; the material's authored colors remain
-# in linear values. Light units and exposure are deliberately not scaled here.
+# in linear values. Light units and exposure follow urp_exposure.py.
 PROPERTY_RENAMES = {
     "m_TexEnvs": {
         "_BaseColorMap": "_BaseMap",
@@ -196,7 +197,8 @@ def migrate_cameras(assets, reference, changes):
         expected, unresolved, identities = source_masks(scene, text)
         changes.pending.extend(f"{relative}: ambiguous source camera {key}" for key in unresolved)
         updated, issues, count = convert_cameras(text, expected, scene.get("lights"), LIGHTING.get(relative) if scene else None)
-        changes.pending.extend(f"{relative}: {issue}" for issue in issues)
+        updated, script_issues = convert_light_scripts(updated, scene.get("light_scripts", {}))
+        changes.pending.extend(f"{relative}: {issue}" for issue in issues + script_issues)
         results[relative] = dict(source=scene.get("components", []), target_count=count,
                                  issues=issues, camera_identities=identities)
         if not issues:
@@ -733,41 +735,15 @@ def _remaining_material_issues(paths: list[Path]) -> list[dict[str, Any]]:
     return issues
 
 
-def _neutralize_exposure_adjustment(text: str) -> str:
-    """Disable HDRP EV100 values carried over into URP Color Adjustments.
-
-    URP 10.5 has no direct HDRP fixed-exposure equivalent. Its postExposure
-    value is scene-specific, so the serialized HDRP exposure is kept as
-    provenance while the URP parameter starts at a neutral value until visual
-    calibration sets it for a scene.
-    """
-    neutral_block = "  postExposure:\n    m_OverrideState: 0\n    m_Value: 0\n"
-    if re.search(r"(?m)^  postExposure:\s*$", text):
-        return re.sub(
-            r"(?ms)^  postExposure:\n.*?(?=^  [A-Za-z_][A-Za-z_0-9]*:|\Z)",
-            neutral_block,
-            text,
-            count=1,
-        )
-    return re.sub(
-        r"(?m)^(  m_AdvancedMode:.*)$",
-        rf"\1\n{neutral_block.rstrip()}",
-        text,
-        count=1,
-    )
-
-
 def migrate_volume_overrides(assets_dir: Path, changes) -> dict[str, Any]:
     """Convert compatible HDRP post-processing profile assets to URP overrides."""
     mono_dir = assets_dir / "MonoBehaviour"
     migrated: list[dict[str, Any]] = []
-    unsupported_exposure_modes: list[dict[str, str]] = []
-    exposure_manual_calibration: list[dict[str, Any]] = []
+    exposure_review: list[dict[str, Any]] = []
     if not mono_dir.is_dir():
         return {
             "converted_volume_overrides": migrated,
-            "unsupported_exposure_modes": unsupported_exposure_modes,
-            "exposure_manual_calibration": exposure_manual_calibration,
+            "exposure_review": exposure_review,
         }
 
     for path in sorted(mono_dir.glob("*.asset")):
@@ -796,34 +772,11 @@ def migrate_volume_overrides(assets_dir: Path, changes) -> dict[str, Any]:
         details: dict[str, Any] = {"asset": str(path.relative_to(assets_dir)), "name": component_name}
 
         if source_guid == HDRP_EXPOSURE_SCRIPT_GUID or previously_migrated_exposure:
-            mode_match = re.search(r"(?ms)^  mode:\s*\n^\s*m_OverrideState:.*?^\s*m_Value:\s*(-?\d+)", text)
-            # HDRP modes use EV100 and physical camera/light assumptions. URP
-            # 10.5's Color Adjustments cannot reproduce those semantics with a
-            # direct numeric transfer, so keep the value for provenance and
-            # neutralize postExposure until the scene is visually calibrated.
-            exposure_mode = int(mode_match.group(1)) if mode_match else None
-            if source_guid == HDRP_EXPOSURE_SCRIPT_GUID and exposure_mode != 0:
-                unsupported_exposure_modes.append({"asset": str(path.relative_to(assets_dir)), "mode": str(exposure_mode)})
-            fixed_match = re.search(r"(?ms)^  fixedExposure:\s*\n^\s*m_OverrideState:\s*(\d+)\s*\n^\s*m_Value:\s*(-?[0-9.]+)", text)
-            compensation_match = re.search(r"(?ms)^  compensation:\s*\n^\s*m_OverrideState:\s*(\d+)\s*\n^\s*m_Value:\s*(-?[0-9.]+)", text)
-            details["source_fixed_exposure_ev100"] = float(fixed_match.group(2)) if fixed_match else None
-            details["source_fixed_exposure_override"] = bool(fixed_match and fixed_match.group(1) == "1")
-            details["source_compensation_ev"] = float(compensation_match.group(2)) if compensation_match else None
-            details["urp_post_exposure_ev"] = 0.0
-            details["manual_scene_calibration_required"] = True
-            details["exposure_mapping"] = "neutralized_no_direct_urp_10_5_equivalent"
-            new_text = _neutralize_exposure_adjustment(new_text)
-            exposure_manual_calibration.append(
-                {
-                    "asset": str(path.relative_to(assets_dir)),
-                    "name": component_name,
-                    "source_mode": exposure_mode,
-                    "source_fixed_exposure_ev100": details["source_fixed_exposure_ev100"],
-                    "source_compensation_ev": details["source_compensation_ev"],
-                    "urp_post_exposure_ev": 0.0,
-                    "reason": "URP 10.5 has no direct HDRP exposure equivalent; calibrate against the scene reference.",
-                }
-            )
+            new_text, value, issue = convert_exposure_volume(new_text)
+            details["urp_post_exposure_ev"] = value
+            details["exposure_mapping"] = "adr_0004_reference_exposure"
+            if issue:
+                exposure_review.append({"asset": details["asset"], "name": component_name, "reason": issue})
 
         elif source_guid == HDRP_TONEMAPPING_SCRIPT_GUID:
             mode_match = re.search(r"(?ms)^  mode:\s*\n^\s*m_OverrideState:\s*(\d+)\s*\n^\s*m_Value:\s*(-?\d+)", text)
@@ -846,8 +799,7 @@ def migrate_volume_overrides(assets_dir: Path, changes) -> dict[str, Any]:
 
     return {
         "converted_volume_overrides": migrated,
-        "unsupported_exposure_modes": unsupported_exposure_modes,
-        "exposure_manual_calibration": exposure_manual_calibration,
+        "exposure_review": exposure_review,
     }
 
 

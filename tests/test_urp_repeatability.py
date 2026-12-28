@@ -228,7 +228,7 @@ class TestVisualRules(unittest.TestCase):
         yaml = '%YAML 1.1\n--- !u!108 &4\nLight:\n  m_GameObject: {fileID: 1}\n  m_Intensity: 999\n'
         fixed, issues, _ = convert_cameras(yaml, {}, {'1': '46000'}, settings)
         self.assertEqual(issues, [])
-        self.assertIn('m_Intensity: 3\n', fixed)
+        self.assertIn('m_Intensity: 5.95795\n', fixed)
         self.assertEqual(fixed, convert_cameras(fixed, {}, {'1': '46000'}, settings)[0])
 
     def test_urp_environment_bindings_and_binary_exclusion(self):

@@ -38,6 +38,7 @@ from urp_reachability import HIGH_PRIORITY_SCENES, serialized_scene_reachability
 from audit_urp_eye_gloss import audit as audit_eye_gloss
 from audit_urp_menu_vegetation import audit as audit_menu_vegetation
 import urp_reference
+from urp_exposure import convert_exposure_volume
 from urp_texture_bindings import source_shader_asset
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -373,16 +374,15 @@ def scan_volume_profiles(project_dir: Path) -> dict:
 
 
 def audit_exposure_migration(assets_dir: Path) -> dict:
-    """Ensure migrated HDRP exposure values do not drive URP postExposure blindly."""
+    """Ensure every migrated HDRP exposure volume holds the ADR 0004 postExposure."""
     mono_dir = assets_dir / "MonoBehaviour"
     migrated: list[dict] = []
-    non_neutral: list[dict] = []
+    off_reference: list[dict] = []
     if not mono_dir.is_dir():
         return {
             "migrated_hdrp_exposure_count": 0,
-            "manual_calibration_required_count": 0,
-            "non_neutral_exposure_count": 0,
-            "non_neutral_exposure_assets": [],
+            "off_reference_exposure_count": 0,
+            "off_reference_exposure_assets": [],
         }
 
     for path in rg_files(mono_dir, "*.asset"):
@@ -409,17 +409,16 @@ def audit_exposure_migration(assets_dir: Path) -> dict:
             "asset": str(path.relative_to(assets_dir)),
             "post_exposure_override_active": active,
             "post_exposure_ev": value,
-            "manual_calibration_required": True,
+            "expected_post_exposure_ev": convert_exposure_volume(text)[1],
         }
         migrated.append(record)
-        if active and value is not None and abs(value) > 1e-4:
-            non_neutral.append(record)
+        if convert_exposure_volume(text)[0] != text:
+            off_reference.append(record)
 
     return {
         "migrated_hdrp_exposure_count": len(migrated),
-        "manual_calibration_required_count": len(migrated),
-        "non_neutral_exposure_count": len(non_neutral),
-        "non_neutral_exposure_assets": non_neutral,
+        "off_reference_exposure_count": len(off_reference),
+        "off_reference_exposure_assets": off_reference,
     }
 
 
@@ -1188,7 +1187,7 @@ def main() -> int:
         len(volume_profiles["missing_profiles"])
         + len(volume_profiles["missing_components"])
         + unsupported_volume_blockers
-        + exposure_audit["non_neutral_exposure_count"]
+        + exposure_audit["off_reference_exposure_count"]
     )
     coverage_blockers = len(coverage["missing_scene_names"])
     total_blockers = (
@@ -1270,7 +1269,7 @@ def main() -> int:
     print(
         f"[audit_urp_migration] cs={len(cs_hits)} yaml={len(yaml_hits)} mat={len(mat_hits)} "
         f"volumes={len(volume_profiles['unsupported_hdrp_components'])} "
-        f"non_neutral_exposure={exposure_audit['non_neutral_exposure_count']} "
+        f"off_reference_exposure={exposure_audit['off_reference_exposure_count']} "
         f"unbound_textures={len(unbound_materials)} renderer_ok={renderer.get('passed')} "
         f"tmp_materials={len(tmp_material_issues)} tmp_atlases={len(tmp_atlas_issues)} "
         f"eye_gloss={len(eye_gloss_issues)} "

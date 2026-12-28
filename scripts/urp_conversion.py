@@ -2,27 +2,20 @@
 import json
 import re
 from pathlib import Path
+from urp_exposure import light_intensity
 from urp_reference import GUID, MASK, OWNER, SCRIPT
 from urp_camera_masks import URP_CAMERA_DATA_GUID
 
 # Version 2 added source-graph-scoped texture semantics for collectible and
 # premultiplied-particle graphs. Version 3 binds the Tree graph's Color input
 # only when its source texture is the migrated URP/Lit base map.
-RULE_VERSION = 3
+# Version 4 converts lights, light scripts and exposure volumes per ADR 0004.
+RULE_VERSION = 4
 HD_CAMERA = '23c1ce4fb46143f46bc5cb5224c934f6'
 LIT = '933532a4fcc9baf4fa0491de14d08ed7'
 
 
 LIGHTING = json.loads(Path(__file__).with_name('urp_lighting.json').read_text())
-
-
-def light_target(source, settings):
-    # Reproduces the existing Linux staging values; scene approval is separate.
-    value = float(source)
-    if value < settings['keep_below']:
-        return source
-    mapped = max(settings['minimum'], min(settings['maximum'], value * settings['scale']))
-    return format(round(mapped, 2), 'g')
 
 
 def convert_cameras(text, expected, lights=None, settings=None):
@@ -41,7 +34,7 @@ def convert_cameras(text, expected, lights=None, settings=None):
             owner = OWNER.search(doc)
             if owner and owner[1] in lights:
                 key = owner[1]
-                target = light_target(lights[key], settings)
+                target = light_intensity(lights[key])
                 updated, count = re.subn(r"(?m)^  m_Intensity: .*?$", "  m_Intensity: " + target, doc)
                 if count != 1 or key in seen_lights:
                     issues.append(f"ambiguous Light {key}")

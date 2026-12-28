@@ -1,170 +1,86 @@
 {
   "Scenes/Game/Bootstrap.unity": {
     "light_count": 1,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Cutscenes/Cut_scene_reunion.unity": {
     "light_count": 7,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Flying_Journey/Flying_1_Master.unity": {
     "light_count": 13,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Flying_Journey/Flying_2_Master.unity": {
     "light_count": 92,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Flying_Journey/Flying_3_Master.unity": {
     "light_count": 152,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Goldy_Journey/Gold_1_Master.unity": {
     "light_count": 14,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Goldy_Journey/Gold_2_Master.unity": {
     "light_count": 17,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Goldy_Journey/Gold_3_Master.unity": {
     "light_count": 13,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Piranha_Journey/Piranha_1_Master.unity": {
     "light_count": 14,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Piranha_Journey/Piranha_2_Master.unity": {
     "light_count": 98,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Piranha_Journey/Piranha_3_Master.unity": {
     "light_count": 217,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Puffer_Journey/Puffer_1_Master.unity": {
     "light_count": 17,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Puffer_Journey/Puffer_2_Master.unity": {
     "light_count": 1,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Puffer_Journey/Puffer_3_Master.unity": {
     "light_count": 336,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Special/Aquarium_Master.unity": {
     "light_count": 389,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Special/GameIntro.unity": {
     "light_count": 21,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Levels/Special/SpaceShuttle_Master.unity": {
     "light_count": 152,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/LoadingScreens/DefaultLoadingScreen.unity": {
     "light_count": 0,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Menus/MainMenuEnvironment.unity": {
     "light_count": 1,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Menus/MapScene.unity": {
     "light_count": 0,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   },
   "Scenes/Game/Menus/UIPanels.unity": {
     "light_count": 0,
-    "scale": 0.0001,
-    "minimum": 0.5,
-    "maximum": 3.0,
-    "keep_below": 10,
     "review": "pending"
   }
 }

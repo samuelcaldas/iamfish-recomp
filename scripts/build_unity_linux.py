@@ -889,8 +889,8 @@ def run_urp_migration_prebuild(resolved_project: Path) -> dict[str, Any]:
         "volume_overrides_converted": len(
             report.get("volume_overrides", {}).get("converted_volume_overrides", [])
         ),
-        "unsupported_exposure_modes": report.get("volume_overrides", {}).get(
-            "unsupported_exposure_modes", []
+        "exposure_review": report.get("volume_overrides", {}).get(
+            "exposure_review", []
         ),
         "urp_material_upgrader_state": report.get("urp_material_upgrader_state"),
     }
