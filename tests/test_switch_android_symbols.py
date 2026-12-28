@@ -60,10 +60,25 @@ class ExportParsingTest(unittest.TestCase):
                          [("ALooper_wake", "stub"), ("ASensor_getName", "stub")])
 
     def test_comments_are_not_counted(self):
-        text = '/* {"fake", x} */\n// {"also_fake", y}\n{"real", z}'
+        text = '/* {"fake", (const void *)x} */\n// {"also_fake", (const void *)y}\n{"real", (const void *)z}'
         names = [e.name for e in parse_source(text, "a.c")]
         self.assertEqual(names, ["real"])
         self.assertNotIn("fake", strip_comments(text))
+
+    def test_served_java_members_are_not_exports(self):
+        text = '{"getFilesDir", "()Ljava/io/File;", 0, get_files_dir},'
+        self.assertEqual(parse_source(text, "served.c"), [])
+
+    def test_stub_err_macro_is_a_stub(self):
+        entries = parse_source("ANDROID_STUB_ERR(socket)\n", "stubs.def")
+        self.assertEqual([(e.name, e.kind) for e in entries], [("socket", "stub")])
+
+    def test_inc_tables_are_scanned_when_suffix_is_listed(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "android_exports_libc.inc").write_text('{"strlen", (const void *)strlen},\n', encoding="utf-8")
+            entries = audit_symbols.scan_tree(Path(tmp), (".inc",))
+            self.assertEqual([e.name for e in entries], ["strlen"])
 
     def test_macro_template_entries_are_not_counted(self):
         entries = parse_source('#define ANDROID_STUB(name) {#name, stub_##name},', "a.h")

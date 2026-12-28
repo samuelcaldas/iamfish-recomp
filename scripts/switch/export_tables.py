@@ -2,8 +2,9 @@
 """Read the symbol names that the Switch modules export, without compiling them.
 
 Two conventions are recognised in the C sources:
-  - implemented: a literal initializer {"symbol", address} inside a table
-  - stub:        ANDROID_STUB(symbol) in a *.def list under switch/source/android
+  - implemented: a table initializer {"symbol", (const void *)address}; the cast is required,
+                 so served Java names such as {"getFilesDir", "()..."} are not counted
+  - stub:        ANDROID_STUB(symbol) or ANDROID_STUB_ERR(symbol) in a *.def list
 
 Comments are stripped first, so names in documentation are not counted.
 """
@@ -14,8 +15,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-LITERAL_ENTRY = re.compile(r'\{\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*,')
-STUB_ENTRY = re.compile(r"^\s*ANDROID_STUB\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)", re.MULTILINE)
+LITERAL_ENTRY = re.compile(r'\{\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*,\s*\(const void \*\)')
+STUB_ENTRY = re.compile(r"^\s*ANDROID_STUB(?:_ERR)?\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)", re.MULTILINE)
 COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
 
 

@@ -18,7 +18,7 @@ missing, 1 when a symbol is missing, 2 on bad input.
 
 Status per imported symbol:
   implemented   found in a table as a real function or object
-  stub          found as ANDROID_STUB (logs its first call, returns 0)
+  stub          found as ANDROID_STUB (returns 0) or ANDROID_STUB_ERR (returns -1)
   owned_by_game EGL, GLES or OpenSLES while the game table is empty
   missing       not exported and not owned by game (fails the gate)
 """
@@ -41,7 +41,7 @@ from android_imports import LibraryImports, owner_of, read_library  # noqa: E402
 from export_tables import ExportEntry, index_entries, scan_tree  # noqa: E402
 
 LIBRARIES = ("libunity.so", "libmain.so")
-ANDROID_SUFFIXES = (".c", ".h", ".def")
+ANDROID_SUFFIXES = (".c", ".h", ".def", ".inc")
 GAME_SUFFIXES = (".c", ".h")
 DEFAULT_VARIANTS = "Release,Development"
 DEFAULT_OUT = ROOT / "generated" / "switch-android-symbol-audit.json"
