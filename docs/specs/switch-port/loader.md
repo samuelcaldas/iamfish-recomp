@@ -35,7 +35,7 @@ Read in place from the local editor, never copied. Numbers from `scripts/switch/
 - `libmain.so` is Unity's `NativeLoader` for Java: its `JNI_OnLoad` registers the `com/unity3d/player/NativeLoader` natives, and `load()` calls `dlopen` and `JNI_OnLoad` on `libunity.so` and `libil2cpp.so`. The Switch loader does that job itself, so `libmain.so` is not loaded. `JNI_OnLoad` is exported by both `libunity.so` and `libmain.so`, so lookup is per library.
 
 ## Thread block
-- Libraries read `TPIDR_EL0`, not `TPIDRRO_EL0`. libnx keeps its IPC buffer and thread variables behind `TPIDRRO_EL0`, so the loader leaves that register alone and sets `TPIDR_EL0` to its own block.
+- Libraries read `TPIDR_EL0`, not `TPIDRRO_EL0` (verified: the `mrs` survey above has no `TPIDRRO_EL0`). libnx's `__aarch64_read_tp` reads `TPIDRRO_EL0` (verified by disassembling `libnx.a`), and so do its IPC buffer and thread variables. The loader leaves that register alone and sets `TPIDR_EL0` to its own block.
 - `iamfish_thread_attach()` ([thread_block.h](../../../switch/source/loader/thread_block.h)) allocates 512 bytes, places the pointer at offset 256 (room for negative slots), writes the pointer into slot 0 and the process-wide guard into offset `0x28`. It is idempotent and `iamfish_thread_detach()` frees the block.
 - Every thread that runs library code must call attach first. The Android layer's pthread wrapper does this. The main thread is attached in `main.c`.
 
