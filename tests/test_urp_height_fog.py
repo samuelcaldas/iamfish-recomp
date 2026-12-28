@@ -157,7 +157,7 @@ class FogInstallerTests(unittest.TestCase):
 
     def test_sky_runs_on_every_graphics_api_and_sun_is_filtered(self):
         source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
-        self.assertLess(source.index('UpdateSky(ref data);'), source.index('GraphicsDeviceType.Vulkan'))
+        self.assertLess(source.index('UpdateSky(ref data);'), source.index('!SupportsEnvironmentPass('))
         self.assertIn('IamFishSkyModel.SunTransmittance', source)
         self.assertEqual(source.count('return ReferenceExposure * Intensity('), 2)
 

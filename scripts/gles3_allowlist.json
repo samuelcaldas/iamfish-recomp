@@ -8,12 +8,6 @@
       "plan": "docs/specs/hdrp-urp-visual-remediation/gles3-readiness.md#terrain-lit"
     },
     {
-      "rule": "sky_fog_pass_vulkan_only",
-      "family": "csharp",
-      "reason": "The sky and height-fog full-screen pass is skipped on every API except Vulkan, so GLES3 has no sky or fog pass.",
-      "plan": "docs/specs/hdrp-urp-visual-remediation/gles3-readiness.md#sky-and-fog-pass"
-    },
-    {
       "rule": "compute_api",
       "family": "csharp",
       "reason": "23 files reference ComputeShader, ComputeBuffer or GraphicsBuffer with no supportsComputeShaders check. Each must be shown off the GLES3 path or gated.",

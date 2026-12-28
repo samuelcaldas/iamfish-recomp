@@ -126,7 +126,7 @@ class UnlitExposureTest(unittest.TestCase):
 
     def test_globals_are_set_before_the_vulkan_only_exit(self):
         source = self.FEATURE.read_text()
-        self.assertLess(source.index('renderer.EnqueuePass(lighting);'), source.index('GraphicsDeviceType.Vulkan ||'))
+        self.assertLess(source.index('renderer.EnqueuePass(lighting);'), source.index('!SupportsEnvironmentPass('))
         self.assertIn('"_IamFishUnlitScale"', source)
 
     def test_billboard_cancels_post_exposure_and_keeps_every_authored_fade(self):
