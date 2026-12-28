@@ -70,7 +70,7 @@ def main():
     project = storage.check(storage.ROOT / 'cache/shader-check')
     expected = prepare(project)
     log = LOGS / 'shader_compile.log'
-    command = storage.local_prefix(project, project, LOGS, args.license_file) + [
+    command = storage.local_prefix(project, project, LOGS, args.license_file, temp='shader-check') + [
         '/opt/unity/Editor/Unity', '-batchmode', '-nographics', '-quit', '-projectPath', '/work/unity_project',
         '-executeMethod', 'ShaderCompileGate.Run', '-logFile', '/src/generated/logs/shader_compile.log']
     status = subprocess.run(command, timeout=args.timeout, check=False).returncode

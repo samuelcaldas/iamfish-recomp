@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 from urp_exposure import light_intensity
-from urp_opaque import OPAQUE_FAMILIES
+from urp_opaque import OPAQUE_FAMILIES, UNLIT_FAMILIES
 from urp_reference import GUID, MASK, OWNER, SCRIPT
 from urp_camera_masks import URP_CAMERA_DATA_GUID
 
@@ -150,14 +150,52 @@ SHADERS = {'Standard': '9849da350bd44eb39477174c5328dca4',
            'Cutout': '9849da350bd44eb39477174c5328dcaa',
            'Skin': '9849da350bd44eb39477174c5328dcab',
            'Billboard': '9849da350bd44eb39477174c5328dcac',
-           'Vegetation': '9849da350bd44eb39477174c5328dcad'}
+           'Vegetation': '9849da350bd44eb39477174c5328dcad',
+           'Glass': '9849da350bd44eb39477174c5328dcae',
+           'MaskedTranslucent': '9849da350bd44eb39477174c5328dcaf',
+           'Conveyor': '9849da350bd44eb39477174c5328dcb0',
+           'Cushion': '9849da350bd44eb39477174c5328dcb1',
+           'Gradient': '9849da350bd44eb39477174c5328dcb2',
+           'Painted': '9849da350bd44eb39477174c5328dcb3',
+           'UvMask': '9849da350bd44eb39477174c5328dcb4',
+           'Tree': '9849da350bd44eb39477174c5328dcb5',
+           'ParticleSoft': '9849da350bd44eb39477174c5328dcb6',
+           'ParticleFoam': '9849da350bd44eb39477174c5328dcb7',
+           'ParticleSpark': '9849da350bd44eb39477174c5328dcb8',
+           'ParticleBubble': '9849da350bd44eb39477174c5328dcb9',
+           'Plastic': '9849da350bd44eb39477174c5328dcba',
+           'ParticleUnlit': '9849da350bd44eb39477174c5328dcbb',
+           'Unlit': '9849da350bd44eb39477174c5328dcbc',
+           'Twinkle': '9849da350bd44eb39477174c5328dcbd'}
+# Source shader files that map to one family whatever the material says.
+FAMILY_SOURCES = {
+    'Shader Graphs_pbr_standard_transparent': 'Glass',
+    'IamFish_Masked_pbr_standard_masked_translucents': 'MaskedTranslucent',
+    'Shader Graphs_pbr_standard_conveyor_belt_preview': 'Conveyor',
+    'Shader Graphs_pbr_standard_cushion': 'Cushion',
+    'Shader Graphs_pbr_gradient_remap': 'Gradient',
+    'Shader Graphs_bridge_pbr_standard_lerp_bc': 'Painted',
+    'Shader Graphs_bridge_pbr_standard_lerp_bc_opacity': 'Painted',
+    'Shader Graphs_ss2_uv_mask': 'UvMask',
+    'Shader Graphs_Tree': 'Tree',
+    'IamFish_Converted_pbr_standard with stencil': 'Standard',
+    'Shader Graphs_ParticleLit': 'ParticleSoft',
+    'Shader Graphs_ParticleLitSoft': 'ParticleSoft',
+    'IamFish_vfx_ParticleLitTranslucent': 'ParticleFoam',
+    'IamFish_VFX_vfx_premultiplied_particle': 'ParticleSpark',
+    'IamFish_VFX_vfx_premultiplied_bubble': 'ParticleBubble',
+    'IamFish_Transparent_Simple-Lit-TransparentFX': 'Plastic',
+    'Shader Graphs_ParticleUnlitSoft': 'ParticleUnlit',
+    'HDRP_Unlit': 'Unlit',
+    'Shader Graphs_fx_twinkle_lights_01': 'Twinkle'}
 SOURCE = Path(__file__).parent / 'urp_shaders'
 
 
 def shader_source(name):
     """Return the text of one installed family, generated or handwritten."""
-    if name in OPAQUE_FAMILIES:
-        return OPAQUE_FAMILIES[name]()
+    generators = {**OPAQUE_FAMILIES, **UNLIT_FAMILIES}
+    if name in generators:
+        return generators[name]()
     return (SOURCE / f'{name}.shader').read_text()
 
 
@@ -196,6 +234,9 @@ def shader_for(relative, source, reference):
         return SHADERS['Standard']
     if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_WaterGraph.shader.meta':
         return SHADERS['Water']
+    family = FAMILY_SOURCES.get(source_path.split('/')[-1].replace('.shader.meta', ''))
+    if family:
+        return SHADERS[family]
     if source_path.endswith('unlit-billboard.shader.meta'):
         return SHADERS['Billboard']
     if 'Instanced Indirect_Lit Translucent' in source_path:

@@ -25,10 +25,11 @@ STANDALONE = 'Texture2D_de65cdccc62040f28bf1363eefaf12cd'
 OPACITY, ALPHA = 'Texture2D_EE867E53', 'Texture2D_B5D032B4'
 EDGE_WIDTH, EDGE_COLOUR = 'Vector1_5539ca0c36964186bbff7332efd87b79', 'Color_a7ac5dc1aa5a4414bce65266f7897e7d'
 
-HDR_COLOURS = ('_emissiveColour', EDGE_COLOUR)
+CUBE = 'Cubemap_'
+HDR_COLOURS = ('_emissiveColour', '_EmissionColor', EDGE_COLOUR)
 
 PIVOTS = tuple(f'_LodShrinkPivotOffset{index}' for index in range(3))
-RAW_VECTORS = (*PIVOTS, '_Transmittance')
+RAW_VECTORS = (*PIVOTS, '_Transmittance', '_uvTilingOffset', 'Distortion_UVXY')
 
 
 def property_kind(name):
@@ -38,27 +39,28 @@ def property_kind(name):
     """
     if name in HDR_COLOURS:
         return '[HDR] ', 'Color'
-    return '', 'Vector' if name.endswith('UVs') or name in RAW_VECTORS else 'Color'
+    return '', 'Vector' if name.endswith('UVs') or name.startswith(('Vector2_', 'Vector4_')) or name in RAW_VECTORS else 'Color'
 
 
 def read(name):
     return (SOURCE / f'{name}.hlsl').read_text()
 
 
-def opaque_shader(family, samplers, textures, vectors, floats, surface, functions='', vertex='', clip='', transmission=False):
+def opaque_shader(family, samplers, textures, vectors, floats, surface, functions='', vertex='', clip='',
+                  transmission=False, defines='', template='Opaque', soft=''):
     """Expand the template. Every scalar property lands in the shared material buffer."""
-    properties = [f'{key} ("{key}", 2D) = "{value}" {{}}' for key, value in textures.items()]
+    properties = [f'{key} ("{key}", {"Cube" if key.startswith(CUBE) else "2D"}) = "{value}" {{}}' for key, value in textures.items()]
     for key, value in vectors.items():
         attribute, kind = property_kind(key)
         properties.append(f'{attribute}{key} ("{key}", {kind}) = {value}')
     properties += [f'{key} ("{key}", Float) = {value}' for key, value in floats.items()]
     sections = {
-        'PROPERTIES': '\n'.join(properties),
-        'TEXTURES': '\n'.join([f'TEXTURE2D({key});' for key in textures] + [f'SAMPLER(sampler{key});' for key in samplers]),
+        'DEFINES': defines, 'SOFT': soft, 'PROPERTIES': '\n'.join(properties),
+        'TEXTURES': '\n'.join([f'TEXTURE{"CUBE" if key.startswith(CUBE) else "2D"}({key});' for key in textures] + [f'SAMPLER(sampler{key});' for key in samplers]),
         'PARAMETERS': '\n'.join([f'float4 {key};' for key in vectors] + [f'float {key};' for key in floats]),
         'FUNCTIONS': functions + (read('transmission') if transmission else ''),
         'TRANSMISSION': TRANSMITTED if transmission else '', 'VERTEX': vertex, 'CLIP': clip, 'SURFACE': surface}
-    shader = (SOURCE / 'Opaque.shader.in').read_text().replace('FAMILY', family, 1)
+    shader = (SOURCE / f'{template}.shader.in').read_text().replace('FAMILY', family, 1)
     for key, text in sections.items():
         shader = shader.replace(f'// {key}\n', text.rstrip('\n') + '\n', 1)
     return shader.replace('REFERENCE_EXPOSURE', format(EXPOSURE, '.8g'))
@@ -193,6 +195,185 @@ def layered_shader():
                          ''.join(body) + read('layer_noise'), functions=read('layer_weight'))
 
 
+OBJECT_UV = 'ObjectUV(uv0, _UVs, float2(_enableAutoUVOffsetU, _enableAutoUVOffsetV), _autoUVOffsetSpeed, objectOffset)'
+TINTED_BASE = 'half3 base = SAMPLE_TEXTURE2D(_baseColour, sampler_baseColour, uv).rgb;\n'
+FIXED_EV_FLOATS = {key: value for key, value in STANDARD_FLOATS.items() if key != '_emissiveColourIntensity'}
+
+
+def related_surface(base=TINTED_BASE, sampler='_baseColour', emission_ev='_emissiveColourIntensity'):
+    """The pbr_standard surface with another base colour, sampler or emission control."""
+    text = read('standard').replace(TINTED_BASE, base) + read('standard_emission').replace('ENERGY', 'packed.a')
+    return text.replace('sampler_baseColour,', f'sampler{sampler},').replace('_emissiveColourIntensity', emission_ev)
+
+
+def glass_shader():
+    return opaque_shader(
+        'Glass', ['_baseColour', 'Cubemap_4E94A0C2'], {**STANDARD_TEXTURES, 'Cubemap_4E94A0C2': 'black'},
+        STANDARD_VECTORS, {**STANDARD_FLOATS, 'Vector1_722C94D3': 1, 'Vector1_837A553C': 1},
+        related_surface() + read('glass'), defines='#define _ALPHAPREMULTIPLY_ON 1')
+
+
+def masked_translucent_shader():
+    return opaque_shader(
+        'MaskedTranslucent', ['_baseColour'], STANDARD_TEXTURES, STANDARD_VECTORS,
+        {**STANDARD_FLOATS, '_ThicknessBoost': 0}, related_surface() + read('masked_translucent'), transmission=True)
+
+
+def conveyor_shader():
+    """The one relative whose texture does move: _UVs.w is its speed, not an offset."""
+    surface = related_surface(emission_ev='0').replace('ObjectUV(i.uv.xy, _UVs,', 'ObjectUV(i.uv.xy, _UVs * float4(1,1,1,_Time.y),')
+    return opaque_shader('Conveyor', ['_baseColour'], STANDARD_TEXTURES, STANDARD_VECTORS, FIXED_EV_FLOATS, surface)
+
+
+def cushion_shader():
+    return opaque_shader(
+        'Cushion', ['_baseColour'], STANDARD_TEXTURES, STANDARD_VECTORS, {**FIXED_EV_FLOATS, '_MaskHardness': 0.1},
+        related_surface(emission_ev='0'), functions='float3 _MaskObjectPosition;\nfloat _MaskRadius;\n',
+        vertex=read('cushion_vertex'))
+
+
+def gradient_shader():
+    textures = {key: value for key, value in STANDARD_TEXTURES.items() if key != '_baseColour'}
+    intensity = '_emissiveColourIntensity_1'
+    return opaque_shader(
+        'Gradient', ['_gradientDriveMap', '_gradientMap'],
+        {'_gradientMap': 'white', '_gradientDriveMap': 'white', **textures}, STANDARD_VECTORS,
+        {**FIXED_EV_FLOATS, intensity: 1}, related_surface(read('gradient_base'), '_gradientDriveMap', intensity))
+
+
+DUST_COLOUR = '_SampleTexture2D_b598b4f192874f83ad997c8ccc70a363_Texture_1'
+DUST_MASK = '_SampleTexture2D_9d55f6094a760a8992799ea369f42019_Texture_1'
+FENCE_MASK = 'Texture2D_BB9DA802'
+
+
+def painted_shader():
+    """bridge_pbr_standard_lerp_bc and its opacity copy. Their tints were never exposed and stay zero."""
+    vectors = {'_UVs': NEUTRAL_UV, '_emissiveColour': ZERO, '_baseColourA': '(1,0,0,0)', '_baseColourB': '(0,0,1,0)',
+               'Vector4_21837265': NEUTRAL_UV, 'Vector4_19E12CA5': NEUTRAL_UV, 'Color_DFA3E27': '(0.9056604,0.868969,0.764685,0)'}
+    base = read('painted_base').replace('DUST_MASK', DUST_MASK).replace('DUST_COLOUR', DUST_COLOUR)
+    surface = related_surface(base, emission_ev='0').replace('_tintR, _tintG, _tintB, 0)', '0, 0, 0, 0)')
+    return opaque_shader(
+        'Painted', ['_baseColour', FENCE_MASK], {**STANDARD_TEXTURES, DUST_COLOUR: 'white', DUST_MASK: 'white', FENCE_MASK: 'white'},
+        vectors, {**FIXED_EV_FLOATS, 'Boolean_D132D61F': 1}, surface,
+        clip=f'if (_AlphaClip != 0) clip(SAMPLE_TEXTURE2D({FENCE_MASK}, sampler{FENCE_MASK}, {OBJECT_UV}).r - 0.5);')
+
+
+def uv_mask_shader():
+    """ss2_uv_mask: the U coordinate selects one of ten colour bands, each 0.1 wide."""
+    vectors, floats, bands = {'_uvTilingOffset': NEUTRAL_UV}, {}, []
+    for number in range(1, 11):
+        key = f'{number:02d}'
+        vectors.update({f'_uvMaskBaseColour{key}': '(1,0,0,1)', f'_uvMaskEmission{key}': '(1,0,0,0)'})
+        floats.update({f'_uvMaskMetallic{key}': 0, f'_uvMaskGloss{key}': 0.5, f'_emissionIntensity{key}': 0})
+        bands.append(f'if (band > {(number - 1) / 10} && band <= {number / 10}) {{ bandColour = _uvMaskBaseColour{key}.rgb; '
+                     f'bandMetal = _uvMaskMetallic{key}; bandGloss = _uvMaskGloss{key}; '
+                     f'bandEmission = _uvMaskEmission{key}.rgb; bandEV = _emissionIntensity{key}; }}')
+    bands[0] = bands[0].replace('band > 0.0 && ', '')
+    return opaque_shader(
+        'UvMask', ['_normalMap'], {'_normalMap': 'bump', '_occlusionMap': 'white'}, vectors,
+        {**floats, '_useUV1Masking': 0, '_useUV01Textures': 0, '_normalMapStrength': 1, '_occlusionMapIntensity': 1},
+        read('uv_mask').replace('BANDS', '\n'.join(bands)))
+
+
+LEAF = 'Texture2D_8ED1370B'
+
+
+def tree_shader():
+    """Leaf cards that open towards the camera. Effect blend, size, inflate, wind, smoothness."""
+    floats = {'Vector1_102A1ADD': 0, 'Vector1_218FDD52': 1, 'Vector1_8501F0B2': 0, 'Vector1_2989D983': 0.5,
+              'Vector1_F388E3F5': 2, 'Vector1_2CC84FF4': 1, 'Vector1_9A366E79': 0.2, 'Vector1_C26EBDFE': 0,
+              'Vector1_9AA82EBD': 0}
+    return opaque_shader(
+        'Tree', [LEAF], {LEAF: 'white'},
+        {'Color_12311D30': WHITE, 'Color_D2DF4BAA': WHITE, '_Transmittance': ZERO}, floats, read('tree_surface'),
+        functions=read('tree'), vertex=read('tree_vertex'),
+        clip=f'if (_AlphaClip != 0) clip(SAMPLE_TEXTURE2D({LEAF}, sampler{LEAF}, uv0).a - 0.5);', transmission=True)
+
+
+PREMULTIPLY = '#define _ALPHAPREMULTIPLY_ON 1'
+DEPTH_INCLUDE = '#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"\n'
+PARTICLE = 'Texture2D_23DD87FD'
+SOFT_NORMAL, THICK_NORMAL = 'Texture2D_8c89fa07fcc44fdaa6658986762b4935', 'Texture2D_d18467aa3d874d62a00993745488d6b0'
+GLINT = '_sgvfxsparkle_1f6bdae3d7ed808db5a811fd0fb4c346_Texture2D7EEC065E_2039622641'
+
+
+def lit_particle(family, normal_map, normal, smoothness, fade, power, floats):
+    surface = read('particle_lit')
+    for key, value in {'SMOOTHNESS': smoothness, 'NORMAL': normal, 'ALPHA_POWER': power, 'FADE': fade}.items():
+        surface = surface.replace(key, value)
+    return opaque_shader(family, [PARTICLE], {PARTICLE: 'white', normal_map: 'bump'}, {fade: '(0,1,0,0)'}, floats, surface,
+                         functions=DEPTH_INCLUDE + read('soft'), defines=PREMULTIPLY)
+
+
+def soft_particle_shader():
+    """ParticleLit and ParticleLitSoft. The graph reads its normal map without unpacking it."""
+    smoothness = 'Vector1_316be17271c946c38ac9ef6491602bec'
+    return lit_particle('ParticleSoft', SOFT_NORMAL, f'SAMPLE_TEXTURE2D({SOFT_NORMAL}, sampler{PARTICLE}, i.uv.xy).rgb',
+                        smoothness, 'Vector2_3782A8B8', '1', {smoothness: 0.5})
+
+
+def foam_particle_shader():
+    """ParticleLitTranslucent, used by foam. Its transmission profile is white and thick, so it is left out."""
+    smoothness, strength = 'Vector1_d5e607dfcac14c13a2c3c7f7ca64c1b3', 'Vector1_22672bf5c43c44da93a5206e9be4af7f'
+    power = 'Vector1_f4d154e511204bdd9601f0ab9d2f319b'
+    normal = f'UnpackGraphNormal(SAMPLE_TEXTURE2D({THICK_NORMAL}, sampler{PARTICLE}, i.uv.xy), {strength})'
+    return lit_particle('ParticleFoam', THICK_NORMAL, normal, smoothness, 'Vector2_1e746094eacf42ac927b27badbc09a77',
+                        power, {smoothness: 0, strength: 0, power: 1})
+
+
+def spark_particle_shader():
+    base, normal, warp = 'Texture2D_CDA70B61', 'Texture2D_D362E804', 'Texture2D_4F237303'
+    return opaque_shader(
+        'ParticleSpark', [base, warp, GLINT], {base: 'white', normal: 'bump', warp: 'bump', GLINT: 'black'},
+        {'Distortion_UVXY': ZERO},
+        {'normal_str': 1, 'Alpha_Pow': 1, 'SoftP_Dep': 2, 'SoftP_Pow': 2, 'Vector1_A983A1AE': 0.5, 'Distortion_Max': 0.2,
+         'Vector1_DE20050A': 2, 'Distortion': 0, 'Vector1_EDC68AA3': 0, 'Vector1_9B42F022': 1.6},
+        read('spark_particle').replace('GLINT', GLINT), functions=DEPTH_INCLUDE + read('soft'))
+
+
+def bubble_shader():
+    base, normal = 'Texture2D_CDA70B61', 'Texture2D_D362E804'
+    return opaque_shader(
+        'ParticleBubble', [base], {base: 'white', normal: 'bump'},
+        {'Color_E9C895DA': '(0.06259584,0,0.5,0)', 'Color_6425A3D4': '(0.5882353,1,0.8729049,0)'},
+        {'normal_str': 5, 'Vector1_ee420c5a6d8640c99e4133575e23cdc8': 3.5, 'Vector1_4044F3A0': 0.5,
+         'Vector1_8e24623c59b8402aa305956ac377c892': 0.5},
+        read('bubble'), functions=DEPTH_INCLUDE + read('soft'), defines=PREMULTIPLY)
+
+
+def plastic_shader():
+    return opaque_shader('Plastic', ['_BumpMap'], {'_BumpMap': 'bump'}, {'_BaseColor': WHITE},
+                         {'_NormalScale': 1, '_Metallic': 0, '_Smoothness': 0}, read('plastic'), defines=PREMULTIPLY)
+
+
+def unlit_particle_shader():
+    texture = 'Texture2D_8FEEBB68'
+    return opaque_shader('ParticleUnlit', [texture], {texture: 'white'}, {'Vector2_4F8D01F9': '(0,1,0,0)'}, {},
+                         read('particle_unlit'), template='Unlit', soft=read('soft'))
+
+
+def unlit_shader():
+    return opaque_shader('Unlit', ['_UnlitColorMap'], {'_UnlitColorMap': 'white'},
+                         {'_UnlitColor': WHITE, '_EmissionColor': ZERO}, {'_EmissiveExposureWeight': 1},
+                         read('unlit'), template='Unlit').replace(
+        'float4 _UnlitColor;', 'float4 _UnlitColor, _UnlitColorMap_ST;', 1)
+
+
+def twinkle_shader():
+    noise = '_SampleTexture2D_9ebad664de92492eb44a1e61abb37c68_Texture_1'
+    return opaque_shader(
+        'Twinkle', [noise], {noise: 'black'}, {'_baseColour': '(0.5,0.5,0.5,0)', '_emissiveColour': ZERO},
+        {'_emissionIntensity': 1, '_emissionIntensityMultiplierMin': 0.8, '_emissionIntensityMultiplierMax': 1,
+         '_emissionExposureWeight': 1, '_enableTwinkle': 1, '_twinkleSpeed': 0.2, '_twinkleOffsetFrequency': 2},
+        read('twinkle').replace('NOISE', noise), template='Unlit')
+
+
 OPAQUE_FAMILIES = {'Standard': standard_shader, 'Cutout': cutout_shader, 'Dissolve': dissolve_shader,
                    'Layered': layered_shader, 'Foliage': foliage_shader, 'Skin': skin_shader,
-                   'TextureLerp': texture_lerp_shader, 'Vegetation': vegetation_shader}
+                   'TextureLerp': texture_lerp_shader, 'Vegetation': vegetation_shader,
+                   'Glass': glass_shader, 'MaskedTranslucent': masked_translucent_shader, 'Conveyor': conveyor_shader,
+                   'Cushion': cushion_shader, 'Gradient': gradient_shader, 'Painted': painted_shader,
+                   'UvMask': uv_mask_shader, 'Tree': tree_shader, 'ParticleSoft': soft_particle_shader,
+                   'ParticleFoam': foam_particle_shader, 'ParticleSpark': spark_particle_shader,
+                   'ParticleBubble': bubble_shader, 'Plastic': plastic_shader}
+UNLIT_FAMILIES = {'ParticleUnlit': unlit_particle_shader, 'Unlit': unlit_shader, 'Twinkle': twinkle_shader}

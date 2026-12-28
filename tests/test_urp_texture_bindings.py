@@ -141,47 +141,27 @@ class TextureBindings(unittest.TestCase):
         self.material.write_text(self.material.read_text() + '        m_Scale: {x: 2, y: 1}\n')
         self.assertEqual(audit.scan_texture_consumers(self.assets, self.index)[0]['unverified'], ['_normalMap'])
 
-    def test_premultiplied_bubble_bindings_are_scoped_to_the_source_shader(self):
-        self.write_material(
-            'Texture2D_CDA70B61', 'Texture2D_D362E804', '_BaseMap', '_BumpMap',
-            guid=SHADER, extra=(
-                '    m_Floats:\n'
-                '      _Surface: 1\n'
-                '      _AlphaClip: 0\n'
-                '      _SrcBlend: 1\n'
-                '      _DstBlend: 10\n'
-                '      _ZWrite: 0\n'
-            ),
-        )
-        text = self.material.read_text().replace(
-            f'      _BaseMap:\n        m_Texture: {{fileID: 2800000, guid: {TEXTURE}, type: 3}}',
-            '      _BaseMap:\n        m_Texture: {fileID: 0}',
-        ).replace(
-            f'      _BumpMap:\n        m_Texture: {{fileID: 2800000, guid: {TEXTURE}, type: 3}}',
-            '      _BumpMap:\n        m_Texture: {fileID: 0}',
-        )
-        self.material.write_text(text)
-        clean = '  m_Name: font\n' + text
-        reference = self.source_reference('IamFish_VFX_vfx_premultiplied_bubble', clean)
+    def migrate_graph(self, graph, *slots, extra=''):
+        self.write_material(*slots, guid=SHADER, extra=extra)
+        clean = '  m_Name: font\n' + self.material.read_text()
+        reference = self.source_reference(graph, clean)
         changes = Changes(self.root, False)
         install_shaders(self.assets, changes)
-
         self.material.write_text(clean.replace(SHADER, LIT))
         migration.migrate_material(self.material, self.assets, reference, changes)
-        result = self.material.read_text()
-
-        self.assertIn(f'_BaseMap:\n        m_Texture: {{fileID: 2800000, guid: {TEXTURE}, type: 3}}', result)
-        self.assertIn(f'_BumpMap:\n        m_Texture: {{fileID: 2800000, guid: {TEXTURE}, type: 3}}', result)
-        keywords = next(line for line in result.splitlines() if line.startswith('  m_ShaderKeywords:'))
-        self.assertTrue({'_SURFACE_TYPE_TRANSPARENT', '_ALPHAPREMULTIPLY_ON', '_NORMALMAP'}
-                        <= set(keywords.split(':', 1)[1].split()))
-        self.assertIn('Texture2D_CDA70B61:', result)
-        self.assertIn('Texture2D_D362E804:', result)
-        self.assertEqual(audit.scan_texture_consumers(self.assets, self.index), [
-            {'file': 'Material/font.mat', 'unverified': ['Texture2D_CDA70B61', 'Texture2D_D362E804']}
-        ])
-        self.assertEqual(audit.scan_texture_consumers(self.assets, self.index, reference), [])
         self.assertIsNone(migration.migrate_material(self.material, self.assets, reference, changes))
+        return reference, self.material.read_text()
+
+    def test_premultiplied_particles_sample_every_source_texture(self):
+        sparkle = '_sgvfxsparkle_1f6bdae3d7ed808db5a811fd0fb4c346_Texture2D7EEC065E_2039622641'
+        base = ('Texture2D_CDA70B61', 'Texture2D_D362E804')
+        for graph, family, slots in (
+                ('IamFish_VFX_vfx_premultiplied_bubble', 'ParticleBubble', base),
+                ('IamFish_VFX_vfx_premultiplied_particle', 'ParticleSpark', (*base, 'Texture2D_4F237303', sparkle))):
+            with self.subTest(graph=graph):
+                reference, result = self.migrate_graph(graph, *slots)
+                self.assertIn(SHADERS[family], result)
+                self.assertEqual(audit.scan_texture_consumers(self.assets, audit.collect_shader_asset_index(self.root), reference), [])
 
     def test_bread_collectible_diffuse_and_normal_bind_to_lit_slots(self):
         diffuse = 'Texture2D_7f49436ac46542be995c35a789bd803f'
@@ -214,68 +194,33 @@ class TextureBindings(unittest.TestCase):
         self.assertEqual(audit.scan_texture_consumers(self.assets, self.index, reference), [])
         self.assertIsNone(migration.migrate_material(self.material, self.assets, reference, changes))
 
-    def test_premultiplied_particle_binds_only_base_and_normal_inputs(self):
-        distortion = 'Texture2D_4F237303'
-        base = 'Texture2D_CDA70B61'
-        normal = 'Texture2D_D362E804'
-        sparkle = '_sgvfxsparkle_1f6bdae3d7ed808db5a811fd0fb4c346_Texture2D7EEC065E_2039622641'
-        self.write_material(distortion, base, normal, sparkle, guid=SHADER, extra=(
-            '    m_Floats:\n'
-            '      _Surface: 1\n'
-            '      _BlendMode: 4\n'
-            '      _SrcBlend: 1\n'
-            '      _DstBlend: 10\n'
-            '      _ZWrite: 0\n'
-        ))
+    def test_colour_dropped_by_unity_is_restored_once_from_the_source(self):
+        colours = '    m_Colors:\n      _UnlitColor: {r: 0.25, g: 0.5, b: 1, a: 1}\n      _Other: {r: 1, g: 1, b: 1, a: 1}\n'
+        self.write_material('_UnlitColorMap', guid=SHADER, extra=colours)
         clean = '  m_Name: font\n' + self.material.read_text()
-        reference = self.source_reference('IamFish_VFX_vfx_premultiplied_particle', clean)
+        reference = self.source_reference('HDRP_Unlit', clean)
         changes = Changes(self.root, False)
         install_shaders(self.assets, changes)
+        self.material.write_text(clean.replace(SHADER, LIT).replace('      _UnlitColor: {r: 0.25, g: 0.5, b: 1, a: 1}\n', ''))
+        migration.migrate_material(self.material, self.assets, reference, changes)
+        self.assertEqual(self.material.read_text().count('_UnlitColor: {r: 0.25, g: 0.5, b: 1, a: 1}'), 1)
+        self.assertIsNone(migration.migrate_material(self.material, self.assets, reference, changes))
 
+    def test_tree_graph_keeps_its_own_colour_and_receives_transmission(self):
+        self.write_material('Texture2D_8ED1370B', extra=(
+            '    m_Floats:\n      _DiffusionProfileHash: 3.3108578\n      Vector1_C403C013: 0\n'
+            '    m_Colors:\n      Color_12311D30: {r: 0.25, g: 0.5, b: 0.125, a: 0}\n'))
+        clean = '  m_Name: font\n' + self.material.read_text()
+        reference = self.source_reference('Shader Graphs_Tree', clean)
+        changes = Changes(self.root, False)
+        install_shaders(self.assets, changes)
         self.material.write_text(clean.replace(SHADER, LIT))
         migration.migrate_material(self.material, self.assets, reference, changes)
         result = self.material.read_text()
-
-        self.assertIn('_BaseMap:', result)
-        self.assertIn('_BumpMap:', result)
-        keywords = next(line for line in result.splitlines() if line.startswith('  m_ShaderKeywords:'))
-        self.assertTrue({'_SURFACE_TYPE_TRANSPARENT', '_ALPHAPREMULTIPLY_ON', '_NORMALMAP'}
-                        <= set(keywords.split(':', 1)[1].split()))
-        self.assertIn(f'{distortion}:', result)
-        self.assertIn(f'{sparkle}:', result)
-        self.assertEqual(audit.scan_texture_consumers(self.assets, self.index, reference), [
-            {'file': 'Material/font.mat', 'unverified': [distortion, sparkle]}
-        ])
+        self.assertIn(SHADERS['Tree'], result)
+        self.assertIn('Color_12311D30: {r: 0.25, g: 0.5, b: 0.125, a: 0}', result)
+        self.assertIn('_Transmittance: {r: 1, g: 1, b: 1, a: 0}', result)
         self.assertIsNone(migration.migrate_material(self.material, self.assets, reference, changes))
-
-    def test_tree_graph_color_maps_to_base_color_only_with_its_bound_texture(self):
-        source_color = '{r: 0.25, g: 0.5, b: 0.125, a: 0}'
-        for existing_base, expected_alpha in [('      _BaseColor: {r: 1, g: 1, b: 1, a: 0.7}\n', '0.7'), ('', '1')]:
-            with self.subTest(existing_base=bool(existing_base)):
-                self.write_material(
-                    'Texture2D_8ED1370B',
-                    extra=(
-                        '    m_Floats:\n'
-                        '      _SurfaceType: 0\n'
-                        '    m_Colors:\n'
-                        f'      Color_12311D30: {source_color}\n'
-                        f'{existing_base}'
-                    ),
-                )
-                clean = '  m_Name: font\n' + self.material.read_text()
-                reference = self.source_reference('Shader Graphs_Tree', clean)
-                changes = Changes(self.root, False)
-                install_shaders(self.assets, changes)
-                self.material.write_text(clean.replace(SHADER, LIT))
-                migration.migrate_material(self.material, self.assets, reference, changes)
-                self.assertEqual(changes.pending, [])
-                result = self.material.read_text()
-                colors = migration._properties(result.splitlines(), 'm_Colors')
-                base = colors['_BaseColor']
-                line = result.splitlines()[base[0]]
-                self.assertIn('{r: 0.25, g: 0.5, b: 0.125, a: ' + expected_alpha + '}', line)
-                self.assertEqual(audit.scan_texture_consumers(self.assets, self.index, reference), [])
-                self.assertIsNone(migration.migrate_material(self.material, self.assets, reference, changes))
 
     def test_tree_graph_color_binding_does_not_cross_shader_identity(self):
         self.write_material(

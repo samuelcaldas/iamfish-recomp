@@ -1,0 +1,61 @@
+Shader "IAmFish/FAMILY"
+{
+    Properties {
+        _Cull ("Cull", Float) = 2
+        _BlendMode ("0 alpha, 1 additive, 4 premultiplied", Float) = 0
+        _Surface ("Transparent", Float) = 0
+        _SrcBlend ("Source blend", Float) = 1
+        _DstBlend ("Destination blend", Float) = 0
+        _ZWrite ("Depth write", Float) = 1
+        // PROPERTIES
+    }
+    SubShader {
+        Tags { "RenderPipeline"="UniversalPipeline" }
+        Pass {
+            Tags { "LightMode"="UniversalForward" }
+            Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite] Cull [_Cull]
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma target 3.5
+            #pragma multi_compile_instancing
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            // TEXTURES
+            CBUFFER_START(UnityPerMaterial)
+            float _Cull, _BlendMode, _Surface, _SrcBlend, _DstBlend, _ZWrite;
+            // PARAMETERS
+            CBUFFER_END
+            float _IamFishUnlitScale; // 2^-postExposure: HDRP does not expose unlit colour (ADR 0004)
+
+            struct Attributes {
+                float3 position : POSITION; float2 uv : TEXCOORD0; half4 color : COLOR;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+            struct Varyings {
+                float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 world : TEXCOORD1;
+                float objectOffset : TEXCOORD2; half4 color : COLOR;
+            };
+            // SOFT
+            Varyings vert(Attributes a) {
+                UNITY_SETUP_INSTANCE_ID(a);
+                Varyings o;
+                o.world = TransformObjectToWorld(a.position);
+                o.pos = TransformWorldToHClip(o.world);
+                o.uv = a.uv;
+                o.objectOffset = dot(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), 1);
+                o.color = a.color;
+                return o;
+            }
+            half4 frag(Varyings i) : SV_Target {
+                half4 shown = 1;
+                half3 emitted = 0; // already in exposed scene units
+                // SURFACE
+                shown.a = _Surface != 0 ? saturate(shown.a) : 1;
+                half3 colour = shown.rgb * (_IamFishUnlitScale > 0 ? _IamFishUnlitScale : 1) + emitted;
+                return half4(colour * (_BlendMode < 1.5 ? shown.a : 1), shown.a);
+            }
+            ENDHLSL
+        }
+    }
+}

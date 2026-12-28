@@ -3,6 +3,11 @@
 #else
 #define SAMPLE_VERTEX_SH i.vertexSH
 #endif
+// ComputeTransmittanceDisney without the tint. Thickness and scattering distance in millimetres.
+half3 Transmittance(float thickness, half3 scattering) {
+    half3 depth = thickness / scattering;
+    return 0.25 * exp(-depth) + 0.75 * exp(-depth / 3);
+}
 // HDRP thin-object transmission: wrapped light from behind, with SSS_WRAP_LIGHT = cos(75 deg).
 half3 ThroughLight(Light light, half3 normal) {
     half wrapped = saturate((dot(-normal, light.direction) + 0.2588) / (1.2588 * 1.2588));

@@ -1116,7 +1116,7 @@ def local_gate(project, original, license_file=None):
     cache = storage.library(project)
     prepare_unity_library_cache(project, cache)
     overlay = prepare_unity_project_overlay(project, cache)
-    return storage.local_prefix(project, overlay, LOGS_DIR, license_file, original=original)
+    return storage.local_prefix(project, overlay, LOGS_DIR, license_file, original=original, temp="compile-check")
 
 
 def run_gate_a(

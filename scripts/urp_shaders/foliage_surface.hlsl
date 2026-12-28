@@ -6,5 +6,4 @@ surface.smoothness = saturate((lerp(_glossMin, _glossMax, agt.g) + shimmer) * i.
 surface.occlusion = agt.r;
 surface.normalTS = UnpackNormal(SAMPLE_TEXTURE2D(_normalMap, sampler_baseColourMaskAlpha, i.uv.xy));
 // Foliage diffusion profile: thickness range 1.785 mm, scattering distance (0.757, 0.702, 0.243).
-half3 depth = agt.b * 1.7848835 / half3(0.75686276, 0.7019608, 0.24313726);
-surface.transmittance = 0.25 * exp(-depth) + 0.75 * exp(-depth / 3);
+surface.transmittance = Transmittance(agt.b * 1.7848835, half3(0.75686276, 0.7019608, 0.24313726));

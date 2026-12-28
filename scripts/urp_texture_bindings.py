@@ -9,14 +9,6 @@ CUSTOM_TEXTURE_TARGETS = {
     '_normalMap': '_BumpMap', '_Normal': '_BumpMap', '_occlusionMap': '_OcclusionMap',
 }
 SOURCE_TEXTURE_TARGETS = {
-    # AssetRipper preserves Shader Graph property labels even when its dummy
-    # shader body contains no graph code. These two inputs are unambiguous:
-    # the graph labels them Base Color and Normal, and its normal input assets
-    # are imported as Unity normal maps. Keep the rule scoped to this graph.
-    'Shader/IamFish_VFX_vfx_premultiplied_bubble.shader.meta': {
-        'Texture2D_CDA70B61': '_BaseMap',
-        'Texture2D_D362E804': '_BumpMap',
-    },
     # The collectible graph explicitly labels these independent inputs as
     # Diffuse and Normal. Keep both source values while binding them to the
     # URP/Lit slots that actually sample them.
@@ -24,19 +16,7 @@ SOURCE_TEXTURE_TARGETS = {
         'Texture2D_7f49436ac46542be995c35a789bd803f': '_BaseMap',
         'Texture2D_ce499e3d047c4fc38bc6dcf1beecdd6e': '_BumpMap',
     },
-    # This graph's serialized materials use HDRP BlendMode=4, SrcBlend=One,
-    # DstBlend=OneMinusSrcAlpha. Only its explicitly named Base Color and
-    # Normal inputs are supported by URP/Lit; distortion and sparkle remain
-    # visible to the audit as unported inputs.
-    'Shader/IamFish_VFX_vfx_premultiplied_particle.shader.meta': {
-        'Texture2D_CDA70B61': '_BaseMap',
-        'Texture2D_D362E804': '_BumpMap',
-    },
 }
-PREMULTIPLIED_SOURCE_SHADERS = frozenset({
-    'Shader/IamFish_VFX_vfx_premultiplied_bubble.shader.meta',
-    'Shader/IamFish_VFX_vfx_premultiplied_particle.shader.meta',
-})
 SERIALIZED_ALIASES = {
     LIT: {**CUSTOM_TEXTURE_TARGETS, '_baseColourMap': '_BaseMap',
           '_UnlitColorMap': '_BaseMap', '_baseColourMaskAlpha': '_BaseMap'},

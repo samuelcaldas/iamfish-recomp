@@ -30,6 +30,16 @@ class StorageTests(unittest.TestCase):
                     s.check(root / "cache" / "Library")
                 self.assertFalse((volume / "Library").exists())
 
+    def test_concurrent_editors_do_not_share_a_compiler_server_directory(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(s, "ROOT", Path(root)), \
+                patch.object(s, "check", side_effect=lambda path: path):
+            project = Path(root) / "project"
+            mounts = []
+            for temp in ("local", "shader-check"):
+                command = s.local_prefix(project, project, project, temp=temp)
+                mounts.append(command[command.index("/tmp") - 1])
+            self.assertEqual(mounts, [f"{root}/tmp/local", f"{root}/tmp/shader-check"])
+
     def test_space_floor_and_cold_library_budget(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as tmp:

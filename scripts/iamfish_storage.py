@@ -272,8 +272,14 @@ def player_environment():
             "MESA_SHADER_CACHE_DIR": str(cache / "mesa")}
 
 
-def local_prefix(project, overlay, logs, license_file=None, output=None, original=None):
-    """Map local editor inputs to the same paths used by the Unity container."""
+def local_prefix(project, overlay, logs, license_file=None, output=None, original=None, temp="local"):
+    """Map local editor inputs to the same paths used by the Unity container.
+
+    Editors that may run at the same time need different temp names: Unity's C# compiler
+    server listens on a socket in /tmp and would serve another sandbox's project path.
+    """
+    scratch = check(ROOT / "tmp" / temp)
+    (scratch / "unity_home/.local/share/unity3d/Unity").mkdir(parents=True, exist_ok=True)
     cmd = [
         "prlimit", "--core=0", "--", "bwrap", "--die-with-parent", "--unshare-pid", "--clearenv",
         "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc",
@@ -282,7 +288,7 @@ def local_prefix(project, overlay, logs, license_file=None, output=None, origina
         "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/dev/shm",
         "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp/unity_home",
         "--setenv", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1",
-        "--setenv", "LANG", "C.UTF-8", "--bind", str(ROOT / "tmp/local"), "/tmp",
+        "--setenv", "LANG", "C.UTF-8", "--bind", str(scratch), "/tmp",
         "--ro-bind", str(EDITOR), "/opt/unity/Editor",
         "--ro-bind", str(Path(__file__).resolve().parent), "/src/scripts",
         "--bind", str(logs), "/src/generated/logs",

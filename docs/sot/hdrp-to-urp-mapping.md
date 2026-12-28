@@ -27,6 +27,12 @@ This document describes automated conversion and remaining visual work; it is **
 | `Foliage_wind` (2), `LitDiffuseTextureLerp` (25), `SSS_simple` (28) | `IAmFish/Foliage`, `TextureLerp`, `Skin` | Ported from the original programs, without screen-space subsurface diffusion, which URP lacks. Foliage keeps thin-object transmission. |
 | `Instanced Indirect/Lit Translucent*` (24) | `IAmFish/Vegetation` | Ported with cutoff, LOD shrink pivots and transmission. The Vegetation Studio packages use `Instanced`, not `InstancedIndirect`. |
 | `unlit-billboard` (789) | `IAmFish/Billboard` | Ported with depth, distance and scale fades. The four materials with noise use the plain falloff. |
+| `Tree` (31) | `IAmFish/Tree` | Leaf cards are expanded towards the camera and moved by wind in the vertex stage, with cutout and transmission. |
+| `pbr_standard_transparent`, masked translucent, conveyor, cushion, gradient, painted lerp and UV mask graphs | `IAmFish/Glass`, `MaskedTranslucent`, `Conveyor`, `Cushion`, `Gradient`, `Painted`, `UvMask` | Ported from the original programs on the shared opaque template. |
+| `ParticleLit`, `ParticleLitSoft`, `ParticleLitTranslucent` | `IAmFish/ParticleSoft`, `ParticleFoam` | Vertex colour and soft fade against scene depth. Foam has no transmission. |
+| `vfx_premultiplied_particle` (8), `vfx_premultiplied_bubble` (3) | `IAmFish/ParticleSpark`, `ParticleBubble` | Distortion, sparkle and age streams are ported. The bubble's cut at the water surface is not. |
+| `Simple-Lit-TransparentFX` (8) | `IAmFish/Plastic` | Specular is kept at full strength over the authored opacity. |
+| `ParticleUnlitSoft` (9), `HDRP/Unlit` (5), `fx_twinkle_lights` (4) | `IAmFish/ParticleUnlit`, `Unlit`, `Twinkle` | Built from `Unlit.shader.in`. Colour cancels the camera's post exposure; emission follows it by its exposure weight. |
 | `HDRP/TerrainLit` (3 materials, 19 terrains) | `Universal Render Pipeline/Terrain/Lit` | Rebound. They had been given plain `URP/Lit`, which ignores terrain layers. |
 
 ## 3. Scene & Prefab Components (`.unity`, `.prefab`, `.asset`)
