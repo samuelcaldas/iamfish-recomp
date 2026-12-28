@@ -1,6 +1,10 @@
 #---------------------------------------------------------------------------------
-.SUFFIXES:
+# Nintendo Switch .nro for iamfish. Normally run inside the iamfish-switch image
+# by tools/build_switch.py, which sets DEVKITPRO for you.
+# Source folders are mirrored into switch/build/, so same-named files in different
+# folders do not collide. Missing or empty folders are fine.
 #---------------------------------------------------------------------------------
+.SUFFIXES:
 
 ifeq ($(strip $(DEVKITPRO)),)
 $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=/opt/devkitpro")
@@ -9,55 +13,51 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
-TARGET		:= iamfish
-BUILD		:= build
-SOURCES		:= source ../runtime/src
-INCLUDES	:= include ../runtime/include
+TARGET      := iamfish
+BUILD       := build
+OUTPUT      := ../build/switch/$(TARGET)
+SOURCE_DIRS := source source/loader source/android source/game ../runtime/src
+INCLUDE_DIRS := include ../runtime/include source/loader
+EXCLUDED_SOURCES := desktop_main.c
 
-ARCH		:= -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
-CFLAGS		:= -g -Wall -O2 -ffunction-sections $(ARCH) -D__SWITCH__
-CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions
-ASFLAGS		:= -g $(ARCH)
-LDFLAGS		:= -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+ARCH      := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+WARNINGS  := -Wall -Wextra
+INCLUDE   := $(foreach dir,$(INCLUDE_DIRS),-I$(dir)) -I$(LIBNX)/include
+CFLAGS    := -g $(WARNINGS) -O2 -ffunction-sections $(ARCH) -D__SWITCH__ $(INCLUDE)
+CXXFLAGS  := $(CFLAGS) -fno-rtti -fno-exceptions
+ASFLAGS   := -g $(ARCH)
+LDFLAGS   := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH)
+LD        := $(CC)
+LIBS      := -lEGL -lglapi -lGLESv2 -ldrm_nouveau -lz -lnx
+LIBDIRS   := $(PORTLIBS) $(LIBNX)
+LIBPATHS  := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
-LIBS		:= -lnx
-LIBDIRS		:= $(PORTLIBS) $(LIBNX)
+SOURCES   := $(filter-out $(foreach f,$(EXCLUDED_SOURCES),%/$(f)),$(foreach dir,$(SOURCE_DIRS),$(wildcard $(dir)/*.c)))
+OBJECTS   := $(patsubst ../%.c,$(BUILD)/_up/%.o,$(filter ../%,$(SOURCES))) \
+             $(patsubst %.c,$(BUILD)/%.o,$(filter-out ../%,$(SOURCES)))
+DEPENDS   := $(OBJECTS:.o=.d)
 
-ifneq ($(BUILD),$(notdir $(CURDIR)))
+.PHONY: all clean
 
-export OUTPUT	:= $(CURDIR)/../build/switch/$(TARGET)
-export TOPDIR	:= $(CURDIR)
-export VPATH	:= $(foreach dir,$(SOURCES),$(CURDIR)/$(dir))
-export DEPSDIR	:= $(CURDIR)/$(BUILD)
+all: $(OUTPUT).nro
 
-CFILES		:= $(filter-out desktop_main.c,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
-export OFILES_SRC := $(CFILES:.c=.o)
-export OFILES_BIN :=
-export OFILES	:= $(OFILES_BIN) $(OFILES_SRC)
-export HFILES	:= $(foreach dir,$(INCLUDES),$(notdir $(wildcard $(dir)/*.h)))
-export INCLUDE	:= $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) -I$(LIBNX)/include -I$(CURDIR)/$(BUILD)
-export LIBPATHS	:= $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
+$(BUILD)/_up/%.o: ../%.c
+	@mkdir -p $(dir $@)
+	@echo $(notdir $<)
+	@$(CC) -MMD -MP -MF $(@:.o=.d) $(CFLAGS) -c $< -o $@
 
-.PHONY: $(BUILD) clean all
+$(BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	@echo $(notdir $<)
+	@$(CC) -MMD -MP -MF $(@:.o=.d) $(CFLAGS) -c $< -o $@
 
-all: $(BUILD)
-
-$(BUILD):
-	@[ -d $@ ] || mkdir -p $@
-	@[ -d $(CURDIR)/../build/switch ] || mkdir -p $(CURDIR)/../build/switch
-	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+$(OUTPUT).elf: $(OBJECTS)
+	@mkdir -p $(dir $@)
+	@echo linking $(notdir $@)
+	@$(LD) $(LDFLAGS) $(OBJECTS) $(LIBPATHS) $(LIBS) -o $@
 
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(CURDIR)/../build/switch
-
-else
-
-DEPENDS := $(OFILES:.o=.d)
-
-$(OUTPUT).nro: $(OUTPUT).elf
-$(OUTPUT).elf: $(OFILES)
+	@rm -fr $(BUILD) $(dir $(OUTPUT))
 
 -include $(DEPENDS)
-
-endif

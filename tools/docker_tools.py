@@ -11,6 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOCKER_DIR = ROOT / "docker"
 
+# Images whose Dockerfile only needs its own folder get a narrow build context, so the
+# game binaries and generated assets under the repo root are never sent to the daemon.
+NARROW_CONTEXT = {"switch"}
+
 TARGETS = {
     "unity": ("iamfish-unity:2020.3.9f1", DOCKER_DIR / "Dockerfile.unity"),
     "extract": ("iamfish-extract:latest", DOCKER_DIR / "Dockerfile.extract"),
@@ -33,7 +37,8 @@ def build_image(name: str, context: str) -> int:
             if not directory.is_dir() or directory.stat().st_dev == Path("/").stat().st_dev:
                 print("Refusing Unity image build on root disk or unknown storage", file=sys.stderr)
                 return 3
-    cmd = ["docker", "--context", context, "build", "-t", tag, "-f", str(dockerfile), str(ROOT)]
+    build_root = DOCKER_DIR if name in NARROW_CONTEXT else ROOT
+    cmd = ["docker", "--context", context, "build", "-t", tag, "-f", str(dockerfile), str(build_root)]
     print(f"[docker_tools] building {tag} from {dockerfile.name} (context={context})")
     return subprocess.call(cmd)
 
