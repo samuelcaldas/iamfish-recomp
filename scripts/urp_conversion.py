@@ -191,7 +191,7 @@ SHADERS = {'Standard': '9849da350bd44eb39477174c5328dca4',
            'LaserGlow': '9849da350bd44eb39477174c5328dcd1',
            'Sparkle': '9849da350bd44eb39477174c5328dcd2', 'Trim': '9849da350bd44eb39477174c5328dcd3',
            'Bread': '9849da350bd44eb39477174c5328dcd4', 'Stink': '9849da350bd44eb39477174c5328dcd5',
-           'Atmosphere': '9849da350bd44eb39477174c5328dcd6'}
+           'Atmosphere': '9849da350bd44eb39477174c5328dcd6', 'LensFlare': '9849da350bd44eb39477174c5328dcd7'}
 # Source shader files that map to one family whatever the material says.
 FAMILY_SOURCES = {
     'Shader Graphs_pbr_standard_transparent': 'Glass',
@@ -237,7 +237,8 @@ FAMILY_SOURCES = {
     'Shader Graphs_DjLaser_glare_ShaderGraph': 'LaserGlow',
     'Shader Graphs_vfx_ocean_sparkle': 'Sparkle',
     'Shader Graphs_trim_house_01': 'Trim', 'Shader Graphs_BreadCollectible_Shader Graph': 'Bread',
-    'Shader Graphs_StinkLines_ShaderGraph': 'Stink', 'Shader Graphs_AtmosphereHDRPShader': 'Atmosphere'}
+    'Shader Graphs_StinkLines_ShaderGraph': 'Stink', 'Shader Graphs_AtmosphereHDRPShader': 'Atmosphere',
+    'HDRenderPipeline_LensFlare (HDRP Premultiplied)': 'LensFlare'}
 SOURCE = Path(__file__).parent / 'urp_shaders'
 
 

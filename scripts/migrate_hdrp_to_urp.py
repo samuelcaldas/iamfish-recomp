@@ -26,7 +26,7 @@ from urp_conversion import LIT, RULE_VERSION, convert_cameras, transitions, reso
 from urp_conversion import LIGHTING, SHADERS, TERRAIN_LIT, shader_for, shader_source, install_shaders
 import urp_reference
 from urp_exposure import (
-    LIGHT_CLIPS, convert_exposure_volume, convert_light_clip, convert_light_scripts, emission_scale)
+    LIGHT_CLIPS, convert_exposure_volume, convert_flare_script, convert_light_clip, convert_light_scripts, emission_scale)
 from urp_pickers import bind_pickers
 from urp_camera_identity import source_masks
 import urp_environment
@@ -208,6 +208,9 @@ def migrate_cameras(assets, reference, changes):
     return results
 
 
+FLARE_SCRIPT = 'Scripts/Assembly-CSharp/HDRPSamples/HDRPLensFlare.cs'
+
+
 def migrate_light_clips(assets, changes):
     """Restore animated light intensity, which targeted a component removed with HDRP."""
     for relative, ratio in LIGHT_CLIPS.items():
@@ -216,6 +219,11 @@ def migrate_light_clips(assets, changes):
             changes.pending.append(f"{relative}: light clip missing")
             continue
         changes.write(path, convert_light_clip(path.read_text(), ratio))
+    flare = assets / FLARE_SCRIPT
+    if flare.is_file():
+        changes.write(flare, convert_flare_script(flare.read_text()))
+    else:
+        changes.pending.append(f"{FLARE_SCRIPT}: missing")
 
 
 def _section_ranges(lines: list[str]) -> dict[str, tuple[int, int, int]]:

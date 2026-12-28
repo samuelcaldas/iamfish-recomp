@@ -36,6 +36,16 @@ def light_intensity(source):
     return _number(float(source) * EXPOSURE / math.pi)
 
 
+def convert_flare_script(text):
+    """Give lens flares, which are not exposed, the authored light intensity back."""
+    restored = f'm_Light.intensity * {_number(math.pi / EXPOSURE)}f'
+    if restored in text:
+        return text
+    if text.count('m_Light.intensity') != 1:
+        raise ValueError('HDRPLensFlare.cs no longer reads the light intensity once')
+    return text.replace('m_Light.intensity', restored)
+
+
 def emission_scale(exposure_weight):
     """Return the factor for an HDRP emissive color; weight 0 means HDRP ignores exposure."""
     return 1 + (EXPOSURE - 1) * exposure_weight

@@ -60,6 +60,13 @@ class OpaqueShaderTest(unittest.TestCase):
                 self.assertIn('_BlendMode < 1.5 ? shown.a : 1', source)
                 self.assertNotRegex(source, r'// [A-Z]{4,}$')
 
+    def test_lens_flare_places_its_quads_and_cancels_exposure(self):
+        source = shader_source('LensFlare')
+        self.assertEqual(source.count('float2(', source.index('SAMPLES[32]'), source.index('};', source.index('SAMPLES[32]'))), 32)
+        self.assertIn('Blend One OneMinusSrcAlpha', source)
+        self.assertIn('_IamFishUnlitScale', source)
+        self.assertNotIn('TransformObjectToWorld', source)
+
     def test_soft_particles_fade_against_scene_depth(self):
         for family in ('ParticleSoft', 'ParticleFoam', 'ParticleSpark', 'ParticleBubble', 'ParticleUnlit'):
             self.assertIn('DepthBehind(i.pos, i.world)', shader_source(family))

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from urp_exposure import (EXPOSURE, HDRP_LIGHT_DATA, LIGHT_SCRIPTS, convert_exposure_volume, convert_light_clip, convert_light_scripts,
+from urp_exposure import (EXPOSURE, HDRP_LIGHT_DATA, LIGHT_SCRIPTS, convert_exposure_volume, convert_flare_script, convert_light_clip, convert_light_scripts,
                           light_intensity, light_scripts, post_exposure)
 from audit_urp_migration import audit_exposure_migration, URP_COLOR_ADJUSTMENTS_SCRIPT_GUID
 from migrate_hdrp_to_urp import convert_emission
@@ -129,6 +129,14 @@ class ExposureTests(unittest.TestCase):
         self.assertIn('value: 7\n        inSlope: -6e+03', once)
         self.assertNotIn(HDRP_LIGHT_DATA, once)
         self.assertEqual(convert_light_clip(once, 2), once)
+
+    def test_lens_flare_reads_the_authored_intensity_once(self):
+        once = convert_flare_script('flare.Color * m_Light.color * m_Light.intensity;')
+        factor = float(once.split('intensity * ')[1].rstrip('f;'))
+        self.assertAlmostEqual(float(light_intensity(731.7871)) * factor, 731.7871, places=1)
+        self.assertEqual(convert_flare_script(once), once)
+        with self.assertRaises(ValueError):
+            convert_flare_script('no light here')
 
     def test_missing_target_component_is_reported(self):
         self.assertTrue(convert_light_scripts('%YAML 1.1\n', light_scripts(SCENE))[1])

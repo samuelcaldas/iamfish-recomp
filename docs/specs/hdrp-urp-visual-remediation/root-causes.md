@@ -104,13 +104,14 @@ Not visual approval. The dark and unchanged scenes point to R4 (no lightmap in c
 - HDRP keeps specular at full strength on transparent surfaces and fades only the diffuse part. The transparent families set `_ALPHAPREMULTIPLY_ON` in the shader, so no material keyword is needed.
 - `ParticleLitSoft` reads its normal map without unpacking it, as `LitDiffuseTextureLerp` does.
 - The shader gate failed with `CS2011` whenever a player build was running. Both sandboxes shared `/tmp`, so the gate reached the build's C# compiler server, which sees another project. Each editor sandbox now has its own `/tmp`.
+- Lens flares were loose quads. `HDRPLensFlare.cs` stores the light position in the mesh UVs and leaves placement to the vertex stage, which `URP/Lit` does not have. `extract_original_shaders.py --passes ForwardUnlit` recovers the program. Flares marked `MultiplyByLightColor` also read `Light.intensity`, which ADR 0004 scales down, so the migration multiplies the authored value back in that script.
 - Hedge cutout does not use texture alpha: the original depth program mixes utility red and blue by vertex colour and cuts at 0.5.
 
 ### Families left for P5
 
 These need the realtime water maps, which are not produced yet: `SnapToWaterSurface` (2), `WaterDepthTestLit` (2) and its `MaskMap` variant (1), `ParticleLitWaterClip` (1), `ZeroGeeWater` (3), `unlit-stencilonly` (2), `StencilWriteShader` (1), `SSWaterLightAbsorption` (1) and `aquatic-plant-simple` (2, sway only). Until then they keep the `URP/Lit` conversion.
 
-Not ported, one material each: `pbr_trickling_water` (wet and liquid layers), `PlanetHDRP` (clouds and city lights). `LensFlare` (5) has no program in the original build data that the extractor recovers.
+Not ported, one material each: `pbr_trickling_water` (wet and liquid layers), `PlanetHDRP` (clouds and city lights).
 
 ## Player log
 
