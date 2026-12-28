@@ -40,3 +40,4 @@ __pycache__/
 .playwright-mcp/
 tmp/
 *.log
+.worktrees/
