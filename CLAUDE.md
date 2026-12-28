@@ -24,7 +24,8 @@ Unity `2020.3.9f1` project reconstruction and cross-platform port of *I Am Fish*
 - Diagnose visual defects by root cause ([findings](docs/specs/hdrp-urp-visual-remediation/root-causes.md)): `python3 scripts/urp_diagnostics/{census_conversion_loss,census_compiled_out_scripts}.py` (write `generated/*.json`); `extract_original_shaders.py` (recovers original shader programs, needs UnityPy) and `exposure_experiment.py` (patched player, needs UnityPy and numpy); `compare_sky.py` (sky model against the original probes); `check_sky_model.py` (the game's C# sky against that model, needs dotnet)
 - All static checks: `python3 tools/check_all.py`
 - Desktop validation build & run: `python3 tools/build_desktop.py`
-- Android build: `python3 tools/build_android.py`
+- Android APK (prepared, NOT built yet; [plan section 5](docs/specs/unity-extraction-android/plan.md)): prerequisites, read only: `python3 scripts/build_unity_android.py --check-only` (writes `generated/android-prerequisites-report.json`); build: `python3 scripts/build_unity_android.py --max-obb-gib 12` (writes `~/source/iamfish-runtime/builds/android/<run-id>/`, `generated/android-build-report.json`, `generated/logs/unity_android_build.log`). Uses only the local Unity Hub editor, since the Docker image has no Android module. The `2` GiB default is the Google Play expansion-file limit, so the full payload needs the override. Editor class: `scripts/unity_android/IamFishAndroidBuild.cs`.
+- Android native library (NDK, not the game APK): `python3 tools/build_android.py`
 - Switch `.nro` build: `python3 tools/build_switch.py`
 
 ## Quality Gates

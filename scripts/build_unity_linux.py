@@ -704,8 +704,12 @@ def stop_timed_out_build_container(docker_context: str, container_name: str) -> 
     }
 
 
-def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
-    """Parse Unity's actual build result separately from BuildReport diagnostics."""
+def parse_unity_build_log(log_path: Path, tag: str = "IamFishLinuxBuild") -> dict[str, Any]:
+    """Parse Unity's actual build result separately from BuildReport diagnostics.
+
+    `tag` is the prefix the editor build class logs with (`[<tag>] BuildSummary ...`).
+    """
+    tag_lower = f"[{tag}]".lower()
     if not log_path.is_file():
         return {
             "log_present": False,
@@ -769,7 +773,7 @@ def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
         lower = line.lower()
 
         summary_match = re.search(
-            r"\[iamfishlinuxbuild\]\s+buildsummary\s+result=(\w+).*?\btotalErrors=(\d+)",
+            rf"\[{re.escape(tag)}\]\s+buildsummary\s+result=(\w+).*?\btotalErrors=(\d+)",
             line,
             re.IGNORECASE,
         )
@@ -791,7 +795,7 @@ def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
         ):
             if len(license_errors) < 25:
                 license_errors.append(line[:300])
-        if "[iamfishlinuxbuild] buildstepdiagnostic" in lower or "[iamfishlinuxbuild] buildsteperror" in lower:
+        if f"{tag_lower} buildstepdiagnostic" in lower or f"{tag_lower} buildsteperror" in lower:
             if len(build_diagnostics) < 150 and line[:300] not in build_diagnostics:
                 build_diagnostics.append(line[:300])
         elif (
@@ -830,7 +834,7 @@ def parse_unity_build_log(log_path: Path) -> dict[str, Any]:
     elif build_summary_result.lower() not in {"succeeded", "success"}:
         build_errors.append(f"Unity BuildSummary result={build_summary_result}")
         build_errors.extend(
-            item for item in build_diagnostics if "[iamfishlinuxbuild] buildsteperror" in item.lower()
+            item for item in build_diagnostics if f"{tag_lower} buildsteperror" in item.lower()
         )
     elif build_summary_errors:
         build_diagnostics.append(

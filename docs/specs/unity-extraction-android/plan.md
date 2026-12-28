@@ -42,5 +42,42 @@ The port follows a two-phase pipeline inside gitignored `generated/unity_project
    - Test HDRP `10.5.0` on Android Vulkan; if unsupported or unperformant on target mobile/Switch GPUs, migrate materials and custom water passes (`Liquid`, `VehicleWaterSurface`, `WaterDepthPrePass`, `TranslucentShadowRenderer`) to **URP** (`ScriptableRenderFeature`).
    - Apply ASTC texture compression and Vorbis audio compression to reduce the ~9.8 GB PC footprint.
 3. **APK Build & Emulator Smoke Test**:
-   - Export `arm64-v8a` `.apk` from `iamfish-unity:2020.3.9f1`.
+   - Export `arm64-v8a` `.apk` with the local editor (see section 5; the Docker image has no Android module).
    - Boot and verify scene entry (`Bootstrap` / main menu) inside `docker/Dockerfile.android` (`Xvfb` + `/dev/kvm`).
+
+## 5. Android APK Build Pipeline (Prepared, NOT Built)
+
+> **Status: prepared only.** The pipeline and its offline tests exist on branch `android-build`. No APK has been compiled and no Gradle, Unity or emulator run has happened. Acceptance criteria in the spec stay open until a build passes the gates below.
+>
+> **Numbering:** the spec calls the Android build "Phase 2"; the build brief calls it "Phase 3". This section is the build pipeline for that work. The spec is unchanged.
+
+### 5.1 Commands
+- Prerequisites, read only (no Unity, no storage lock, no directories created): `python3 scripts/build_unity_android.py --check-only`. Writes `generated/android-prerequisites-report.json`; exit `0` only when `PREFLIGHT_PASSED`.
+- Build (after the check passes): `python3 scripts/build_unity_android.py --max-obb-gib 12`. The default limit is `2` GiB, the Google Play expansion-file limit, so the full ~10.6 GiB payload is blocked without the override. Use the override only for sideload and emulator tests.
+- Output: `~/source/iamfish-runtime/builds/android/<run-id>/IAmFish.apk` and `main.1.com.example.iamfishport.obb`; `builds/android/current` points at the last passing run. Report: `generated/android-build-report.json`; log: `generated/logs/unity_android_build.log`.
+
+### 5.2 Build settings (`scripts/unity_android/IamFishAndroidBuild.cs`)
+- ARM64 only, IL2CPP, OpenGL ES 3 only (automatic graphics APIs off), ASTC textures, Gradle, development build, scripting API .NET 4.6.
+- Linear colour is forced on the build's ProjectSettings copy, so the shared project is unchanged.
+- SDK range: min `24`, target `30`. Target `30` is the highest API that the 2020.3.9f1 editor knows (`AndroidApiLevel30` is in `UnityEditor.dll`, `31` is not). Min `24` is the floor for current 64-bit devices with GLES 3; Unity 2020.3 accepts 19 and above.
+- Tools come from the editor's bundled Android module: NDK r19c (`AndroidNdkRootR19`), embedded OpenJDK 1.8, SDK platform 30 with build-tools 30.0.2, bundled Gradle 5.6.4. Nothing is downloaded or installed.
+- Package id `com.example.iamfishport` is a placeholder. Replace it before any store upload.
+- Signing uses Unity's debug keystore. No release keystore is involved.
+
+### 5.3 Size handling
+- The Linux player data is `10.6 GiB` (measured from `builds/linux/current/IAmFish_Data`, mostly `.resS` streams). Unity's expansion-file mode puts it in one main OBB (`main.<version>.<package>.obb`), so the APK keeps only code and small resources.
+- The build checks the projected OBB before starting (`obb_projection`), and the artifacts after the build: one OBB, its size against `--max-obb-gib`, APK size under 4 GiB, and `lib/arm64-v8a/{libunity,libil2cpp}.so` present with no other ABI.
+- The OBB has to be pushed next to the APK: `adb push main.1.com.example.iamfishport.obb /sdcard/Android/obb/com.example.iamfishport/`. `adb install` copies only the APK.
+- ASTC conversion may shrink the payload; the projection is an estimate from PC data. The first real build measures it.
+
+### 5.4 Disk
+- Android Library (separate from Linux, keyed by target): Linux measured `18 GiB`, so about `20 GiB` is assumed for Android. The check refuses to start below that headroom.
+- Staging copy plus OBB: roughly two payloads. Gradle and IL2CPP scratch: about `5 GiB`.
+- Planning number at the current payload: about `47 GiB` free for a first build. The volume had `153 GiB` free when checked.
+
+### 5.5 Open risks and changes needed outside this branch
+- **Size:** the full game does not fit the Play expansion limit. A Play-compatible release needs a scene subset, Play Asset Delivery, or runtime downloads. This is runtime work outside this pipeline.
+- **Network on first build:** Unity's AGP `3.6.0` resolves through `google()` and `jcenter()`. `jcenter()` is read-only and may not resolve everything. The sandbox has no Gradle cache yet.
+- **Wwise:** `WWISE_NATIVE_GUARD` enables native Wwise on `UNITY_ANDROID`, so the APK needs `libAkSoundEngine.so` for `arm64-v8a` or the guard must change. This belongs to the native-plugins track.
+- **Emulator (`docker/Dockerfile.android`):** installs an `x86_64` default system image, which may not run an ARM64-only APK. It also installs JDK 21, NDK 27 and Gradle 8.9, which Unity 2020.3 does not use. The emulator's data partition must hold about 12 GiB. Fixing the image is not part of this pipeline.
+- **Verification not yet done:** no compile of the APK, no `aapt2 dump badging` on a real APK, no install and no boot.

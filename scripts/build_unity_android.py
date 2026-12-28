@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Build the I Am Fish Android development APK (ARM64, IL2CPP, OpenGL ES 3) with the local Unity 2020.3.9f1 editor.
+
+Purpose:
+    1. `--check-only`: inventories every prerequisite (bundled SDK, NDK r19, embedded JDK 8, Gradle,
+       IL2CPP runtime and converter, host tools, licence, project settings, disk, projected OBB size)
+       without starting Unity, taking the storage lock or creating directories.
+       Writes `generated/android-prerequisites-report.json`.
+    2. Build (default): runs `scripts/unity_android/IamFishAndroidBuild.cs` headlessly in the bubblewrap
+       sandbox. The shared project gets the same changes as the Linux build (URP migration, Editor
+       scripts). Android player settings go to a copy of ProjectSettings, so the Linux build is unaffected.
+       Output: `<output-root>/<run-id>/IAmFish.apk` and `main.<version>.<package>.obb`. On success,
+       `<output-root>/current` points at the run.
+
+    The payload goes into the main OBB (expansion file), so the APK holds code and small resources only.
+    The OBB must stay under `--max-obb-gib` (default 2 GiB, the Google Play expansion-file limit).
+
+Args:
+    --project-dir PATH    Unity project (default: IAMFISH_UNITY_PROJECT_DIR or generated/unity_project).
+    --output-root PATH    Managed output root (default: <storage root>/builds/android).
+    --license-file PATH   Unity .ulf licence (default: UNITY_LICENSE_FILE or ~/.local/share/unity3d/Unity/Unity_lic.ulf).
+    --scenes SPEC         `all` (default) or comma-separated indices into the enabled Build Settings scenes.
+    --max-obb-gib FLOAT   OBB size limit in GiB (default: 2). A sideload-only test build may raise it.
+    --build-timeout INT   Editor timeout in seconds (default: 14400).
+    --check-only          Inventory prerequisites only: no Unity, no lock, no writes except the report.
+    --report PATH         JSON report path (default depends on mode, under generated/).
+    -h, --help            Show help and exit.
+
+Env:
+    IAMFISH_UNITY_PROJECT_DIR, IAMFISH_STORAGE_ROOT (via iamfish_storage), UNITY_LICENSE_FILE.
+    Secrets are never read or printed.
+
+Outputs:
+    generated/android-prerequisites-report.json   (--check-only)
+    generated/android-build-report.json           (build)
+    generated/logs/unity_android_build.log        (editor log, tag [IamFishAndroidBuild])
+    <output-root>/<run-id>/IAmFish.apk, main.*.obb
+
+Exit codes: 0 PASSED or PREFLIGHT_PASSED, 2 BLOCKED (missing prerequisite or size gate), 1 FAILED,
+3 bad arguments or storage error.
+
+Example:
+    python3 scripts/build_unity_android.py --check-only
+    python3 scripts/build_unity_android.py --project-dir /home/samuelcaldas/source/repos/iamfish/generated/unity_project
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+import zipfile
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+try:
+    import iamfish_storage as storage
+    import android_prerequisites as prereq
+    from build_unity_linux import (
+        DEFAULT_ULF_PATH, PreconditionError, UNITY_EDITOR_PATH, discard_compiled_scripts, existing_ancestor,
+        handle_unity_lockfile, parse_unity_build_log, prepare_unity_project_overlay,
+        remove_unwritable_script_assembly_cache, run_urp_migration_prebuild, validate_project_dir,
+    )
+except ModuleNotFoundError:
+    from scripts import iamfish_storage as storage
+    from scripts import android_prerequisites as prereq
+    from scripts.build_unity_linux import (
+        DEFAULT_ULF_PATH, PreconditionError, UNITY_EDITOR_PATH, discard_compiled_scripts, existing_ancestor,
+        handle_unity_lockfile, parse_unity_build_log, prepare_unity_project_overlay,
+        remove_unwritable_script_assembly_cache, run_urp_migration_prebuild, validate_project_dir,
+    )
+
+GIB = prereq.GIB
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PROJECT_DIR = ROOT / "generated" / "unity_project"
+LOGS_DIR = ROOT / "generated" / "logs"
+BUILD_LOG_PATH = LOGS_DIR / "unity_android_build.log"
+CHECK_REPORT_PATH = ROOT / "generated" / "android-prerequisites-report.json"
+BUILD_REPORT_PATH = ROOT / "generated" / "android-build-report.json"
+OUTPUT_ROOT = storage.ROOT / "builds" / "android"
+LINUX_PAYLOAD = storage.CURRENT / "IAmFish_Data"
+ASSUMED_PAYLOAD_BYTES = 11 * GIB
+EDITOR_IMAGE = "local-unity:2020.3.9f1"
+APK_NAME = "IAmFish.apk"
+MAX_APK_BYTES = 4 * GIB
+REQUIRED_NATIVE_LIBS = ("lib/arm64-v8a/libunity.so", "lib/arm64-v8a/libil2cpp.so")
+PACKAGE_PLACEHOLDER = "com.example.iamfishport"
+EDITOR_CS_SOURCE = ROOT / "scripts" / "unity_android" / "IamFishAndroidBuild.cs"
+EDITOR_CS_INSTALL = Path("Assets/Editor/IamFishAndroidBuild.cs")
+ANDROID_FAILURE_MARKERS = (
+    "gradle build failed", "error while running gradle", "failed to run il2cpp", "il2cpp.exe",
+    "unable to find the android sdk", "android ndk", "jdk not found", "no jdk",
+)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Build the I Am Fish Android ARM64 IL2CPP development APK.")
+    parser.add_argument("--project-dir", type=Path, default=None)
+    parser.add_argument("--output-root", type=Path, default=OUTPUT_ROOT)
+    parser.add_argument("--license-file", type=Path, default=None)
+    parser.add_argument("--scenes", default="all")
+    parser.add_argument("--max-obb-gib", type=float, default=2.0)
+    parser.add_argument("--build-timeout", type=int, default=14400)
+    parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--report", type=Path, default=None)
+    args = parser.parse_args(argv)
+    if args.max_obb_gib <= 0 or args.build_timeout <= 0:
+        parser.error("--max-obb-gib and --build-timeout must be positive")
+    if args.scenes != "all" and not re.fullmatch(r"\d+(,\d+)*", args.scenes):
+        parser.error("--scenes must be 'all' or comma-separated indices")
+    return args
+
+
+def resolve_license(args: argparse.Namespace) -> Path:
+    """CLI, then UNITY_LICENSE_FILE, then the default Unity Hub location. Only the path is used, never its contents."""
+    return (args.license_file or Path(os.environ.get("UNITY_LICENSE_FILE") or DEFAULT_ULF_PATH)).expanduser()
+
+
+def payload_bytes(directory: Path) -> tuple[int, str]:
+    """Size of the Linux player data, the closest measured proxy for the payload; falls back to an assumed size."""
+    if not directory.is_dir():
+        return ASSUMED_PAYLOAD_BYTES, "assumed (no Linux player found)"
+    total = 0
+    for current, _dirs, files in os.walk(directory):
+        total += sum(os.path.getsize(os.path.join(current, name)) for name in files)
+    return total, f"measured from {directory}"
+
+
+def selected_scene_count(spec: str, enabled: int) -> int:
+    """How many enabled scenes the build includes, mirroring the editor's index selection."""
+    if spec == "all":
+        return enabled
+    return sum(1 for token in spec.split(",") if int(token) < enabled)
+
+
+def projected_obb_bytes(payload: int, selected: int, enabled: int) -> int:
+    """Rough OBB size: payload scaled by the share of scenes selected. Scenes share assets, so this is only an estimate."""
+    if enabled == 0:
+        return payload
+    return payload * selected // enabled
+
+
+def install_android_scripts(project: Path) -> None:
+    """Install the editor classes the Android build runs. URP setup is the same file the Linux build uses."""
+    from prepare_unity_project import IAMFISH_URP_SETUP_CS, ensure_cs_with_meta
+    ensure_cs_with_meta(project / "Assets/Editor/IamFishUrpSetup.cs", IAMFISH_URP_SETUP_CS)
+    ensure_cs_with_meta(project / EDITOR_CS_INSTALL, EDITOR_CS_SOURCE.read_text(encoding="utf-8"))
+
+
+def copy_project_settings(project: Path, target: Path) -> Path:
+    """Copy ProjectSettings for this build only, so Android settings never reach the shared project."""
+    storage.check(target)
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(project / "ProjectSettings", target)
+    return target
+
+
+def unity_flags(scenes: str) -> list[str]:
+    return [
+        str(UNITY_EDITOR_PATH), "-batchmode", "-nographics", "-quit",
+        "-projectPath", "/work/unity_project",
+        "-buildTarget", "Android",
+        "-executeMethod", "IamFishAndroidBuild.BuildAndroidPlayer",
+        "-iamfishAndroidOutput", f"/work/build_out/{APK_NAME}",
+        "-iamfishBuildScenes", scenes,
+        "-logFile", "/src/generated/logs/unity_android_build.log",
+    ]
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def inspect_apk(apk: Path) -> dict[str, Any]:
+    """Native libraries and ABIs inside the APK (zip listing only, no extraction)."""
+    with zipfile.ZipFile(apk) as archive:
+        names = set(archive.namelist())
+    abis = sorted({name.split("/")[1] for name in names if name.startswith("lib/") and name.count("/") >= 2})
+    return {
+        "missing_native_libs": [lib for lib in REQUIRED_NATIVE_LIBS if lib not in names],
+        "abis": abis,
+        "extra_abis": [abi for abi in abis if abi != "arm64-v8a"],
+    }
+
+
+def badging(editor: Path, apk: Path) -> dict[str, Any]:
+    """Package, SDK levels, native code and debuggable flag from the bundled aapt2."""
+    aapt2 = editor / prereq.PLAYER_RELATIVE / "SDK/build-tools" / prereq.BUILD_TOOLS / "aapt2"
+    if not aapt2.is_file():
+        return {"error": f"aapt2 not found: {aapt2}"}
+    proc = subprocess.run([str(aapt2), "dump", "badging", str(apk)], capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        return {"error": (proc.stderr or proc.stdout).strip()[:300]}
+    keep = ("package:", "sdkVersion:", "targetSdkVersion:", "native-code:", "application-debuggable")
+    return {"lines": [line for line in proc.stdout.splitlines() if line.startswith(keep)]}
+
+
+def verify_artifacts(output: Path, max_obb_bytes: int, editor: Path) -> dict[str, Any]:
+    """APK contents, the single main OBB, and the size limits. Returns the findings with an `errors` list."""
+    errors: list[str] = []
+    apk = output / APK_NAME
+    result: dict[str, Any] = {"apk": {"path": str(apk), "exists": apk.is_file()}, "obb": None, "errors": errors}
+    if not apk.is_file():
+        errors.append(f"APK missing: {apk}")
+        return result
+    contents = inspect_apk(apk)
+    result["apk"].update(contents, bytes=apk.stat().st_size, sha256=sha256_file(apk), badging=badging(editor, apk))
+    if contents["missing_native_libs"]:
+        errors.append(f"APK lacks native libraries: {contents['missing_native_libs']}")
+    if contents["extra_abis"]:
+        errors.append(f"APK contains other ABIs: {contents['extra_abis']}")
+    if result["apk"]["bytes"] > MAX_APK_BYTES:
+        errors.append(f"APK larger than {MAX_APK_BYTES // GIB} GiB")
+    obbs = sorted(output.glob("main.*.obb"))
+    if len(obbs) != 1:
+        errors.append(f"expected one main OBB, found {len(obbs)}")
+        return result
+    size = obbs[0].stat().st_size
+    result["obb"] = {"path": str(obbs[0]), "bytes": size}
+    if size > max_obb_bytes:
+        errors.append(f"main OBB {size / GIB:.2f} GiB exceeds the {max_obb_bytes / GIB:.2f} GiB limit")
+    return result
+
+
+def android_failure_lines(log: Path) -> list[str]:
+    """Gradle, IL2CPP and SDK failures that the generic parser does not recognise."""
+    if not log.is_file():
+        return []
+    found = []
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        lower = line.lower()
+        if any(marker in lower for marker in ANDROID_FAILURE_MARKERS) and ("error" in lower or "failed" in lower):
+            found.append(line[:300])
+    return found[:50]
+
+
+def run_editor(command: list[str], timeout: int) -> tuple[int, bool]:
+    """Returns (exit code, timed out)."""
+    try:
+        return subprocess.run(command, cwd=str(ROOT), timeout=timeout, check=False).returncode, False
+    except subprocess.TimeoutExpired:
+        return 124, True
+
+
+def require_writable_settings(project: Path) -> None:
+    settings = project / "Assets" / "Settings"
+    if settings.is_dir() and not all(os.access(path, os.W_OK) for path in settings.iterdir()):
+        raise PreconditionError(f"Generated URP settings are not writable in the local editor: {settings}")
+
+
+def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, dict[str, Any]]:
+    """Shared-project steps (same as Linux) plus the Android-only ProjectSettings copy. Returns (overlay, settings copy, migration)."""
+    cache = storage.library(project, storage.ANDROID_TARGET)
+    storage.preflight(project, cache, "local-editor", EDITOR_IMAGE, True, storage.ANDROID_TARGET, "AndroidPlayer")
+    handle_unity_lockfile(project, "local-editor", EDITOR_IMAGE, cache)
+    migration = run_urp_migration_prebuild(project)
+    if not migration.get("passed"):
+        raise PreconditionError(f"URP prebuild migration failed: {migration.get('error')}")
+    cache.mkdir(parents=True, exist_ok=True)
+    overlay = prepare_unity_project_overlay(project, cache)
+    settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
+    remove_unwritable_script_assembly_cache(cache)
+    install_android_scripts(project)
+    discard_compiled_scripts(cache)
+    require_writable_settings(project)
+    return overlay, settings, migration
+
+
+def run_build(args: argparse.Namespace, project: Path) -> dict[str, Any]:
+    """Prepare the managed Library and project copy, run the editor, verify the artifacts, publish on success."""
+    license_file = resolve_license(args)
+    overlay, settings, migration = prepare_project(project, license_file)
+    run_id = uuid.uuid4().hex
+    output = storage.check(args.output_root / run_id)
+    output.mkdir(parents=True, exist_ok=True)
+    BUILD_LOG_PATH.unlink(missing_ok=True)
+    command = storage.local_prefix(project, overlay, LOGS_DIR, license_file, output, temp="android",
+                                   overrides={"ProjectSettings": settings}) + unity_flags(args.scenes)
+    print(f"[build_unity_android] Building Android ARM64 IL2CPP in {output} (run={run_id})")
+    started = time.monotonic()
+    code, timed_out = run_editor(command, args.build_timeout)
+    audit = parse_unity_build_log(BUILD_LOG_PATH, tag="IamFishAndroidBuild")
+    artifacts = verify_artifacts(output, int(args.max_obb_gib * GIB), storage.EDITOR)
+    errors = list(audit["build_errors"]) + android_failure_lines(BUILD_LOG_PATH) + artifacts["errors"]
+    if timed_out:
+        errors.insert(0, f"Editor timed out after {args.build_timeout}s")
+    summary = (audit.get("build_summary_result") or "").lower()
+    passed = (not timed_out and code == 0 and audit["cs_errors_count"] == 0 and not audit["license_errors"]
+              and summary == "succeeded" and not errors)
+    if passed:
+        storage.atomic_link(args.output_root / "current", output)
+    return {
+        "status": "PASSED" if passed else "FAILED", "run_id": run_id, "output_dir": str(output),
+        "exit_code": code, "duration_sec": round(time.monotonic() - started, 2),
+        "cs_errors_count": audit["cs_errors_count"], "build_summary_result": audit.get("build_summary_result"),
+        "build_errors": errors, "build_diagnostics": audit["build_diagnostics"][:50],
+        "urp_migration": migration, "artifacts": artifacts,
+        "log_path": str(BUILD_LOG_PATH.relative_to(ROOT)),
+    }
+
+
+def inventory(args: argparse.Namespace, project: Path) -> tuple[list[prereq.Check], dict[str, Any]]:
+    """Every prerequisite, plus the disk and OBB projection. Read only."""
+    license_file = resolve_license(args)
+    payload, payload_source = payload_bytes(LINUX_PAYLOAD)
+    enabled = prereq.enabled_scene_count(project)
+    selected = selected_scene_count(args.scenes, enabled)
+    projected = projected_obb_bytes(payload, selected, enabled)
+    cache = storage.library(project, storage.ANDROID_TARGET)
+    library_present = cache.is_dir() and any(cache.iterdir())
+    needed = prereq.estimate_needed_bytes(payload, library_present)
+    free = shutil.disk_usage(existing_ancestor(storage.ROOT)).free
+    checks = [
+        *prereq.tool_checks(storage.EDITOR),
+        *prereq.host_checks(license_file, free, needed, prereq.find_bwrap()),
+        *prereq.project_checks(project),
+        prereq.Check("obb_projection", projected <= args.max_obb_gib * GIB,
+                     f"projected main OBB {projected / GIB:.2f} GiB (limit {args.max_obb_gib:.2f} GiB; "
+                     f"{selected}/{enabled} scenes; payload {payload / GIB:.2f} GiB, {payload_source})",
+                     "Select fewer scenes with --scenes, or raise --max-obb-gib for a sideload-only build."),
+    ]
+    facts = {"payload_bytes": payload, "payload_source": payload_source, "enabled_scenes": enabled,
+             "selected_scenes": selected, "projected_obb_bytes": projected, "library_present": library_present,
+             "needed_free_bytes": needed, "free_bytes": free, "library_cache": str(cache)}
+    return checks, facts
+
+
+def write_report(path: Path, status: str, project: Path, checks: list[prereq.Check], facts: dict[str, Any],
+                 build: dict[str, Any] | None) -> None:
+    report = {
+        "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "status": status,
+        "target": f"Android arm64-v8a IL2CPP development, OpenGLES3, placeholder package {PACKAGE_PLACEHOLDER}",
+        "project_dir": str(project),
+        "prerequisites": [asdict(check) for check in checks],
+        "blocked": [asdict(check) for check in prereq.blocked(checks)],
+        "sizing": facts,
+        "build": build,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"[build_unity_android] Wrote report: {path} (status={status})")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        project = validate_project_dir(
+            args.project_dir or Path(os.environ.get("IAMFISH_UNITY_PROJECT_DIR") or DEFAULT_PROJECT_DIR),
+            require_exists=False)
+        checks, facts = inventory(args, project)
+    except (PreconditionError, storage.StorageError) as exc:
+        print(f"[build_unity_android] ERROR: {exc}", file=sys.stderr)
+        return 3
+    blocked = prereq.blocked(checks)
+    if args.check_only or blocked:
+        status = "BLOCKED" if blocked else "PREFLIGHT_PASSED"
+        write_report(args.report or CHECK_REPORT_PATH, status, project, checks, facts, None)
+        for check in blocked:
+            print(f"  BLOCKED {check.name}: {check.detail}. {check.fix}", file=sys.stderr)
+        return 0 if status == "PREFLIGHT_PASSED" else 2
+    try:
+        with storage.locked():
+            build = run_build(args, project)
+    except (PreconditionError, storage.StorageError) as exc:
+        print(f"[build_unity_android] ERROR: {exc}", file=sys.stderr)
+        failure = {"status": "FAILED", "build_errors": [str(exc)]}
+        write_report(args.report or BUILD_REPORT_PATH, "FAILED", project, checks, facts, failure)
+        return 3
+    write_report(args.report or BUILD_REPORT_PATH, build["status"], project, checks, facts, build)
+    return 0 if build["status"] == "PASSED" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
