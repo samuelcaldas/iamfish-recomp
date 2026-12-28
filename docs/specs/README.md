@@ -1,6 +1,7 @@
 # Specifications Index
 
 - [Unity Linux storage](unity-build-storage/spec.md), [operations](unity-build-storage/plan.md) and [retention](unity-build-storage/retention-policy.md).
+- [GLES3 readiness for Android](hdrp-urp-visual-remediation/gles3-readiness.md) (`draft`): OpenGL ES 3.0 shader and texture blockers, the sky and fog pass design, texture plan and memory per scene class.
 
 | Spec | Plan | Status | Summary |
 |---|---|---|---|

@@ -8,6 +8,7 @@
 - [HDRP → URP Mapping & Porting Status](sot/hdrp-to-urp-mapping.md): Target mappings, the URP-only package policy, current automation limits, and structural guardrails.
 - [HDRP-to-URP Visual Artifact Diagnosis & Remediation](specs/hdrp-urp-visual-remediation/spec.md), [Plan](specs/hdrp-urp-visual-remediation/plan.md), [588-blocker priorities](specs/hdrp-urp-visual-remediation/blocker-prioritization.md), [Scene Matrix](specs/hdrp-urp-visual-remediation/scene-matrix.md), and [Visual Evidence](specs/hdrp-urp-visual-remediation/visual-evidence.md): Evidence-backed diagnosis, prioritized correction order, all-scene inventory, and status for all 21 scenes.
 - [Visual root causes](specs/hdrp-urp-visual-remediation/root-causes.md): Why the URP image is wrong, how many assets each cause reaches, and the evidence. Read before any visual fix.
+- [GLES3 readiness for Android](specs/hdrp-urp-visual-remediation/gles3-readiness.md): OpenGL ES 3.0 blockers with counts, the sky and fog and over-limit shader designs, texture formats and memory per scene class.
 - [Decompilation Scope & Blocker Inventory](sot/decompilation-blockers.md): Empirical Tier 1–3 managed decompilation counts, AssetRipper deferral rationale, and 9-category compilation/portability blockers.
 - [Specifications Index](specs/README.md): Feature and porting specifications (`docs/specs/`).
 - [Active 588-blocker implementation plan](plans/enchanted-inventing-falcon-of-e8951f5d-be63-4962-a1de-527c682d1657.md): Current execution plan, evidence gates, and verification order.

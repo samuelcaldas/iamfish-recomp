@@ -23,6 +23,8 @@ Unity `2020.3.9f1` project reconstruction and cross-platform port of *I Am Fish*
 - Check probes after a real Unity import (about 1 min, before a player build): `.venv/bin/python scripts/check_probe_import.py` (writes `generated/probe-import-report.json`). Reject blank captures after a smoke run: `.venv/bin/python scripts/check_captures.py CAPTURE_DIR`
 - Diagnose visual defects by root cause ([findings](docs/specs/hdrp-urp-visual-remediation/root-causes.md)): `python3 scripts/urp_diagnostics/{census_conversion_loss,census_compiled_out_scripts}.py` (write `generated/*.json`); `extract_original_shaders.py` (recovers original shader programs, needs UnityPy) and `exposure_experiment.py` (patched player, needs UnityPy and numpy); `compare_sky.py` (sky model against the original probes); `check_sky_model.py` (the game's C# sky against that model, needs dotnet)
 - All static checks: `python3 tools/check_all.py`
+- GLES3 shader audit (static, no Unity): `python3 scripts/audit_gles3.py --assets <Assets>` (writes `generated/gles3-audit.json`; exit 1 on an open hard issue; allow-list `scripts/gles3_allowlist.json`)
+- Android texture plan (check by default, `--apply` only after a probe import): `python3 scripts/prepare_android_textures.py --assets <Assets> [--check | --apply]` (writes `generated/android-texture-plan.json`; design in [GLES3 readiness](docs/specs/hdrp-urp-visual-remediation/gles3-readiness.md))
 - Desktop validation build & run: `python3 tools/build_desktop.py`
 - Android build: `python3 tools/build_android.py`
 - Switch `.nro` build: `python3 tools/build_switch.py`

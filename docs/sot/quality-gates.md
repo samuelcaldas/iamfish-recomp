@@ -10,6 +10,7 @@ Automated quality gates enforce repository integrity, C# 8.0 compatibility, Unit
 | **Gate A: Offline Roslyn C# 8.0** | `python3 scripts/verify_unity_compile.py --gate-a-only` | Compiles `UnityEngine.UI`, `UnityEditor.UI`, all active `.asmdef`, and `Assembly-CSharp` with `-langversion:8.0` in `iamfish-unity:2020.3.9f1`. `0` errors. |
 | **Gate B: Unity Editor Batchmode** | `python3 scripts/verify_unity_compile.py --license-file ~/.local/share/unity3d/Unity/Unity_lic.ulf` | Full Unity `2020.3.9f1` Editor import and script compilation in `docker-dev`. `0` C# errors. |
 | **Gate Linux: Build & Vulkan UI Smoke** | `python3 scripts/build_unity_linux.py` + `python3 scripts/test_linux_ui_flow.py` (`tests/test_build_unity_linux.py`; Tesseract required for save-panel visibility) | Builds `StandaloneLinux64` (`IAmFish.x86_64`) as a Development Build by default; pass `--release` for a non-development artifact. Launches on host Vulkan/X11, verifies bootstrap services and no crash, `DllNotFoundException`, or `NullReferenceException`, uses OCR to confirm the `SELECT SAVE DATA` panel is visible, then requires the map and gameplay scenes to load. |
+| **Gate GLES3: Static Shader Limits** | `python3 scripts/audit_gles3.py --assets <Assets>` (`tests/test_gles3_audit.py`) | OpenGL ES 3.0 minimums on every URP shader family and C# API use. Exit `0`: no open hard issue; every allow-list entry matches an issue (`scripts/gles3_allowlist.json`). Writes `generated/gles3-audit.json`. |
 
 ## Planned Gates (Android & Switch)
 
