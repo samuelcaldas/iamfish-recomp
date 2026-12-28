@@ -65,6 +65,23 @@ The same player was captured twice on 20 scenes. Only GI and light values change
 
 Limits: 70 BC6H lightmaps were set to zero instead of scaled, which explains at least part of the darkening. The player was assembled from an interrupted build. Some captures use the menu camera. This is diagnosis, not visual acceptance.
 
+## Result of P1 in a real build, 2026-12-28
+
+Lights, exposure volumes, baked GI, emission and light clips converted per ADR 0004. The build passed with zero errors and the smoke loaded 20 of 20 requested scenes (Bootstrap not requested) with zero exceptions. Left: start of the day. Right: new build, which also includes the depth fix.
+
+![Reference exposure build](evidence/reference-exposure-build-2026-12-28.png)
+
+| Result | Scenes |
+|---|---|
+| Whiteout gone, textures visible | Aquarium, Cut_scene_reunion, MainMenuEnvironment, Flying_1, Gold_1, Puffer_1, SpaceShuttle |
+| Better, exterior still white | GameIntro, Gold_2 |
+| White patches gone, now too dark to judge | Flying_3, Piranha_3 |
+| Neon colors restored, room still dark | Puffer_3 |
+| Practically unchanged | Flying_2, Gold_3, Piranha_1, Puffer_2 |
+| Worse: too bright | Piranha_2 (night scene; its volume has fixed EV 9.7 and raises an unconverted sky and fog) |
+
+Not visual approval. The dark and unchanged scenes point to R4 (no lightmap in custom shaders) and R10 (sky, fog and ambient), which are not fixed yet.
+
 ## Player log
 
 - 23 `The referenced script (CutsceneCameraFX) on this Behaviour is missing!` lead to R8.
