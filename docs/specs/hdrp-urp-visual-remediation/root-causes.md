@@ -82,6 +82,13 @@ Lights, exposure volumes, baked GI, emission and light clips converted per ADR 0
 
 Not visual approval. The dark and unchanged scenes point to R4 (no lightmap in custom shaders) and R10 (sky, fog and ambient), which are not fixed yet.
 
+## P2 findings, 2026-12-28
+
+- The "auto UV offset" of `pbr_standard` and the layered graph adds `(x + y + z)` of the object position times the speed. The earlier port used the clock, so those textures scrolled. Fixed.
+- All 19 terrains used `URP/Lit`, which ignores terrain layers. They now use `Terrain/Lit`.
+- `_tintMask` defaults to white in the originals; the port defaulted to black.
+- The layered shader samples 20 textures plus lighting inputs. That is above the 16 units GLES3 guarantees; check it on Android in P6.
+
 ## Player log
 
 - 23 `The referenced script (CutsceneCameraFX) on this Behaviour is missing!` lead to R8.

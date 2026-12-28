@@ -23,7 +23,7 @@ from typing import Any
 
 from urp_io import Changes, configure_manifest, write_changed, HDRP, VERSION
 from urp_conversion import LIT, RULE_VERSION, convert_cameras, transitions, resolve_texture
-from urp_conversion import LIGHTING, SHADERS, shader_for, install_shaders
+from urp_conversion import LIGHTING, SHADERS, TERRAIN_LIT, shader_for, install_shaders
 import urp_reference
 from urp_exposure import (
     LIGHT_CLIPS, convert_exposure_volume, convert_light_clip, convert_light_scripts, emission_scale)
@@ -557,7 +557,7 @@ def migrate_material(path, assets, reference, changes):
     clean_material = reference.get("materials", {}).get(re.sub(r"_case\d+(?=\.mat$)", "", relative))
     source_shader_path = source_shader_asset(relative, reference)
     shader = re.search(r"(?m)^  m_Shader: .*guid: ([a-f0-9]{32})", original)
-    lit = shader and shader[1] in (LIT, *SHADERS.values())
+    lit = shader and shader[1] in (LIT, TERRAIN_LIT, *SHADERS.values())
     if not lit and not _is_tmp_font_material(path, original):
         if relative.startswith("Resources/transitions/WellFired"):
             lines = original.splitlines()

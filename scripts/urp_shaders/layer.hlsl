@@ -1,16 +1,24 @@
 {
-    float2 uv = i.uv * LAYERUVs.xy + LAYERUVs.zw;
-    half4 base = SAMPLE_TEXTURE2D(LAYERBaseColour, sampler_lyr00BaseColour, uv);
-    half4 mask = SAMPLE_TEXTURE2D(LAYERTintMask, sampler_lyr00BaseColour, uv);
+    float2 enabled = float2(LAYEREnableAutoUVOffsetU, LAYEREnableAutoUVOffsetV);
+    float2 uv = ObjectUV(i.uv.xy, LAYERUVs, enabled, LAYERAutoUVOffsetSpeed, i.objectOffset);
+    float2 maskUV = LAYERTintMaskUseUV2 != 0 ? i.uv.zw : i.uv.xy;
+    maskUV = LAYERTintMaskEnableCustomUVControls != 0
+        ? ObjectUV(maskUV, LAYERTintMaskCustomUVs, float2(LAYERTintMaskEnableAUTOU, LAYERTintMaskEnableAUTOV), LAYERTintMaskAUTOSpeed, i.objectOffset)
+        : ObjectUV(maskUV, LAYERUVs, enabled, LAYERAutoUVOffsetSpeed, i.objectOffset);
+    half3 base = SAMPLE_TEXTURE2D(LAYERBaseColour, sampler_lyr00BaseColour, uv).rgb;
+    half4 mask = SAMPLE_TEXTURE2D(LAYERTintMask, sampler_lyr00BaseColour, maskUV);
+    mask = LAYERUseAlbedoTintMask != 0 ? half4(mask.rgb, mask.a * (LAYERTintMaskEnableChanA != 0)) : half4(1,0,0,0);
     half4 packed = SAMPLE_TEXTURE2D(LAYERMGOE, sampler_lyr00BaseColour, uv);
-    half3 n = UnpackNormalScale(SAMPLE_TEXTURE2D(LAYERNormalMap, sampler_lyr00BaseColour, uv), LAYERNormalStrength);
-    half3 tint = mask.r * LAYERTintR.rgb + mask.g * LAYERTintG.rgb + mask.b * LAYERTintB.rgb;
-    tint += saturate(1 - mask.r - mask.g - mask.b);
-    half weight = saturate(WEIGHT);
-    albedo = lerp(albedo, base.rgb * lerp(1, tint, LAYERUseAlbedoTintMask), weight);
-    normalTS = lerp(normalTS, n, weight);
-    metallic = lerp(metallic, packed.r * LAYERMetallicStrength, weight);
-    smoothness = lerp(smoothness, lerp(LAYERGlossMin, LAYERGlossMax, packed.g), weight);
-    occlusion = lerp(occlusion, packed.b, weight);
-    emission = lerp(emission, packed.a * LAYEREmissionColour.rgb * (LAYEREmissiveColourIntensity * REFERENCE_EXPOSURE) * LAYEREnableEmission, weight);
+    half3 layerAlbedo = TintedAlbedo(base, mask, LAYERTintR, LAYERTintG, LAYERTintB, LAYERTintA);
+    half3 layerNormal = UnpackGraphNormal(SAMPLE_TEXTURE2D(LAYERNormalMap, sampler_lyr00BaseColour, uv), LAYERNormalStrength);
+    half3 glow = packed.a * (LAYEREnableAlbedoEmission != 0 ? layerAlbedo : LAYEREmissionColour.rgb);
+    float glowEV = LAYEREnableAlbedoEmission != 0 ? LAYERAlbedoEmissionIntensity : LAYEREmissiveColourIntensity;
+    half3 layerEmission = LAYEREnableEmission != 0 ? GraphEmission(glow, glowEV) : 0;
+    half weight = WEIGHT;
+    surface.albedo = lerp(surface.albedo, layerAlbedo, weight);
+    surface.normalTS = lerp(surface.normalTS, layerNormal, weight);
+    surface.metallic = lerp(surface.metallic, packed.r * LAYERMetallicStrength, weight);
+    surface.smoothness = lerp(surface.smoothness, lerp(LAYERGlossMin, LAYERGlossMax, packed.g), weight);
+    surface.occlusion = lerp(surface.occlusion, packed.b, weight);
+    surface.emission = lerp(surface.emission, layerEmission, weight);
 }

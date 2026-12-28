@@ -10,7 +10,7 @@ from urp_exposure import (EXPOSURE, HDRP_LIGHT_DATA, LIGHT_SCRIPTS, convert_expo
                           light_intensity, light_scripts, post_exposure)
 from audit_urp_migration import audit_exposure_migration, URP_COLOR_ADJUSTMENTS_SCRIPT_GUID
 from migrate_hdrp_to_urp import convert_emission
-from urp_conversion import dissolve_shader, layered_shader, standard_shader
+from urp_opaque import dissolve_shader, layered_shader, standard_shader
 from urp_reference import scene_data
 
 DISTANCE = next(guid for guid, rule in LIGHT_SCRIPTS.items() if rule['unit'] == 'authored')

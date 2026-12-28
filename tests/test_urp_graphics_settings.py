@@ -106,15 +106,14 @@ class GraphicsSettingsPatchTests(unittest.TestCase):
         self.assertIn("default: return new string[0];", template)
 
     def test_dissolve_graph_uses_custom_shader_with_preserved_material_inputs(self):
-        shader = urp_conversion.dissolve_shader()
+        shader = urp_conversion.shader_source('Dissolve')
         self.assertIn('Shader "IAmFish/Dissolve"', shader)
-        self.assertIn('_disolveValue ("DisolveValue", Range(0,1))', shader)
+        self.assertIn('_disolveValue ("_disolveValue", Float)', shader)
         self.assertIn('TEXTURE2D(_baseColour);', shader)
         self.assertIn('TEXTURE2D(_normalMap);', shader)
         self.assertIn('TEXTURE2D(_mgoeMap);', shader)
-        self.assertIn('clip(dissolveNoise - dissolveAmount', shader)
+        self.assertIn('clip(DissolveNoise(uv0) - _disolveValue)', shader)
         self.assertIn('Color_a7ac5dc1aa5a4414bce65266f7897e7d.rgb', shader)
-        self.assertNotIn('UsePass "Universal Render Pipeline/Lit/ShadowCaster"', shader)
 
         reference = {
             "guid_paths": {
@@ -155,7 +154,7 @@ class GraphicsSettingsPatchTests(unittest.TestCase):
                     urp_conversion.shader_for("Material/test.mat", material, reference),
                     urp_conversion.SHADERS[family],
                 )
-                shader_source = (SCRIPTS_DIR / "urp_shaders" / f"{family}.shader").read_text()
+                shader_source = urp_conversion.shader_source(family)
                 self.assertIn(texture_property, shader_source)
                 self.assertIn("UniversalForward", shader_source)
 

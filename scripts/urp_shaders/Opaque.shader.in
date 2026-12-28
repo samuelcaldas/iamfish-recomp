@@ -1,0 +1,189 @@
+Shader "IAmFish/FAMILY"
+{
+    Properties {
+        _Cull ("Cull", Float) = 2
+        _AlphaClip ("Alpha clip", Float) = 0
+        _DoubleSidedConstants ("Back face normal", Vector) = (1,1,1,0)
+        // PROPERTIES
+    }
+    SubShader {
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" }
+        Cull [_Cull]
+        HLSLINCLUDE
+        #pragma target 3.5
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+        // TEXTURES
+        CBUFFER_START(UnityPerMaterial)
+        float _Cull, _AlphaClip;
+        float4 _DoubleSidedConstants;
+        // PARAMETERS
+        CBUFFER_END
+        float4 _IamFishIndirect;
+        float3 _LightDirection;
+
+        struct Attributes {
+            float3 position : POSITION; float3 normal : NORMAL; float4 tangent : TANGENT;
+            float2 uv : TEXCOORD0; float2 lightmapUV : TEXCOORD1; float2 uv2 : TEXCOORD2;
+            half4 color : COLOR;
+            UNITY_VERTEX_INPUT_INSTANCE_ID
+        };
+        struct Varyings {
+            float4 pos : SV_POSITION; float3 world : TEXCOORD0; float4 uv : TEXCOORD1;
+            half3 normal : TEXCOORD2; half4 tangent : TEXCOORD3;
+            DECLARE_LIGHTMAP_OR_SH(lightmapUV, vertexSH, 4);
+            float objectOffset : TEXCOORD5; half4 color : COLOR;
+        };
+        struct DepthVaryings {
+            float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float objectOffset : TEXCOORD1;
+            half3 normal : TEXCOORD2;
+        };
+        struct SurfaceValues {
+            half3 albedo, normalTS, emission;
+            half metallic, smoothness, occlusion;
+        };
+
+        // The original graphs shift "auto offset" UVs by the object position, so copies differ. Nothing moves.
+        float ObjectOffset() { return dot(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), 1); }
+        float2 ObjectUV(float2 uv, float4 scaleOffset, float2 enabled, float speed, float objectOffset) {
+            return uv * scaleOffset.xy + scaleOffset.zw + objectOffset * speed * (enabled != 0);
+        }
+        half3 TintedAlbedo(half3 base, half4 mask, half4 red, half4 green, half4 blue, half4 alpha) {
+            half3 tint = saturate(red.rgb * mask.r + green.rgb * mask.g + blue.rgb * mask.b + alpha.rgb * mask.a);
+            half weight = dot(saturate(half4(red.a, green.a, blue.a, alpha.a) * mask), 1);
+            return base + weight * (base * tint - base);
+        }
+        half3 UnpackGraphNormal(half4 packed, float strength) {
+            half3 n = UnpackNormal(packed);
+            return half3(n.xy * strength, lerp(1, n.z, saturate(strength)));
+        }
+        // Graph intensity is EV100, converted to nits as 2^(EV - 3). See ADR 0004.
+        half3 GraphEmission(half3 colour, float ev) { return colour * (exp2(ev - 3) * REFERENCE_EXPOSURE); }
+
+        // FUNCTIONS
+        void DisplaceVertex(inout Attributes a) {
+            // VERTEX
+        }
+        void ClipSurface(float2 uv0, float objectOffset) {
+            // CLIP
+        }
+
+        DepthVaryings DepthOf(Attributes a, bool shadow) {
+            UNITY_SETUP_INSTANCE_ID(a);
+            DisplaceVertex(a);
+            DepthVaryings o;
+            float3 world = TransformObjectToWorld(a.position);
+            float3 normal = TransformObjectToWorldNormal(a.normal);
+            o.pos = shadow ? TransformWorldToHClip(ApplyShadowBias(world, normal, _LightDirection)) : TransformWorldToHClip(world);
+            if (shadow) {
+                #if UNITY_REVERSED_Z
+                o.pos.z = min(o.pos.z, o.pos.w * UNITY_NEAR_CLIP_VALUE);
+                #else
+                o.pos.z = max(o.pos.z, o.pos.w * UNITY_NEAR_CLIP_VALUE);
+                #endif
+            }
+            o.uv = a.uv;
+            o.objectOffset = ObjectOffset();
+            o.normal = normal;
+            return o;
+        }
+        DepthVaryings DepthVertex(Attributes a) { return DepthOf(a, false); }
+        DepthVaryings ShadowVertex(Attributes a) { return DepthOf(a, true); }
+        half4 DepthFragment(DepthVaryings i) : SV_Target {
+            ClipSurface(i.uv, i.objectOffset);
+            return 0;
+        }
+        half4 NormalsFragment(DepthVaryings i) : SV_Target {
+            ClipSurface(i.uv, i.objectOffset);
+            return half4(PackNormalOctRectEncode(TransformWorldToViewDir(i.normal, true)), 0, 0);
+        }
+        ENDHLSL
+
+        Pass {
+            Name "ForwardLit"
+            Tags { "LightMode"="UniversalForward" }
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile _ LIGHTMAP_SHADOW_MIXING
+            #pragma multi_compile _ SHADOWS_SHADOWMASK
+            #pragma multi_compile _ DIRLIGHTMAP_COMBINED
+            #pragma multi_compile _ LIGHTMAP_ON
+            #pragma multi_compile_instancing
+
+            Varyings vert(Attributes a) {
+                UNITY_SETUP_INSTANCE_ID(a);
+                DisplaceVertex(a);
+                Varyings o;
+                o.world = TransformObjectToWorld(a.position);
+                o.pos = TransformWorldToHClip(o.world);
+                o.normal = TransformObjectToWorldNormal(a.normal);
+                o.tangent = half4(TransformObjectToWorldDir(a.tangent.xyz), a.tangent.w * GetOddNegativeScale());
+                o.uv = float4(a.uv, a.uv2);
+                o.objectOffset = ObjectOffset();
+                o.color = a.color;
+                OUTPUT_LIGHTMAP_UV(a.lightmapUV, unity_LightmapST, o.lightmapUV);
+                OUTPUT_SH(o.normal, o.vertexSH);
+                return o;
+            }
+            void ReadSurface(Varyings i, half3x3 frame, half3 view, inout SurfaceValues surface) {
+                // SURFACE
+            }
+            half4 frag(Varyings i, half face : VFACE) : SV_Target {
+                ClipSurface(i.uv.xy, i.objectOffset);
+                half3 flip = _Cull < 1 && face < 0 ? _DoubleSidedConstants.xyz : half3(1,1,1);
+                half3 bitangent = cross(i.normal, i.tangent.xyz) * i.tangent.w;
+                half3x3 frame = half3x3(i.tangent.xyz * flip.x, bitangent * flip.y, i.normal * flip.z);
+                InputData data = (InputData)0;
+                data.positionWS = i.world;
+                data.viewDirectionWS = SafeNormalize(GetWorldSpaceViewDir(i.world));
+                SurfaceValues surface = (SurfaceValues)0;
+                ReadSurface(i, frame, data.viewDirectionWS, surface);
+                data.normalWS = NormalizeNormalPerPixel(TransformTangentToWorld(surface.normalTS, frame));
+                data.shadowCoord = TransformWorldToShadowCoord(i.world);
+                data.bakedGI = SAMPLE_GI(i.lightmapUV, i.vertexSH, data.normalWS) * lerp(1, _IamFishIndirect.x, _IamFishIndirect.w);
+                if (_IamFishIndirect.z > 0 && distance(i.world, _WorldSpaceCameraPos) > _IamFishIndirect.z)
+                    data.shadowCoord = float4(0,0,2,1);
+                data.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.pos);
+                data.shadowMask = SAMPLE_SHADOWMASK(i.lightmapUV);
+                return UniversalFragmentPBR(data, surface.albedo, surface.metallic, half3(0,0,0),
+                    surface.smoothness, surface.occlusion, surface.emission, 1);
+            }
+            ENDHLSL
+        }
+        Pass {
+            Name "ShadowCaster"
+            Tags { "LightMode"="ShadowCaster" }
+            ZWrite On ZTest LEqual ColorMask 0
+            HLSLPROGRAM
+            #pragma vertex ShadowVertex
+            #pragma fragment DepthFragment
+            #pragma multi_compile_instancing
+            ENDHLSL
+        }
+        Pass {
+            Name "DepthOnly"
+            Tags { "LightMode"="DepthOnly" }
+            ZWrite On ColorMask 0
+            HLSLPROGRAM
+            #pragma vertex DepthVertex
+            #pragma fragment DepthFragment
+            #pragma multi_compile_instancing
+            ENDHLSL
+        }
+        Pass {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex DepthVertex
+            #pragma fragment NormalsFragment
+            #pragma multi_compile_instancing
+            ENDHLSL
+        }
+    }
+}

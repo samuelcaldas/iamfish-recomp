@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Compile every generated and handwritten URP shader for Vulkan and GLES3.
+
+Uses a scratch Unity project with only the URP package, so a run takes about a
+minute instead of a full player build. The game project is only read.
+
+Args:    --license-file PATH   Unity .ulf (default: ~/.local/share/unity3d/Unity/Unity_lic.ulf)
+         --timeout SECONDS     Editor limit (default: 1200)
+Inputs:  installed Unity 2020.3.9f1 and the managed storage root (scripts/iamfish_storage.py)
+Output:  generated/shader-compile-report.json, generated/logs/shader_compile.log; exit 1 on any error
+Example: python3 scripts/check_urp_shaders.py
+"""
+import argparse
+import collections
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import iamfish_storage as storage
+from urp_conversion import SHADERS, SOURCE, shader_source
+
+REPO = Path(__file__).resolve().parents[1]
+LOGS = REPO / 'generated/logs'
+REPORT = REPO / 'generated/shader-compile-report.json'
+PACKAGE = 'com.unity.render-pipelines.universal'
+MODULES = ('terrain', 'physics', 'particlesystem', 'animation', 'ui', 'vr', 'xr', 'imgui', 'jsonserialize', 'terrainphysics')
+
+
+def prepare(project):
+    """Rewrite the scratch project inputs, keeping its import cache."""
+    editor = project / 'Assets/Editor'
+    shaders = project / 'Assets/Shader'
+    for path in (editor, shaders, project / 'Packages', project / 'ProjectSettings', LOGS):
+        path.mkdir(parents=True, exist_ok=True)
+    dependencies = {PACKAGE: '10.5.0', **{f'com.unity.modules.{name}': '1.0.0' for name in MODULES}}
+    (project / 'Packages/manifest.json').write_text(json.dumps({'dependencies': dependencies}))
+    (project / 'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: 2020.3.9f1\n')
+    shutil.copy(REPO / 'scripts/urp_diagnostics/ShaderCompileGate.cs', editor)
+    sources = {f'IamFish{name}.shader': shader_source(name) for name in SHADERS}
+    sources.update({path.name: path.read_text() for path in (SOURCE.parent / 'urp_fog').glob('*.shader')})
+    for name, text in sources.items():
+        (shaders / name).write_text(text)
+    (project / 'Assets/result.tsv').unlink(missing_ok=True)
+    return sorted(sources)
+
+
+def summarize(rows, expected):
+    """Split messages by severity and report shaders the editor never compiled."""
+    issues, compiled = collections.defaultdict(set), collections.Counter()
+    for severity, path, where, line, text in rows:
+        name = Path(path).name
+        if severity == 'ok':
+            compiled[name] += 1
+            continue
+        issues[severity.lower()].add((name, where if severity == 'Error' else '', line, text))
+    missing = [name for name in expected if not compiled[name]]
+    return {'compiled_variants': dict(sorted(compiled.items())), 'missing': missing,
+            'errors': sorted(issues['error']), 'warnings': sorted(issues['warning'])}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--license-file', type=Path, default=Path.home() / '.local/share/unity3d/Unity/Unity_lic.ulf')
+    parser.add_argument('--timeout', type=int, default=1200)
+    args = parser.parse_args()
+    if not args.license_file.is_file():
+        parser.error(f'missing Unity license: {args.license_file}')
+    project = storage.check(storage.ROOT / 'cache/shader-check')
+    expected = prepare(project)
+    log = LOGS / 'shader_compile.log'
+    command = storage.local_prefix(project, project, LOGS, args.license_file) + [
+        '/opt/unity/Editor/Unity', '-batchmode', '-nographics', '-quit', '-projectPath', '/work/unity_project',
+        '-executeMethod', 'ShaderCompileGate.Run', '-logFile', '/src/generated/logs/shader_compile.log']
+    status = subprocess.run(command, timeout=args.timeout, check=False).returncode
+    result = project / 'Assets/result.tsv'
+    if not result.is_file():
+        print(f'FAILED: editor exit {status} without a result; see {log}')
+        return 1
+    report = summarize([line.split('\t') for line in result.read_text().splitlines()], expected)
+    REPORT.write_text(json.dumps(report, indent=2) + '\n')
+    failed = bool(status or report['errors'] or report['missing'])
+    print(f"{'FAILED' if failed else 'PASSED'}: {len(expected)} shaders, {len(report['errors'])} errors, "
+          f"{len(report['warnings'])} warnings, missing {report['missing']}; report: {REPORT}")
+    for issue in report['errors'][:20]:
+        print('  ', *issue)
+    return int(failed)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

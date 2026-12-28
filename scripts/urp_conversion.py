@@ -2,7 +2,8 @@
 import json
 import re
 from pathlib import Path
-from urp_exposure import EXPOSURE, light_intensity
+from urp_exposure import light_intensity
+from urp_opaque import OPAQUE_FAMILIES
 from urp_reference import GUID, MASK, OWNER, SCRIPT
 from urp_camera_masks import URP_CAMERA_DATA_GUID
 
@@ -13,6 +14,7 @@ from urp_camera_masks import URP_CAMERA_DATA_GUID
 RULE_VERSION = 4
 HD_CAMERA = '23c1ce4fb46143f46bc5cb5224c934f6'
 LIT = '933532a4fcc9baf4fa0491de14d08ed7'
+TERRAIN_LIT = '69c1f799e772cb6438f56c23efccb782'
 
 
 LIGHTING = json.loads(Path(__file__).with_name('urp_lighting.json').read_text())
@@ -145,65 +147,16 @@ SHADERS = {'Standard': '9849da350bd44eb39477174c5328dca4',
            'Foliage': '9849da350bd44eb39477174c5328dca7',
            'ParticleClip': '9849da350bd44eb39477174c5328dca8',
            'TextureLerp': '9849da350bd44eb39477174c5328dca9',
-           'Cutout': '9849da350bd44eb39477174c5328dcaa'}
+           'Cutout': '9849da350bd44eb39477174c5328dcaa',
+           'Skin': '9849da350bd44eb39477174c5328dcab'}
 SOURCE = Path(__file__).parent / 'urp_shaders'
 
 
-def layered_shader():
-    """Expand the four serialized layer schemas into explicit HLSL bindings."""
-    sections = {key: [] for key in ('PROPERTIES', 'TEXTURES', 'PARAMETERS', 'LAYERS')}
-    layer = (SOURCE / 'layer.hlsl').read_text()
-
-    def declare(key, kind='Float', default='0'):
-        sections['PROPERTIES'].append(f'{key} ("{key}", {kind}) = {default}')
-        if kind == '2D':
-            sections['TEXTURES'].append(f'TEXTURE2D({key});')
-        else:
-            sections['PARAMETERS'].append(('float4 ' if kind == 'Vector' else 'float ') + key + ';')
-
-    declare('_globalBaseColourNoiseMap', '2D', '"white" {}')
-    for channel in 'RGB':
-        declare(f'_GBCNM{channel}UVs', 'Vector', '(1,1,0,0)')
-    for key in ('Intensity', 'AutoUVOffsetSpeed', 'EnableAutoUVOffsetU', 'AutoUVOffsetV'):
-        declare('_GBCNM' + key)
-    for number, weight in enumerate(('1', 'i.weights.r', 'i.weights.g', 'i.weights.b')):
-        prefix = f'_lyr0{number}'
-        for key, default in [('BaseColour', 'white'), ('MGOE', 'white'),
-                             ('NormalMap', 'bump'), ('TintMask', 'black')]:
-            prop = prefix + key
-            sections['PROPERTIES'].append(f'{prop} ("{prop}", 2D) = "{default}" {{}}')
-            sections['TEXTURES'].append(f'TEXTURE2D({prop});')
-        for key in ('UVs', 'TintR', 'TintG', 'TintB', 'EmissionColour', 'NormalStrength',
-                    'MetallicStrength', 'GlossMin', 'GlossMax', 'UseAlbedoTintMask',
-                    'EnableEmission', 'EmissiveColourIntensity'):
-            prop = prefix + key
-            vector = key.startswith('Tint') or key in ('EmissionColour', 'UVs')
-            default = '(1,1,0,0)' if key == 'UVs' else '(1,1,1,1)' if vector else '0'
-            kind = 'Vector' if vector else 'Float'
-            sections['PROPERTIES'].append(f'{prop} ("{prop}", {kind}) = {default}')
-            sections['PARAMETERS'].append(('float4 ' if vector else 'float ') + prop + ';')
-        code = layer
-        if number:
-            contrast = ('', '_lyr01VertexColourRContrast', '_Lyr02VertexColourGContrast', '_Lyr03VertexColourBContrast')[number]
-            declare(contrast, 'Float', '1')
-            declare(prefix + 'VBMM', '2D', '"white" {}')
-            declare(prefix + 'VBMMUVs', 'Vector', '(1,1,0,0)')
-            for key in ('ChannelROrG', 'ChannelRGOrB', 'ChannelRGBOrA', 'Invert',
-                        'EnableAutoUVOffsetU', 'EnableAutoUVOffsetV', 'AutoOffsetSpeed'):
-                declare(prefix + 'VBMM' + key)
-            modulation = (SOURCE / 'modulation.hlsl').read_text().replace('CONTRAST', contrast)
-            code = code.replace('half weight = saturate(WEIGHT);', modulation)
-        sections['LAYERS'].append(code.replace('LAYER', prefix).replace('WEIGHT', weight))
-    sections['LAYERS'].append((SOURCE / 'noise.hlsl').read_text())
-    template = (SOURCE / 'Layered.shader.in').read_text()
-    for key, lines in sections.items():
-        template = template.replace('// ' + key, '\n'.join(lines))
-    return with_exposure(template)
-
-
-def with_exposure(shader):
-    """Expand the ADR 0004 multiplier used by emission."""
-    return shader.replace('REFERENCE_EXPOSURE', format(EXPOSURE, '.8g'))
+def shader_source(name):
+    """Return the text of one installed family, generated or handwritten."""
+    if name in OPAQUE_FAMILIES:
+        return OPAQUE_FAMILIES[name]()
+    return (SOURCE / f'{name}.shader').read_text()
 
 
 def install_shaders(assets, changes):
@@ -215,13 +168,7 @@ def install_shaders(assets, changes):
                 raise ValueError(f'Foreign shader at {path}')
         else:
             changes.write(meta, f'fileFormatVersion: 2\nguid: {guid}\nShaderImporter:\n  externalObjects: {{}}\n')
-        generators = {
-            'Layered': layered_shader,
-            'Standard': standard_shader,
-            'Dissolve': dissolve_shader,
-        }
-        content = generators[name]() if name in generators else (SOURCE / f'{name}.shader').read_text()
-        changes.write(path, content)
+        changes.write(path, shader_source(name))
 
 
 def shader_for(relative, source, reference):
@@ -238,7 +185,7 @@ def shader_for(relative, source, reference):
         return SHADERS['Foliage']
     if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_ParticleLitWaterClip.shader.meta':
         return SHADERS['ParticleClip']
-    source_path = reference.get('guid_paths', {}).get(match[1]) if match else ''
+    source_path = reference.get('guid_paths', {}).get(match[1], '') if match else ''
     if source_path and 'LitDiffuseTextureLerp' in source_path:
         return SHADERS['TextureLerp']
     if source_path and ('pbr_standard_opacity' in source_path or 'pbr_standard_alpha' in source_path) and '_SurfaceType: 1' not in source:
@@ -247,80 +194,8 @@ def shader_for(relative, source, reference):
         return SHADERS['Standard']
     if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_WaterGraph.shader.meta':
         return SHADERS['Water']
+    if 'SSS_simple' in source_path:
+        return SHADERS['Skin']
+    if source_path == 'Shader/HDRP_TerrainLit.shader.meta':
+        return TERRAIN_LIT
     return LIT
-
-
-def standard_shader():
-    textures = {'_baseColour': 'white', '_normalMap': 'bump', '_mgoeMap': 'white',
-                '_tintMask': 'black', 'Texture2D_de65cdccc62040f28bf1363eefaf12cd': 'white'}
-    vectors = ('_UVs', '_tintR', '_tintG', '_tintB', '_emissiveColour')
-    floats = ('_enableAutoUVOffsetU', '_enableAutoUVOffsetV', '_autoUVOffsetSpeed',
-              '_UseBaseColourTintMask', '_metallicStrength', '_glossMin', '_glossMax',
-              '_enableIfMODGIsUsed', '_occlusionIntensity', '_normalMapStrength',
-              '_enableIfStandAloneIsUsed', '_enableEmission', '_emissiveColourIntensity',
-              '_enableAlbedoEmission', '_albedoEmissionIntensity')
-    properties = [f'{key} ("{key}", 2D) = "{value}" {{}}' for key, value in textures.items()]
-    properties.extend(f'{v} ("{v}", Vector) = (1,1,0,0)' for v in vectors)
-    properties.extend(f'{v} ("{v}", Float) = 0' for v in floats)
-    parameters = ['float4 ' + ', '.join(vectors) + ';', 'float ' + ', '.join(floats) + ';']
-    template = (SOURCE / 'Layered.shader.in').read_text()
-    template = template.replace('IAmFish/Layered', 'IAmFish/Standard').replace('sampler_lyr00BaseColour', 'sampler_baseColour')
-    template = template.replace('// PROPERTIES', '\n'.join(properties))
-    template = template.replace('// PARAMETERS', '\n'.join(parameters))
-    template = template.replace('// TEXTURES', '\n'.join(f'TEXTURE2D({key});' for key in textures))
-    return with_exposure(template.replace('// LAYERS', (SOURCE / 'standard.hlsl').read_text()))
-
-
-def dissolve_shader():
-    """Port the serialized fish dissolve controls onto the source-aware standard shader."""
-    shader = standard_shader().replace('Shader "IAmFish/Standard"', 'Shader "IAmFish/Dissolve"', 1)
-    shader = shader.replace(
-        '_Cull ("Cull", Float) = 2',
-        '_Cull ("Cull", Float) = 2\n'
-        '        _disolveValue ("DisolveValue", Range(0,1)) = 0\n'
-        '        Vector1_5539ca0c36964186bbff7332efd87b79 ("EdgeThickness", Float) = 0.015\n'
-        '        Color_a7ac5dc1aa5a4414bce65266f7897e7d ("EdgeColor", Color) = (0.4531862,1.236573,1.433962,0)',
-        1,
-    )
-    shader = shader.replace(
-        'float4 _IamFishIndirect;',
-        'float4 _IamFishIndirect;\n'
-        '            float _disolveValue, Vector1_5539ca0c36964186bbff7332efd87b79;\n'
-        '            half4 Color_a7ac5dc1aa5a4414bce65266f7897e7d;\n'
-        '            float hash21(float2 p) {\n'
-        '                p = frac(p * float2(123.34, 456.21));\n'
-        '                p += dot(p, p + 45.32);\n'
-        '                return frac(p.x * p.y);\n'
-        '            }\n'
-        '            float valueNoise(float2 p) {\n'
-        '                float2 cell = floor(p);\n'
-        '                float2 blend = frac(p);\n'
-        '                blend = blend * blend * (3.0 - 2.0 * blend);\n'
-        '                float lower = lerp(hash21(cell), hash21(cell + float2(1,0)), blend.x);\n'
-        '                float upper = lerp(hash21(cell + float2(0,1)), hash21(cell + 1.0), blend.x);\n'
-        '                return lerp(lower, upper, blend.y);\n'
-        '            }',
-        1,
-    )
-    shader = shader.replace(
-        'albedo = base * lerp(half3(1,1,1), tint, _UseBaseColourTintMask);',
-        'albedo = base * lerp(half3(1,1,1), tint, _UseBaseColourTintMask);\n'
-        'float2 dissolveUV = i.uv * _UVs.xy + _UVs.zw;\n'
-        'dissolveUV += _Time.y * _autoUVOffsetSpeed * float2(_enableAutoUVOffsetU, _enableAutoUVOffsetV);\n'
-        'float dissolveNoise = valueNoise(dissolveUV * 48.0);\n'
-        'float dissolveAmount = saturate(_disolveValue);\n'
-        'clip(dissolveNoise - dissolveAmount + 0.00001);\n'
-        'half dissolveEdge = 1.0 - smoothstep(0.0, max(0.0001, Vector1_5539ca0c36964186bbff7332efd87b79), dissolveNoise - dissolveAmount);\n'
-        'dissolveEdge *= step(0.0001, dissolveAmount);\n'
-        'albedo = lerp(albedo, Color_a7ac5dc1aa5a4414bce65266f7897e7d.rgb, dissolveEdge);\n'
-        'emission += Color_a7ac5dc1aa5a4414bce65266f7897e7d.rgb * dissolveEdge;',
-        1,
-    )
-    if '_disolveValue' not in shader or 'clip(dissolveNoise - dissolveAmount' not in shader:
-        raise ValueError('Could not inject fish dissolve behavior into the URP standard shader')
-    # The stock depth and shadow passes would keep drawing the whole fish while
-    # the forward pass dissolves. Leave those passes off until matching clipped
-    # URP passes can be supplied; the forward pass still writes its own depth.
-    shader = shader.replace('        UsePass "Universal Render Pipeline/Lit/ShadowCaster"\n', '')
-    shader = shader.replace('        UsePass "Universal Render Pipeline/Lit/DepthOnly"\n', '')
-    return shader

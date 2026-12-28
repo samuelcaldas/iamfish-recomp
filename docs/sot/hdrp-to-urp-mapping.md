@@ -22,7 +22,10 @@ This document describes automated conversion and remaining visual work; it is **
 | `_MaskMap` | `_MetallicGlossMap` | HDRP R metallic/A smoothness channels map to URP Lit's corresponding channels. |
 | `_EmissiveColorMap`, `_EmissiveColor` | `_EmissionMap`, `_EmissionColor` | Compatible emission fields are translated; emission strength still needs visual calibration. |
 | `_SurfaceType`, `_AlphaCutoffEnable`, `_AlphaCutoff`, `_CullMode`, `_DoubleSidedEnable` | `_Surface`, `_AlphaClip`, `_Cutoff`, `_Cull` | Surface, clipping threshold, and double-sided/culling fields are converted; alpha behavior still needs foliage validation. |
-| Vertex-blend and multi-layer materials (`_lyr00BaseColour`, `_lyr00MGOE`, etc.) | `IamFish/Layered` URP shader | Four-layer color, mask, noise, and PBR inputs are implemented as a candidate replacement. Every material/renderer using the family still needs validation against source appearance. |
+| Vertex-blend and multi-layer materials (136) | `IAmFish/Layered` | Ported from the original program: per-layer tint weights, second UV set for tint masks, height blend with contrast, feather and flood, grime noise. Awaiting visual review. |
+| `pbr_standard`, `_opacity`, `_alpha`, `Disolve` (865) | `IAmFish/Standard`, `Cutout`, `Dissolve` | Ported from the original programs. The "auto offset" UV shift is per object position, not animated. Awaiting visual review. |
+| `Foliage_wind` (2), `LitDiffuseTextureLerp` (25), `SSS_simple` (28) | `IAmFish/Foliage`, `TextureLerp`, `Skin` | Ported from the original programs, without screen-space subsurface diffusion or foliage transmission, which URP lacks. |
+| `HDRP/TerrainLit` (3 materials, 19 terrains) | `Universal Render Pipeline/Terrain/Lit` | Rebound. They had been given plain `URP/Lit`, which ignores terrain layers. |
 
 ## 3. Scene & Prefab Components (`.unity`, `.prefab`, `.asset`)
 
@@ -46,3 +49,9 @@ This document describes automated conversion and remaining visual work; it is **
 ## Approved unit conversion
 
 [ADR 0004](../adr/0004-reference-exposure.md) replaces the provisional light mapping and neutral exposure above. `scripts/urp_exposure.py` implements it for lights, exposure volumes and the three light scripts. `scripts/urp_baked_lighting.py` converts light probes and lightmaps, keeping BC6H lightmaps in BC6H (Android needs another format, still to be chosen). Emission is converted in the materials and in the standard and layered shaders. The four light animation clips are rebound from the removed HDRP component to `Light`. Reflection probes and sky are not converted yet.
+
+## Shared opaque template
+
+[`scripts/urp_opaque.py`](../../scripts/urp_opaque.py) expands [`Opaque.shader.in`](../../scripts/urp_shaders/Opaque.shader.in) for every opaque family above. The template owns lightmap, probe, shadow-mask and additional-light code, plus the forward, shadow, depth and depth-normal passes. A family only supplies its surface, clip and vertex code, so clipping and wind match in all passes.
+
+`python3 scripts/check_urp_shaders.py` compiles every shader for Vulkan and GLES3 in a scratch project (about one minute) and writes `generated/shader-compile-report.json`.
