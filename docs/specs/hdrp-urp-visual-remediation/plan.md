@@ -15,14 +15,14 @@ Replaces the execution order below. Causes R1 to R11 are in [root causes](root-c
 | **P2 Shared opaque shaders** | Common lighting include with lightmap, probe, shadow and depth support; port `pbr_standard`, layered, cutout, foliage and dissolve from the original programs (R4, R5). Diagnose terrain, Vegetation Studio and `Shader.Find` names. | `scripts/urp_shaders/` | `LIGHTMAP_ON` and required passes in each family; formula tests |
 | **P3 Missing families** | Billboard light first (789 materials), then water, spray, droplets and particles (R6). | `scripts/urp_shaders/`, `scripts/urp_conversion.py` | Zero textured materials sampling nothing |
 | **P4 Environment** | Reflection probes in HDR, sky ambient, fog color, authored tonemapping curve (R9, R10). | `scripts/urp_environment.py`, `scripts/urp_fog/` | No duplicate white probes; ambient present in the 8 scenes without GI |
-| **P5 Scripts, water and effects** | Restore `CutsceneCameraFX`, vehicle water, water maps, liquid passes; replace VFX Graph effects by visual priority (R7, R8). | `scripts/prepare_unity_project.py`, new sources beside `urp_fog/` | Zero compiled-out scripts or placeholder shaders with consumers |
+| **P5 Scripts, water and effects** | Restore `CutsceneCameraFX`, vehicle water, water maps, liquid passes; rebuild the 22 effects as VFX Graph plus Particle System fallback, by visual priority (R7, R8). | `scripts/prepare_unity_project.py`, new sources beside `urp_fog/` | Zero compiled-out scripts or placeholder shaders with consumers; captures in GPU mode and in forced fallback mode |
 | **P6 Targets and review** | GLES3 paths, light and shadow limits, texture formats (R11); user review of each scene. | URP asset setup, `scripts/urp_fog/` | 21 of 21 scenes approved |
 
 P1 comes before shaders because wrong units hide shader defects. P2 comes before P3 because the new families reuse its include. Within P5, order effects by how often the player sees them.
 
-**Risks**: BC6H re-encoding quality and memory on Switch; 985 VFX components may need simpler particle replacements; the project on the HDD makes each import slow, so batch asset changes per phase.
+**Risks**: BC6H re-encoding quality and memory on Switch; each VFX effect is built twice; the project on the HDD makes each import slow, so batch asset changes per phase.
 
-**Decision needed in P5**: rebuild VFX Graph effects one by one, or replace them with Particle System equivalents. The recommendation is Particle System, because VFX Graph needs compute shaders that the GLES3 targets do not guarantee.
+**Decided for P5**: VFX Graph on the GPU with a Particle System fallback for each of the 22 effects, fallback first. See [ADR 0005](../../adr/0005-gpu-effects-with-particle-fallback.md).
 
 Asset counts and closing conditions per class: [coverage table](root-causes.md#coverage-by-asset-class).
 

@@ -18,7 +18,8 @@ The unit of work becomes the root cause, not the audit ID. Evidence and reach: [
 3. Every opaque or cutout family supports lightmaps, light probes, shadow casting and depth.
 4. Transparents are tested against scene depth after every custom pass.
 5. No visual game script is compiled out while a scene still uses it.
-6. Custom shaders and passes have a GLES3 path or a recorded fallback for Android and Switch.
+6. Each VFX Graph effect has a GPU version and a Particle System fallback, selected at startup by device capability.
+7. Custom shaders and passes have a GLES3 path or a recorded fallback for Android and Switch.
 
 **Acceptance**
 - `census_conversion_loss.py` reports `off_target: 0` in every scene, and a new check does the same for script and clip values.
