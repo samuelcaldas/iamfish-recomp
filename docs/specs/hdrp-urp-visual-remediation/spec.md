@@ -8,7 +8,7 @@
 - **Related Mapping**: [HDRP → URP Mapping & Porting Status](../../sot/hdrp-to-urp-mapping.md)
 - **Related Strategy**: [ADR 0003: URP/EGL Migration](../../adr/0003-cross-platform-bridge-and-urp-egl-strategy.md)
 
-## Amendment 2026-12-28 (draft, awaiting user approval)
+## Amendment 2026-12-28 (approved by the user on 2026-12-28)
 
 The unit of work becomes the root cause, not the audit ID. Evidence and reach: [root causes](root-causes.md). Exposure rule: [ADR 0004](../../adr/0004-reference-exposure.md). On conflict, this section replaces sections 3 to 6.
 

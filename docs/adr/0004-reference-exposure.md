@@ -1,6 +1,6 @@
 # ADR 0004: One Reference Exposure for HDRP Physical Units
 
-- **Status**: Proposed (awaiting user approval)
+- **Status**: Accepted (approved by the user on 2026-12-28)
 - **Date**: 2026-12-28
 - **Related**: [ADR 0003](0003-cross-platform-bridge-and-urp-egl-strategy.md), [root causes](../specs/hdrp-urp-visual-remediation/root-causes.md), [visual remediation spec](../specs/hdrp-urp-visual-remediation/spec.md)
 

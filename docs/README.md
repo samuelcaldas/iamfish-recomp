@@ -14,4 +14,4 @@
 - [ADR 0001: Spec-Driven Development](adr/0001-spec-driven-development.md): Adoption of Spec-Driven Development.
 - [ADR 0002: Unity Project Reconstruction & Android-First Strategy](adr/0002-unity-project-reconstruction-strategy.md): Pivot from `x86_64 -> C` engine lifting to Unity reconstruction + Android ARM64 IL2CPP.
 - [ADR 0003: Cross-Platform Bridge, URP/EGL Migration & Switch Integration](adr/0003-cross-platform-bridge-and-urp-egl-strategy.md): Shared Linux/Android/Switch codebase, `iamfish_switch_bridge`, URP/GLES3 EGL conversion, and Switch RAM/thread budgets.
-- [ADR 0004: Reference Exposure](adr/0004-reference-exposure.md): One conversion factor from HDRP physical units to URP (proposed).
+- [ADR 0004: Reference Exposure](adr/0004-reference-exposure.md): One conversion factor from HDRP physical units to URP (accepted).

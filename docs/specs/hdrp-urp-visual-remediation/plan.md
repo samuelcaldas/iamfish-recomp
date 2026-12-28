@@ -4,7 +4,7 @@
 - **Mapping**: [HDRP → URP Mapping & Porting Status](../../sot/hdrp-to-urp-mapping.md)
 - **Blocker priorities**: [Execution order for the 588 current audit blockers](blocker-prioritization.md)
 
-## Amendment 2026-12-28: order by root cause (draft, awaiting user approval)
+## Amendment 2026-12-28: order by root cause (approved by the user on 2026-12-28)
 
 Replaces the execution order below. Causes R1 to R11 are in [root causes](root-causes.md). Each phase starts with a failing test or gate, changes the versioned generators only, and ends with a capture of all 21 scenes.
 
