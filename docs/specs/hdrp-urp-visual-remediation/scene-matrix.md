@@ -1,6 +1,6 @@
 # All-Scene HDRP-to-URP Visual Matrix
 
-- **Updated:** 2026-12-16
+- **Updated:** 2026-12-28
 - **Scope:** all 21 extracted Unity scenes, including menus and cutscenes.
 - **Evidence:** user captures and the original Wine main-menu reference for `MainMenuEnvironment` and Pet Shop captures for `Puffer_1_Master` are linked from the [diagnosis spec](spec.md) and [visual evidence notes](visual-evidence.md).
 - **Structural source:** strict scan `generated/urp-audit-report-fix-urp-588-bubble-2026-12-16.json`, run against `generated/unity_project` and the December 16 Development Build. Its expected strict exit is 1 while open baseline records remain. Counts describe serialized scene data and do not establish visual acceptance.
@@ -25,24 +25,24 @@ Unresolved HDRP profile override types currently reported:
 
 | Scene asset | Cameras | Lights | URP Volume components | `sharedProfile` refs | `m_Profile` refs | Visual status |
 |---|---:|---:|---:|---:|---:|---|
-| `Scenes/Game/Bootstrap.unity` | 1 | 1 | 1 | 0 | 0 | Visual baseline pending. |
-| `Scenes/Game/Cutscenes/Cut_scene_reunion.unity` | 11 | 7 | 1 | 14 | 0 | Visual baseline pending. |
-| `Scenes/Game/Levels/Flying_Journey/Flying_1_Master.unity` | 3 | 13 | 1 | 12 | 1 | Visual baseline pending. |
-| `Scenes/Game/Levels/Flying_Journey/Flying_2_Master.unity` | 1 | 92 | 1 | 9 | 1 | Visual baseline pending. |
-| `Scenes/Game/Levels/Flying_Journey/Flying_3_Master.unity` | 1 | 152 | 1 | 7 | 1 | Visual baseline pending. |
+| `Scenes/Game/Bootstrap.unity` | 1 | 1 | 1 | 0 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Cutscenes/Cut_scene_reunion.unity` | 11 | 7 | 1 | 14 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Flying_Journey/Flying_1_Master.unity` | 3 | 13 | 1 | 12 | 1 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Flying_Journey/Flying_2_Master.unity` | 1 | 92 | 1 | 9 | 1 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Flying_Journey/Flying_3_Master.unity` | 1 | 152 | 1 | 7 | 1 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
 | `Scenes/Game/Levels/Goldy_Journey/Gold_1_Master.unity` | 3 | 14 | 1 | 4 | 0 | December 16 keyboard flow reached Gold 1 after the cutscene Skip action. The gameplay frame is still nearly white and the Development Console shows high-level-reference warnings. Not approved. |
-| `Scenes/Game/Levels/Goldy_Journey/Gold_2_Master.unity` | 2 | 17 | 0 | 2 | 0 | Visual baseline pending. |
-| `Scenes/Game/Levels/Goldy_Journey/Gold_3_Master.unity` | 4 | 13 | 1 | 4 | 1 | Visual baseline pending. |
-| `Scenes/Game/Levels/Piranha_Journey/Piranha_1_Master.unity` | 2 | 14 | 1 | 5 | 0 | Visual baseline pending. |
-| `Scenes/Game/Levels/Piranha_Journey/Piranha_2_Master.unity` | 2 | 98 | 1 | 7 | 1 | Visual baseline pending. |
-| `Scenes/Game/Levels/Piranha_Journey/Piranha_3_Master.unity` | 1 | 217 | 1 | 12 | 1 | Visual baseline pending. |
+| `Scenes/Game/Levels/Goldy_Journey/Gold_2_Master.unity` | 2 | 17 | 0 | 2 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Goldy_Journey/Gold_3_Master.unity` | 4 | 13 | 1 | 4 | 1 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Piranha_Journey/Piranha_1_Master.unity` | 2 | 14 | 1 | 5 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Piranha_Journey/Piranha_2_Master.unity` | 2 | 98 | 1 | 7 | 1 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Piranha_Journey/Piranha_3_Master.unity` | 1 | 217 | 1 | 12 | 1 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
 | `Scenes/Game/Levels/Puffer_Journey/Puffer_1_Master.unity` | 3 | 17 | 1 | 5 | 1 | December 16 direct-load smoke records the scene's `Main Camera`, mask 17, active Puffer 1 global profile, and no menu overlay. The frame is almost entirely white; the actual Pet Shop camera route remains uncontrolled. Not approved. |
-| `Scenes/Game/Levels/Puffer_Journey/Puffer_2_Master.unity` | 2 | 1 | 1 | 4 | 0 | Visual baseline pending. |
-| `Scenes/Game/Levels/Puffer_Journey/Puffer_3_Master.unity` | 1 | 336 | 1 | 3 | 0 | Visual baseline pending. |
-| `Scenes/Game/Levels/Special/Aquarium_Master.unity` | 1 | 389 | 1 | 17 | 0 | Visual baseline pending. |
-| `Scenes/Game/Levels/Special/GameIntro.unity` | 7 | 21 | 1 | 7 | 0 | Visual baseline pending. |
-| `Scenes/Game/Levels/Special/SpaceShuttle_Master.unity` | 1 | 152 | 1 | 1 | 0 | Visual baseline pending. |
-| `Scenes/Game/LoadingScreens/DefaultLoadingScreen.unity` | 1 | 0 | 1 | 0 | 0 | Visual baseline pending. |
+| `Scenes/Game/Levels/Puffer_Journey/Puffer_2_Master.unity` | 2 | 1 | 1 | 4 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Puffer_Journey/Puffer_3_Master.unity` | 1 | 336 | 1 | 3 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Special/Aquarium_Master.unity` | 1 | 389 | 1 | 17 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Special/GameIntro.unity` | 7 | 21 | 1 | 7 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/Levels/Special/SpaceShuttle_Master.unity` | 1 | 152 | 1 | 1 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
+| `Scenes/Game/LoadingScreens/DefaultLoadingScreen.unity` | 1 | 0 | 1 | 0 | 0 | Not approved; see [causes per scene](#causes-per-scene-2026-12-28). |
 | `Scenes/Game/Menus/MainMenuEnvironment.unity` | 1 | 1 | 1 | 1 | 0 | New normal and copy-only captures show colored fish after the camera-color transfer fix. Cyan foliage, bright/white foreground assets, and development console remain; full visual acceptance is pending. Menu TMP labels are readable and the runtime TMP-font check passes; map/gameplay fonts remain unverified. |
 | `Scenes/Game/Menus/MapScene.unity` | 1 | 0 | 1 | 0 | 0 | Keyboard save flow loads the map and selects Level 1; runtime capture recorded. Visual comparison pending. |
 | `Scenes/Game/Menus/UIPanels.unity` | 0 | 0 | 1 | 0 | 0 | Internal captures show Saves and the cutscene pause panel with `SKIP CUTSCENE` selected; development console is overlaid. Visual styling review pending. |
@@ -55,3 +55,31 @@ Unresolved HDRP profile override types currently reported:
 - **Warnings to triage:** the December 15 Development Build still shows the missing-SDF Development Console message in the menu and repeated high-level-reference position warnings in Gold 1. These captures have zero exceptions/NRE/DLL failures but remain visually unapproved.
 
 - A profile count of zero means the serialized scene has no non-null `sharedProfile`/`m_Profile` reference recognized by this scan; it does not prove the scene has no runtime-created Volume.
+
+## Causes per scene, 2026-12-28
+
+Cause numbers and experiment limits: [root causes](root-causes.md). "Off target" counts lights more than 1% away from the ADR 0004 value. None of these results is a visual approval.
+
+| Scene | Lightmaps | Probes | Lights off target | Cutscene camera effects lost | Exposure experiment |
+|---|---:|---:|---:|---|---|
+| `Bootstrap` | 0 | 0 | 1 of 1 | no | Not captured |
+| `Cut_scene_reunion` | 0 | 0 | 7 of 7 | yes | Clearly better |
+| `Flying_1_Master` | 2 | 38 | 13 of 13 | yes | Darker, not conclusive |
+| `Flying_2_Master` | 3 | 1326 | 92 of 92 | no | Practically unchanged |
+| `Flying_3_Master` | 19 | 5478 | 152 of 152 | no | Darker, not conclusive |
+| `Gold_1_Master` | 3 | 180 | 14 of 14 | yes | Clearly better |
+| `Gold_2_Master` | 3 | 82 | 17 of 17 | no | Partly better, exterior still white |
+| `Gold_3_Master` | 0 | 0 | 13 of 13 | yes | Practically unchanged |
+| `Piranha_1_Master` | 0 | 0 | 14 of 14 | yes | Practically unchanged |
+| `Piranha_2_Master` | 19 | 529 | 97 of 97 | no | Darker, not conclusive |
+| `Piranha_3_Master` | 12 | 2560 | 217 of 217 | no | Darker, not conclusive |
+| `Puffer_1_Master` | 4 | 313 | 17 of 17 | yes | Clearly better |
+| `Puffer_2_Master` | 0 | 0 | 1 of 1 | no | Practically unchanged |
+| `Puffer_3_Master` | 30 | 1832 | 336 of 336 | no | Darker, not conclusive |
+| `Aquarium_Master` | 13 | 2320 | 389 of 389 | no | Clearly better |
+| `GameIntro` | 3 | 180 | 21 of 21 | yes | Clearly better |
+| `SpaceShuttle_Master` | 1 | 282 | 152 of 152 | no | Clearly better |
+| `DefaultLoadingScreen` | 0 | 0 | 0 of 0 | no | Captured, not reviewed |
+| `MainMenuEnvironment` | 3 | 180 | 1 of 1 | no | Clearly better |
+| `MapScene` | 0 | 0 | 0 of 0 | no | Captured, not reviewed |
+| `UIPanels` | 0 | 0 | 0 of 0 | no | Captured, not reviewed |

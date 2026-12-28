@@ -14,12 +14,38 @@
 | R5 | Handwritten shaders differ from the originals: tint alpha ignored, linear emission instead of `exp2(x - 3)`, unlit cutout, no foliage shadows | 827 `pbr_standard` materials (176 lose a visible tint, 49 emissive), plus cutout, foliage and dissolve | Confirmed against original bytecode |
 | R6 | Shader families never ported and sent to URP/Lit | 789 billboard-light materials; 135 textured materials without `_BaseMap` | Confirmed by census |
 | R7 | VFX Graph shaders are placeholders | 41 shaders, 985 `VisualEffect` components, 17 scenes | Confirmed by census |
-| R8 | Game scripts compiled out by `#if UNITY_PIPELINE_HDRP` | 23 `CutsceneCameraFX` (7 scenes: focus, exposure, vignette), 59 `VehicularWaterArbitrary`, 17 `WaterMaps`; liquid and water custom passes | Confirmed by player log and census |
+| R8 | Game scripts compiled out by `#if UNITY_PIPELINE_HDRP` | 23 `CutsceneCameraFX` (7 scenes: focus, exposure, vignette), 59 `VehicularWaterArbitrary`, 17 `WaterMaps`, 17 `TranslucentShadowManager`; liquid and water custom passes | Confirmed by player log and census |
 | R9 | Reflection probes exported as 8-bit PNG | 63 of 111 are the same pure white image | Confirmed by hash |
 | R10 | Sky gain, fog color, missing sky ambient, ACES in place of the authored curve | All scenes; 8 have no baked GI to hide it | Partly confirmed |
 | R11 | URP limits: 4 lights per object, 1 shadow cascade, 50 m shadows; the feature exits early when the API is not Vulkan | Scenes with up to 389 lights; Switch and Android | Confirmed in source |
 
 The original D3D11 programs are recoverable for 266 of 269 shaders, covering 2,951 of 2,996 materials. Ports can follow them instead of guessing.
+
+## Coverage by asset class
+
+| Asset class | Count | Cause | Phase | Closed when |
+|---|---:|---|---|---|
+| Lights | 1,555 | R2 | P1 | none off target in the census |
+| Light writers (scripts, clips) | 21 | R2 | P1 | each one listed and converted |
+| Probe sets, lightmaps | 11, 109 | R1 | P1 | built player equals source times `E` |
+| Exposure profiles | 63 | R1 | P1 | `postExposure` matches ADR 0004 |
+| Materials on ported families | 827 standard, 136 layered, 25 texture lerp, 34 cutout, 4 dissolve, 55 water | R4, R5 | P2, P3 | formula tests against the original program |
+| `HDRP/Lit` materials | 763 | R4 | P2 | textures bound, 21 now white reviewed |
+| Billboard lights | 789 | R6 | P3 | original falloff formula in place |
+| Small unported families | about 320 | R6 | P3 | none samples nothing |
+| Particle renderers | 2,178 | R3, R6 | P3 | materials ported, depth respected |
+| VFX Graph components | 985 | R7 | P5 | no placeholder consumers |
+| Reflection probes | 112 | R9 | P4 | HDR, no duplicate white image |
+| Static sky, density volumes | 20, 115 | R10 | P4 | ambient and fog per scene |
+| Custom pass volumes | 54 | R8 | P5 | each pass ported or justified |
+| Vehicle water, water maps, translucent shadows | 59, 17, 17 | R8 | P5 | no compiled-out consumers |
+| Cutscene cameras | 23 | R8 | P5 | focus, exposure and vignette active |
+| Terrains, terrain layers | 19, 18 | not diagnosed | P2 | `HDRP/TerrainLit` replacement checked in 13 files |
+| Vegetation Studio | 6 scenes | not diagnosed | P2 | indirect instancing shaders checked |
+| `StaticWater`, `FishWaterShadowController` | 256, 136 | not diagnosed | P5 | scripts compile; visual result unchecked |
+| Runtime `Shader.Find` | several names | not diagnosed | P2 | every name resolves in a built player |
+
+"Not diagnosed" means counted but not traced to a visible defect. The first task of its phase is that diagnosis.
 
 ## Experiment
 

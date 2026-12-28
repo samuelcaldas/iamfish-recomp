@@ -21,12 +21,13 @@ The unit of work becomes the root cause, not the audit ID. Evidence and reach: [
 6. Custom shaders and passes have a GLES3 path or a recorded fallback for Android and Switch.
 
 **Acceptance**
-- `census_conversion_loss.py` reports every light within 1% of the ADR 0004 value and median exposed GI below 2 in each scene.
+- `census_conversion_loss.py` reports `off_target: 0` in every scene, and a new check does the same for script and clip values.
+- A new check reads the built player and finds probes and lightmaps equal to the clean source times `E`, within the encoding error. No existing check covers this.
 - Zero textured materials that sample nothing, zero placeholder shaders with consumers, zero compiled-out scripts with consumers, apart from a listed and justified exception.
 - Paired captures of all 21 scenes from a completed build, at the same camera as the original for at least one view per scene, reviewed by the user.
 - The 588 records are closed as a consequence and remain a secondary ledger.
 
-**Edge cases**: volumes with compensation 0 or not overridden (`Exposure_18`, `_32`, `_48`, `_49`, `_58`); scenes without baked GI; assets shared by several scenes; repeated conversion must not scale twice.
+**Edge cases**: volumes with compensation 0 (`Exposure_32`, `_58`) or not overridden (`_48`, `_49`); `Exposure_18`, which uses the physical camera; unlit materials, which HDRP does not expose; scenes without baked GI; assets shared by several scenes; repeated conversion must not scale twice.
 
 **Out of scope**: `HumanPathGraph` errors, new art, and performance tuning beyond choosing formats that fit the targets.
 

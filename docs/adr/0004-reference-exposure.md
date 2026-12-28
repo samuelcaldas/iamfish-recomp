@@ -14,7 +14,10 @@ The multiplier was read from the original `KFixedExposure` bytecode: `E = 1 / (1
 2. Multiply baked light probes, lightmaps, reflection probes, sky and fog radiance, and emission by `E`.
 3. Set each URP light to `intensity(cd or lux) * E / pi`, since URP omits the `1/pi` of the diffuse term. Values written by scripts and animation clips follow the same rule.
 4. Keep the authored variation between volumes as `postExposure = EVref - (fixedExposure - compensation)`. Example: the menu (12.43, 1) becomes -0.43.
-5. Always compute from `generated/hdrp-clean`, never from an already converted value.
+5. Apply the formula in point 4 only to mode `Fixed`. `Exposure_18` uses mode `UsePhysicalCamera`, where EV comes from the camera aperture, shutter and ISO, and its `fixedExposure` is ignored.
+6. Convert exposure written at runtime in the same way. `CutsceneCameraFX` writes `fixedExposure` directly.
+7. Do not multiply unlit color by `E`. The original `unlit-billboard` program (789 materials) never reads the exposure texture. Since URP `postExposure` affects the whole image, unlit shaders divide by `2^postExposure` through one global shader value. Check each other unlit family in its original program.
+8. Always compute from `generated/hdrp-clean`, never from an already converted value.
 
 This supersedes two earlier rules: "exposure stays neutral" and "no global light multiplier". They were written when the scale was unknown. The factor here is derived from the original program and is not tuned by eye.
 

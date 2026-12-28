@@ -11,8 +11,8 @@ Replaces the execution order below. Causes R1 to R11 are in [root causes](root-c
 | Phase | Work | Main files | Gate |
 |---|---|---|---|
 | **P0 Trustworthy build** | Publish one complete player and confirm the depth fix (R3) in the menu, Puffer 1 and Gold 1. | `scripts/build_unity_linux.py`, `scripts/urp_fog/IamFishHeightFogFeature.cs` | Smoke of 21 scenes; eye lenses hidden behind opaque geometry |
-| **P1 Units** | Apply ADR 0004 to lights, probes, lightmaps, emission, scripts and clips; write `postExposure` per volume (R1, R2). Add GI to the sealed reference. | `scripts/urp_conversion.py`, `scripts/urp_lighting.json`, `scripts/migrate_hdrp_to_urp.py`, `scripts/prepare_unity_project.py`, new `scripts/urp_baked_lighting.py` | Census: lights within 1%, median exposed GI below 2; second run changes nothing |
-| **P2 Shared opaque shaders** | Common lighting include with lightmap, probe, shadow and depth support; port `pbr_standard`, layered, cutout, foliage and dissolve from the original programs (R4, R5). | `scripts/urp_shaders/` | `LIGHTMAP_ON` and required passes in each family; formula tests |
+| **P1 Units** | Apply ADR 0004 to lights, probes, lightmaps, emission, scripts and clips; write `postExposure` per volume (R1, R2). Add GI to the sealed reference. | `scripts/urp_conversion.py`, `scripts/urp_lighting.json`, `scripts/migrate_hdrp_to_urp.py`, `scripts/prepare_unity_project.py`, new `scripts/urp_baked_lighting.py` | Census `off_target: 0`; new check of GI in the built player; second run changes nothing |
+| **P2 Shared opaque shaders** | Common lighting include with lightmap, probe, shadow and depth support; port `pbr_standard`, layered, cutout, foliage and dissolve from the original programs (R4, R5). Diagnose terrain, Vegetation Studio and `Shader.Find` names. | `scripts/urp_shaders/` | `LIGHTMAP_ON` and required passes in each family; formula tests |
 | **P3 Missing families** | Billboard light first (789 materials), then water, spray, droplets and particles (R6). | `scripts/urp_shaders/`, `scripts/urp_conversion.py` | Zero textured materials sampling nothing |
 | **P4 Environment** | Reflection probes in HDR, sky ambient, fog color, authored tonemapping curve (R9, R10). | `scripts/urp_environment.py`, `scripts/urp_fog/` | No duplicate white probes; ambient present in the 8 scenes without GI |
 | **P5 Scripts, water and effects** | Restore `CutsceneCameraFX`, vehicle water, water maps, liquid passes; replace VFX Graph effects by visual priority (R7, R8). | `scripts/prepare_unity_project.py`, new sources beside `urp_fog/` | Zero compiled-out scripts or placeholder shaders with consumers |
@@ -23,6 +23,8 @@ P1 comes before shaders because wrong units hide shader defects. P2 comes before
 **Risks**: BC6H re-encoding quality and memory on Switch; 985 VFX components may need simpler particle replacements; the project on the HDD makes each import slow, so batch asset changes per phase.
 
 **Decision needed in P5**: rebuild VFX Graph effects one by one, or replace them with Particle System equivalents. The recommendation is Particle System, because VFX Graph needs compute shaders that the GLES3 targets do not guarantee.
+
+Asset counts and closing conditions per class: [coverage table](root-causes.md#coverage-by-asset-class).
 
 ## 1. Work Plan
 

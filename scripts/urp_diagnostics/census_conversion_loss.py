@@ -4,7 +4,8 @@
 Read-only. Compares the clean HDRP export with the migrated project:
 - materials: source shader family -> target shader, texture slots the target samples;
 - lights: current intensity against the physical value cd|lux * exposure / pi;
-- baked GI: light probe magnitude and lightmap counts per scene.
+- baked GI: light probe magnitude in the HDRP source and lightmap counts per scene. This sizes the
+  problem; it does not check the migrated project, whose lighting data is binary.
 
 Args:    --clean DIR --project DIR --reference-ev FLOAT (EV100 minus compensation)
 Output:  generated/conversion-loss.json
@@ -20,6 +21,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+TOLERANCE = 0.01
 LIT_GUID = "933532a4fcc9baf4fa0491de14d08ed7"
 LIT_TEXTURES = {"_BaseMap", "_BumpMap", "_MetallicGlossMap", "_OcclusionMap", "_EmissionMap", "_SpecGlossMap"}
 TEXTURE = re.compile(r"(?m)^ +(?:- )?([^\s:]+):\n +m_Texture: \{fileID: (-?\d+)")
@@ -84,7 +86,8 @@ def lights(source, target, exposure):
     if not ratios:
         return {"lights": 0}
     return {"lights": len(ratios), "median_ratio": round(statistics.median(ratios), 3),
-            "over_2x": sum(ratio > 2 for ratio in ratios), "under_half": sum(ratio < 0.5 for ratio in ratios)}
+            "over_2x": sum(ratio > 2 for ratio in ratios), "under_half": sum(ratio < 0.5 for ratio in ratios),
+            "off_target": sum(abs(ratio - 1) > TOLERANCE for ratio in ratios)}
 
 
 def baked(scene, clean, guids, exposure):
