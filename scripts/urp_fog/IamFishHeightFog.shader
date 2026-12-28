@@ -10,6 +10,7 @@ Shader "Hidden/IAmFish/ExperimentalHeightFog"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/VolumeRendering.hlsl"
@@ -18,17 +19,34 @@ Shader "Hidden/IAmFish/ExperimentalHeightFog"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             TEXTURECUBE(_SkyCube);
             SAMPLER(sampler_SkyCube);
-            float4 _Params, _Mode, _FogColor, _Albedo, _Tint, _Zenith, _Ground, _Horizon;
-            float _Rotation, _SkyGain, _Diffusion, _DiagnosticMode, _DepthReversedZ;
-            float3 skyColor(float3 ray) {
-                if (_Mode.x == 1) {
-                    float c = cos(_Rotation), s = sin(_Rotation);
-                    ray.xz = mul(float2x2(c,-s,s,c), ray.xz);
-                    return SAMPLE_TEXTURECUBE_LOD(_SkyCube, sampler_SkyCube, ray, 0).rgb * _SkyGain;
-                }
+            TEXTURECUBE(_SpaceCube);
+            SAMPLER(sampler_SpaceCube);
+            float4 _Params, _Mode, _FogColor, _Albedo, _Tint, _FogRange, _Ambient;
+            float _Rotation, _SkyGain, _DiagnosticMode, _DepthReversedZ;
+            // The small cube already holds the sky in scene units; only the authored panorama needs more detail.
+            float3 SkyColor(float3 ray, float mip)
+            {
                 if (_Mode.x == 0) return GlossyEnvironmentReflection(ray, 0.5, 1);
-                float t = pow(saturate(abs(ray.y)), max(0.01, _Diffusion));
-                return lerp(_Horizon.rgb, ray.y < 0 ? _Ground.rgb : _Zenith.rgb, t) * _SkyGain;
+                return SAMPLE_TEXTURECUBE_LOD(_SkyCube, sampler_SkyCube, ray, mip).rgb;
+            }
+            float3 Background(float3 ray)
+            {
+                if (_Mode.x != 1) return SkyColor(ray, 0);
+                float c = cos(_Rotation), s = sin(_Rotation);
+                ray.xz = mul(float2x2(c, -s, s, c), ray.xz);
+                return SAMPLE_TEXTURECUBE_LOD(_SpaceCube, sampler_SpaceCube, ray, 0).rgb * _SkyGain;
+            }
+            // Part of the fog in front of the surface that the sun reaches.
+            float SunInFog(float3 ray, float range, float2 pixel)
+            {
+                const int steps = 8;
+                float lit = 0, jitter = InterleavedGradientNoise(pixel, 0);
+                for (int index = 0; index < steps; index++)
+                {
+                    float3 position = _WorldSpaceCameraPos + ray * range * (index + jitter) / steps;
+                    lit += MainLightRealtimeShadow(TransformWorldToShadowCoord(position));
+                }
+                return lit / steps;
             }
             struct Attributes { uint vertexID : SV_VertexID; };
             struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
@@ -62,24 +80,64 @@ Shader "Hidden/IAmFish/ExperimentalHeightFog"
                 float rayLength = length(ray);
                 if (!(rayLength > 0.0001) || rayLength > 1e20) return scene;
                 ray /= rayLength;
-                float3 sky = skyColor(ray);
-                if (background && _Mode.x != 0) scene.rgb = sky;
+                if (background && _Mode.x != 0) scene.rgb = Background(ray);
                 if (_Params.z <= 0.0) return scene;
 
                 float fogDistance = background ? max(0.0, _Params.w) : min(rayLength, _Params.w);
                 float2 heightExponents = float2(rcp(_Params.y), _Params.y);
-                float opticalDepth = OpticalDepthHeightFog(_Params.z, _Params.x,
-                    heightExponents, ray.y, _WorldSpaceCameraPos.y, fogDistance);
-                float opacity = 1.0 - exp(-max(0.0, opticalDepth));
-                float3 fog = _Mode.y == 1 ? sky * _Tint.rgb : _FogColor.rgb;
-                if (_Mode.z > 0) {
+                float range = _Mode.z > 0 ? min(fogDistance, _FogRange.x) : 0;
+                float3 through = exp(-max(0.0, float3(
+                    OpticalDepthHeightFog(_Params.z, _Params.x, heightExponents, ray.y, _WorldSpaceCameraPos.y, range),
+                    OpticalDepthHeightFog(_Params.z, _Params.x, heightExponents, ray.y, _WorldSpaceCameraPos.y, fogDistance), 0)));
+                float near = 1.0 - through.x, far = max(0.0, through.x - through.y);
+
+                // Beyond the volumetric range HDRP showed the sky itself, blurred more the closer the surface is.
+                float mip = (1.0 - _FogRange.y * saturate((fogDistance - _FogRange.z) / (_FogRange.w - _FogRange.z))) * 6.0;
+                float3 distant = _Mode.y == 1 ? SkyColor(ray, mip) * _Tint.rgb : _FogColor.rgb;
+                float3 fog = 0;
+                if (_Mode.z > 0)
+                {
+                    distant *= _Albedo.rgb;
                     Light main = GetMainLight();
                     float g = _Mode.w;
-                    float phase = (1 - g*g) / (4 * PI * pow(max(0.001, 1+g*g-2*g*dot(ray,main.direction)), 1.5));
-                    fog = _Albedo.rgb * (fog + phase * main.color);
+                    float phase = (1 - g * g) / (4 * PI * pow(max(0.001, 1 + g * g - 2 * g * dot(ray, main.direction)), 1.5));
+                    // URP stores illuminance divided by pi.
+                    fog = _Albedo.rgb * (_Ambient.rgb + PI * phase * main.color * SunInFog(ray, range, input.positionCS.xy));
                 }
-                scene.rgb = lerp(scene.rgb, fog, opacity);
+                scene.rgb = scene.rgb * through.y + fog * near + distant * far;
                 return scene;
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "SpaceFace"
+            ZWrite Off ZTest Always Cull Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            TEXTURECUBE(_SpaceCube);
+            SAMPLER(sampler_SpaceCube);
+            float4 _FaceForward, _FaceRight, _FaceDown;
+            float _Rotation, _SkyGain;
+            struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes input)
+            {
+                Varyings output;
+                output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+                output.uv = input.uv;
+                return output;
+            }
+            float4 Frag(Varyings input) : SV_Target
+            {
+                float2 place = input.uv * 2 - 1;
+                float3 ray = normalize(_FaceForward.xyz + _FaceRight.xyz * place.x + _FaceDown.xyz * place.y);
+                float c = cos(_Rotation), s = sin(_Rotation);
+                ray.xz = mul(float2x2(c, -s, s, c), ray.xz);
+                return float4(SAMPLE_TEXTURECUBE_LOD(_SpaceCube, sampler_SpaceCube, ray, 5).rgb * _SkyGain, 1);
             }
             ENDHLSL
         }

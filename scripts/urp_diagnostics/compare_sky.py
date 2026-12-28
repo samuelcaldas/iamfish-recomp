@@ -4,7 +4,7 @@ The probes were rendered by the original pipeline, so their upward texels are gr
 The model is the one that scripts/urp_fog/IamFishSky.cs runs in the game: single scattering in a
 spherical atmosphere plus an isotropic multiple scattering term. Read-only.
 
-Args:    --scene NAME (repeatable; default: every scene with probes) --clean DIR --original DIR --output FILE
+Args:    --scene NAME (repeatable; default: every scene with probes) --anisotropy G --clean DIR --original DIR --output FILE
 Env:     none
 Output:  generated/sky-comparison.json; one line per probe with model/probe ratios per channel
 Needs:   UnityPy and numpy (in .venv)
@@ -27,7 +27,19 @@ RADIUS, TOP = 6378100.0, 8000 / 0.144765
 AIR, AIR_ALBEDO, AIR_SCALE = np.array([5.8e-6, 1.35e-5, 3.31e-5]), np.array([0.9, 0.9, 1.0]), 8000.0
 AEROSOL, AEROSOL_ALBEDO, AEROSOL_SCALE = 1e-5, 0.9, 1200.0
 STEPS, SUN_STEPS = 24, 12
-LIGHT_DATA = '5559261a985257fbb7714583ed016d8c'
+MULTIPLIER = 2.5
+DEFAULT_LOOK = {'ground': (0.0929, 0.0809, 0.1038), 'horizon': (0.9061, 0.7972, 1), 'zenith': (1, 1, 1)}
+# Overrides of the global profile of each scene; everything else comes from the project default profile.
+LOOKS = {
+    'Gold_1_Master': {'horizon': (0.8176, 1, 0.9595), 'zenith': (0.8836, 1, 0.9418)},
+    'GameIntro': {'horizon': (0.8176, 1, 0.9595), 'zenith': (0.8836, 1, 0.9418)},
+    'Piranha_1_Master': {'horizon': (0.8176, 1, 0.9595), 'zenith': (0.8836, 1, 0.9418)},
+    'Gold_2_Master': {'horizon': (0.8079, 0.8573, 0.8679)},
+    'Gold_3_Master': {'horizon': (0.478, 0.8096, 1)},
+    'Flying_1_Master': {'horizon': (0.498, 0.741, 1), 'zenith': (0.327, 0.842, 1)},
+    'Puffer_1_Master': {'horizon': (0.7164, 0.9458, 0.9906), 'anisotropy': -0.652},
+    'Piranha_2_Master': {'horizon': (0.1154, 0.1028, 0.1321), 'anisotropy': -0.729, 'ground': (0.0275, 0.0255, 0.0235)},
+}
 
 
 def _exit_distance(height, cosine, radius=RADIUS + TOP):
@@ -125,39 +137,58 @@ def face_directions(size):
     return flat / np.linalg.norm(flat, axis=1, keepdims=True)
 
 
+def temperature(kelvin):
+    """Linear Rec.709 colour of a black body, brightest channel at one (Krystek 1985)."""
+    u = (0.860117757 + 1.54118254e-4 * kelvin + 1.28641212e-7 * kelvin ** 2) / (1 + 8.42420235e-4 * kelvin + 7.08145163e-7 * kelvin ** 2)
+    v = (0.317398726 + 4.22806245e-5 * kelvin + 4.20481691e-8 * kelvin ** 2) / (1 - 2.89741816e-5 * kelvin + 1.61456053e-7 * kelvin ** 2)
+    x, y = 3 * u / (2 * u - 8 * v + 4), 2 * v / (2 * u - 8 * v + 4)
+    xyz = np.array([x / y, 1, (1 - x - y) / y])
+    rgb = np.array([[3.2404542, -1.5371385, -0.4985314], [-0.969266, 1.8760108, 0.041556], [0.0556434, -0.2040259, 1.0572252]]) @ xyz
+    return np.maximum(rgb, 0) / rgb.max()
+
+
+def tint(directions, horizon, zenith):
+    """HDRP blends the two tints by elevation and passes the authored numbers without gamma conversion."""
+    height = np.clip(np.arcsin(np.clip(directions[:, 1], 0, 1)) / (math.pi / 2), 0, 1)[:, None]
+    return np.asarray(horizon) * (1 - height) + np.asarray(zenith) * height
+
+
 def _rotate(q, v):
     axis = np.array(q[:3])
     return v + 2 * np.cross(axis, np.cross(axis, v) + q[3] * v)
 
 
 def suns(text):
-    """Directional lights of an untouched scene as (direction to the light, colour in lux, name)."""
+    """Directional lights of an untouched scene whose whole parent chain is active, as (direction to the light, colour in lux, name)."""
     documents = {key: (kind, body) for kind, key, body in DOCUMENT.findall(text)}
     result = []
     for kind, body in documents.values():
         if kind != '108' or not re.search(r'(?m)^  m_Type: 1$', body) or 'm_Enabled: 1' not in body:
             continue
         owner = documents[re.search(r'm_GameObject: \{fileID: (-?\d+)', body)[1]][1]
-        if 'm_IsActive: 0' in owner:
-            continue
-        rotation = None
+        rotation, active = None, 'm_IsActive: 0' not in owner
         for part in re.findall(r'component: \{fileID: (-?\d+)', owner):
             key = part
             while key in documents and documents[key][0] == '4':
                 q = [float(x) for x in re.search(r'm_LocalRotation: \{x: (\S+), y: (\S+), z: (\S+), w: (\S+)\}', documents[key][1]).groups()]
                 rotation = _rotate(q, np.array([0, 0, 1.0]) if rotation is None else rotation)
+                holder = documents.get(re.search(r'm_GameObject: \{fileID: (-?\d+)', documents[key][1])[1], ('', ''))[1]
+                active = active and 'm_IsActive: 0' not in holder
                 key = re.search(r'm_Father: \{fileID: (-?\d+)', documents[key][1])[1]
+        if not active:
+            continue
         colour = np.array([float(x) for x in re.search(r'm_Color: \{r: (\S+), g: (\S+), b: (\S+),', body).groups()])
         linear = np.where(colour <= 0.04045, colour / 12.92, ((colour + 0.055) / 1.055) ** 2.4)
         kelvin = re.search(r'm_ColorTemperature: (\S+)', body), re.search(r'm_UseColorTemperature: (\d)', body)
-        result.append((-rotation, linear * float(re.search(r'm_Intensity: (\S+)', body)[1]),
-                       re.search(r'm_Name: (.*)', owner)[1], kelvin[0][1] if kelvin[1] and kelvin[1][1] == '1' else None))
+        warmth = temperature(float(kelvin[0][1])) if kelvin[1] and kelvin[1][1] == '1' else 1
+        result.append((-rotation, linear * warmth * float(re.search(r'm_Intensity: (\S+)', body)[1]), re.search(r'm_Name: (.*)', owner)[1]))
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--scene', action='append')
+    parser.add_argument('--anisotropy', type=float, help='replace the authored value, to test its effect')
     parser.add_argument('--clean', type=Path, default=ROOT / 'generated/hdrp-clean')
     parser.add_argument('--original', type=Path, default=ROOT / 'original/I Am Fish/IAmFish_Data')
     parser.add_argument('--output', type=Path, default=ROOT / 'generated/sky-comparison.json')
@@ -172,14 +203,17 @@ def main():
         if not probes:
             continue
         lights = suns((args.clean / scene).read_text(errors='replace'))
-        print(name, [(light[2], np.round(light[0], 2).tolist(), np.round(light[1]).tolist(), light[3]) for light in lights], flush=True)
+        print(name, [(light[2], np.round(light[0], 2).tolist(), np.round(light[1]).tolist()) for light in lights], flush=True)
         for probe, pixels in sorted(probes.items()):
             size = pixels.shape[1]
             coarse = pixels.reshape(6, 8, size // 8, 8, size // 8, 3).mean((2, 4)).reshape(-1, 3)
             directions = face_directions(8)
             up = directions[:, 1] > 0.15
-            model = sum(sky(directions[up], light[0], np.array([0.133, 0.0512, 0.0194]),
-                            multiple=multiple_scattering(light[0], np.array([0.133, 0.0512, 0.0194])))[0] * light[1] for light in lights)
+            look = {**DEFAULT_LOOK, **LOOKS.get(name, {})}
+            ground = np.array(look['ground'])
+            model = sum(sky(directions[up], light[0], ground, look.get('anisotropy', 0) if args.anisotropy is None else args.anisotropy,
+                            multiple_scattering(light[0], ground))[0] * light[1] for light in lights)
+            model = model * MULTIPLIER * tint(directions[up], look['horizon'], look['zenith'])
             if not lights:
                 continue
             seen, wanted = coarse[up], model

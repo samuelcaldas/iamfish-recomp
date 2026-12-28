@@ -19,7 +19,9 @@ HDRP_GUID = '512aa77d8175cea7a89da2135d1a39c1'
 FOG_GUID = 'ac15f3179b7c4b208c2eea9cd1b90131'
 GUIDS = {'IamFishHeightFog.cs': FOG_GUID,
          'IamFishHeightFogFeature.cs': 'ac15f3179b7c4b208c2eea9cd1b90132',
-         'IamFishHeightFog.shader': 'ac15f3179b7c4b208c2eea9cd1b90133'}
+         'IamFishHeightFog.shader': 'ac15f3179b7c4b208c2eea9cd1b90133',
+         'IamFishSky.cs': '9849da350bd44eb39477174c5328dcd8',
+         'IamFishSkyModel.cs': '9849da350bd44eb39477174c5328dcd9'}
 SCRIPT = re.compile(r'(?m)^(  m_Script: \{fileID: 11500000, guid: )([0-9a-f]{32})(, type: 3\})$')
 
 

@@ -1,4 +1,7 @@
 """Safety and serialization tests for opt-in fog installation."""
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -117,11 +120,11 @@ class FogInstallerTests(unittest.TestCase):
                         '  meanFreePath:\n    m_OverrideState: 1\n    m_Value: 4\n'
                         '  enableVolumetricFog:\n    m_OverrideState: 1\n    m_Value: 1\n')
             fog.write_text(original)
-            self.assertEqual(install(project, []), (11, 0))
+            self.assertEqual(install(project, []), (13, 0))
             self.assertEqual(fog.read_text(), original)
-            self.assertEqual(install(project, [fog]), (11, 1))
+            self.assertEqual(install(project, [fog]), (13, 1))
             self.assertEqual(fog.read_text(), original.replace(HDRP_GUID, FOG_GUID))
-            self.assertEqual(install(project, [fog]), (11, 0))
+            self.assertEqual(install(project, [fog]), (13, 0))
 
     def test_invalid_selection_is_rejected_before_installing_anything(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -143,6 +146,32 @@ class FogInstallerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 install(project, [])
             self.assertEqual(asset.read_text(), 'user data')
+
+    def test_hdrp_colours_are_sent_as_typed(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
+        for field in ('fog.tint', 'fog.albedo', 'fog.color', 'physical.groundTint', 'physical.horizonTint'):
+            self.assertIn(f'Tint({field}.value)', source)
+            self.assertNotIn(f'Linear({field}.value)', source)
+        for field in ('tint', 'albedo', 'color'):
+            self.assertNotIn(f'SetColor("_{field.title()}"', source)
+
+    def test_sky_runs_on_every_graphics_api_and_sun_is_filtered(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
+        self.assertLess(source.index('UpdateSky(ref data);'), source.index('GraphicsDeviceType.Vulkan'))
+        self.assertIn('IamFishSkyModel.SunTransmittance', source)
+        self.assertEqual(source.count('return ReferenceExposure * Intensity('), 2)
+
+
+class SkyModelTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('dotnet'), 'needs the dotnet SDK')
+    def test_game_model_matches_the_model_checked_against_the_original_probes(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([sys.executable, str(root / 'scripts/urp_diagnostics/check_sky_model.py'),
+                                   '--output', str(Path(tmp) / 'report.json')], capture_output=True, text=True)
+        if 'ModuleNotFoundError' in done.stderr:
+            self.skipTest('needs requirements.txt')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 if __name__ == '__main__':

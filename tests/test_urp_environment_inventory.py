@@ -89,7 +89,8 @@ class EnvironmentInventoryTests(unittest.TestCase):
             visual = source({'skyType': '4'})
             sky = source({
                 'skyIntensityMode': '2', 'upperHemisphereLuxValue': '1', 'desiredLuxValue': '20000',
-                'airTint': '{r: 0.9, g: 0.9, b: 1, a: 1}',
+                'aerosolTint': '{r: 0.9, g: 0.9, b: 0.9, a: 1}', 'aerosolAnisotropy': '0',
+                'alphaSaturation': '1', 'alphaMultiplier': '1',
                 'groundTint': '{r: 0.09, g: 0.08, b: 0.1, a: 1}',
                 'horizonTint': '{r: 0.9, g: 0.8, b: 1, a: 1}',
                 'zenithTint': '{r: 1, g: 1, b: 1, a: 1}',
@@ -104,6 +105,7 @@ class EnvironmentInventoryTests(unittest.TestCase):
                 'globalLightProbeDimmer': '1', 'depthExtent': '64', 'anisotropy': '0.5',
                 'sliceDistributionUniformity': '0.75',
             })
+            fog = fog.replace('  albedo:\n    m_OverrideState: 1', '  albedo:\n    m_OverrideState: 0')
             sources = {
                 'MonoBehaviour/VisualEnvironment.asset': {'type': 'VisualEnvironment', 'text': visual},
                 'MonoBehaviour/PhysicallyBasedSky.asset': {'type': 'PhysicallyBasedSky', 'text': sky},
@@ -129,6 +131,8 @@ class EnvironmentInventoryTests(unittest.TestCase):
             self.assertIn('BoolParameter(true)', fog_code)
             self.assertIn('MinFloatParameter(62f, 1f)', fog_code)
             self.assertIn('IamFishFogColorMode.SkyColor', fog_code)
+            # A value that the profile has but does not switch on never reached HDRP's stack.
+            self.assertIn('ColorParameter albedo = new ColorParameter(Color.white)', fog_code)
             mapping = changes.details['runtime_environment_defaults']
             self.assertEqual(mapping['status'], 'mapped')
             self.assertEqual(mapping['components']['IamFishAtmosphere']['source_asset'],

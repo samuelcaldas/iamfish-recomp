@@ -24,7 +24,7 @@ P1 comes before shaders because wrong units hide shader defects. P2 comes before
 
 **Decided for P5**: VFX Graph on the GPU with a Particle System fallback for each of the 22 effects, fallback first. See [ADR 0005](../../adr/0005-gpu-effects-with-particle-fallback.md).
 
-**Status, 2026-12-28**: P0 done. P1 converted and built; the check that reads GI back from the built player is still missing. Next: P2. Results: [root causes](root-causes.md#result-of-p1-in-a-real-build-2026-12-28).
+**Status, 2026-12-28**: P0 done. P1 converted and built; the check that reads GI back from the built player is still missing. P2 built with one shader error, since fixed. P3 is in its player build. P4 sky, ambient and fog are written ([ADR 0006](../../adr/0006-cpu-sky-and-ambient.md)) but not yet built; the tonemapping curve is still to do. Results: [root causes](root-causes.md#result-of-p1-in-a-real-build-2026-12-28).
 
 Asset counts and closing conditions per class: [coverage table](root-causes.md#coverage-by-asset-class).
 

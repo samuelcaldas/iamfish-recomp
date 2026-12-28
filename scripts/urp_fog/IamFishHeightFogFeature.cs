@@ -13,6 +13,9 @@ namespace IamFish.Rendering
         private Material material;
         private FogPass pass;
         private LightingPass lighting;
+        private IamFishSky sky;
+        // Stored lights already carry the reference exposure; other authored nits still need it (ADR 0004).
+        internal const float ReferenceExposure = 1f / (1.2f * 2048f);
         private bool disableLighting;
         private static bool? disableEnvironmentPassForDiagnostics;
         private static bool diagnosticSwitchLogged;
@@ -30,12 +33,66 @@ namespace IamFish.Rendering
             lighting = new LightingPass { renderPassEvent = RenderPassEvent.BeforeRenderingOpaques };
             pass = new FogPass { renderPassEvent = RenderPassEvent.BeforeRenderingTransparents };
             pass.ConfigureInput(ScriptableRenderPassInput.Depth);
+            sky?.Release();
+            sky = new IamFishSky();
         }
+
+        /// <summary>One camera owns the sky, so that cameras with other volume masks do not rebuild it in turns.</summary>
+        private void UpdateSky(ref RenderingData data)
+        {
+            var camera = data.cameraData.camera;
+            if (material == null || data.cameraData.cameraType != CameraType.Game || camera.targetTexture != null
+                || !data.cameraData.postProcessEnabled) return;
+            var stack = VolumeManager.instance.stack;
+            var physical = stack.GetComponent<IamFishAtmosphere>();
+            var gradient = stack.GetComponent<IamFishGradient>();
+            var hdri = stack.GetComponent<IamFishHdri>();
+            int type = SkyType(stack);
+            if (type != 1 && type != 3 && type != 4) return;
+            var look = new IamFishSky.Look
+            {
+                type = type, sun = Vector3.up, gain = FogPass.SkyGain(type, hdri, gradient, physical),
+                horizon = Tint(physical.horizonTint.value), zenith = Tint(physical.zenithTint.value),
+                ground = Tint(physical.groundTint.value), aerosol = Tint(physical.aerosolTint.value),
+                anisotropy = physical.aerosolAnisotropy.value
+            };
+            int index = data.lightData.mainLightIndex;
+            if (type == 4 && index >= 0)
+            {
+                VisibleLight light = data.lightData.visibleLights[index];
+                look.sun = -(Vector3)light.localToWorldMatrix.GetColumn(2);
+                look.light = Tint(light.finalColor) * Mathf.PI;
+            }
+            if (type == 3)
+            {
+                look.horizon = Linear(gradient.middle.value);
+                look.zenith = Linear(gradient.top.value);
+                look.ground = Linear(gradient.bottom.value);
+                look.diffusion = gradient.gradientDiffusion.value;
+            }
+            if (type == 1)
+            {
+                look.space = hdri.hdriSky.value as Cubemap;
+                look.rotation = hdri.rotation.value * Mathf.Deg2Rad;
+            }
+            sky.Update(look, camera.gameObject.scene.handle, material);
+        }
+
+        private static int SkyType(VolumeStack stack)
+        {
+            int type = stack.GetComponent<IamFishEnvironment>().skyType.value;
+            return type == 1 && !(stack.GetComponent<IamFishHdri>().hdriSky.value is Cubemap) ? 0 : type;
+        }
+
+        // HDRP sent sky and fog colours to the GPU as typed; only its gradient sky went through a gamma conversion.
+        private static Vector3 Tint(Color color) { return new Vector3(color.r, color.g, color.b); }
+        private static Vector3 Linear(Color color) { return Tint(color.linear); }
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data)
         {
             if (data.cameraData.renderType != CameraRenderType.Base) return;
             // Shaders read these globals on every graphics API. Only the full-screen pass below is Vulkan-only.
+            UpdateSky(ref data);
             if (!disableLighting) renderer.EnqueuePass(lighting);
             if (material == null || data.cameraData.camera.orthographic ||
                 SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan || data.cameraData.camera.stereoEnabled)
@@ -52,6 +109,7 @@ namespace IamFish.Rendering
             pass.copyBackWithBlit = debugFinalTarget ||
                 (SystemInfo.copyTextureSupport & CopyTextureSupport.Basic) == 0;
             pass.material = material;
+            pass.sky = sky;
             renderer.EnqueuePass(pass);
         }
 
@@ -99,7 +157,11 @@ namespace IamFish.Rendering
             return environmentDebugMode.Value;
         }
 
-        protected override void Dispose(bool disposing) { CoreUtils.Destroy(material); }
+        protected override void Dispose(bool disposing)
+        {
+            sky?.Release();
+            CoreUtils.Destroy(material);
+        }
 
         private sealed class LightingPass : ScriptableRenderPass
         {
@@ -122,9 +184,24 @@ namespace IamFish.Rendering
                         shadow.maxShadowDistance.value, 1));
                     cmd.SetGlobalVector("_IamFishScreen", new Vector4(reflection.enabled.value ? 1f : 0f,
                         reflection.screenFadeDistance.value, reflection.depthBufferThickness.value, refraction.screenFadeDistance.value));
+                    FilterSunlight(cmd, stack, ref data);
                     context.ExecuteCommandBuffer(cmd);
                 }
                 finally { CommandBufferPool.Release(cmd); }
+            }
+
+            /// <summary>HDRP dimmed the sun on every surface by the air it crosses. URP has no such step.</summary>
+            private static void FilterSunlight(CommandBuffer cmd, VolumeStack stack, ref RenderingData data)
+            {
+                int index = data.lightData.mainLightIndex;
+                if (index < 0 || SkyType(stack) != 4) return;
+                VisibleLight light = data.lightData.visibleLights[index];
+                var physical = stack.GetComponent<IamFishAtmosphere>();
+                Vector3 lost = Vector3.one - IamFishSkyModel.SunTransmittance(-light.localToWorldMatrix.GetColumn(2).y);
+                Vector3 mean = Vector3.one * ((lost.x + lost.y + lost.z) / 3);
+                lost = Vector3.LerpUnclamped(mean, lost, physical.alphaSaturation.value) * physical.alphaMultiplier.value;
+                Color color = light.finalColor;
+                cmd.SetGlobalVector("_MainLightColor", new Vector4(color.r * (1 - lost.x), color.g * (1 - lost.y), color.b * (1 - lost.z), color.a));
             }
         }
 
@@ -135,6 +212,7 @@ namespace IamFish.Rendering
             private static float lastTraceTime = -1000f;
             public RenderTargetIdentifier target;
             public Material material;
+            public IamFishSky sky;
             public bool copyBackWithBlit;
             public override void Execute(ScriptableRenderContext context, ref RenderingData data)
             {
@@ -147,8 +225,7 @@ namespace IamFish.Rendering
                 var cmd = CommandBufferPool.Get("IAmFish sky and height fog");
                 try
                 {
-                    int sky = env.skyType.value;
-                    if (sky == 1 && hdri.hdriSky.value == null) sky = 0;
+                    int sky = this.sky.Ready ? SkyType(stack) : 0;
                     int debugMode = GetEnvironmentDebugMode();
                     bool enabled = fog.active && fog.enabled.value;
                     if (IsHeightFogDisabledForDiagnostics())
@@ -171,19 +248,18 @@ namespace IamFish.Rendering
                         float h = Mathf.Max(0.01f, fog.maximumHeight.value - fog.baseHeight.value) * 0.144765f;
                         material.SetVector("_Params", new Vector4(fog.baseHeight.value, h,
                             enabled ? 1f / Mathf.Max(1f, fog.meanFreePath.value) : 0f, fog.maxFogDistance.value));
-                        material.SetColor("_FogColor", fog.color.value);
-                        material.SetColor("_Tint", fog.tint.value);
-                        material.SetColor("_Albedo", fog.albedo.value);
+                        material.SetVector("_FogColor", Tint(fog.color.value) * ReferenceExposure);
+                        material.SetVector("_Tint", Tint(fog.tint.value));
+                        material.SetVector("_Albedo", Tint(fog.albedo.value));
+                        material.SetVector("_FogRange", new Vector4(fog.depthExtent.value, fog.mipFogMaxMip.value,
+                            fog.mipFogNear.value, Mathf.Max(fog.mipFogFar.value, fog.mipFogNear.value + 0.01f)));
+                        material.SetVector("_Ambient", this.sky.Ambient * fog.globalLightProbeDimmer.value);
                         material.SetVector("_Mode", new Vector4(sky, (int)fog.colorMode.value,
                             fog.enableVolumetricFog.value ? 1 : 0, Mathf.Clamp(fog.anisotropy.value, -0.95f, 0.95f)));
-                        if (sky == 1) material.SetTexture("_SkyCube", hdri.hdriSky.value);
+                        if (sky != 0) material.SetTexture("_SkyCube", this.sky.Cube);
+                        if (sky == 1) material.SetTexture("_SpaceCube", hdri.hdriSky.value);
                         material.SetFloat("_Rotation", hdri.rotation.value * Mathf.Deg2Rad);
-                        material.SetColor("_Zenith", sky == 3 ? gradient.top.value :
-                            physical.zenithTint.value * physical.airTint.value * new Color(0.25f,0.49f,0.91f));
-                        material.SetColor("_Horizon", sky == 3 ? gradient.middle.value : physical.horizonTint.value);
-                        material.SetColor("_Ground", sky == 3 ? gradient.bottom.value : physical.groundTint.value);
                         material.SetFloat("_SkyGain", skyGain);
-                        material.SetFloat("_Diffusion", sky == 3 ? gradient.gradientDiffusion.value : 1f);
                         material.SetFloat("_DepthReversedZ", SystemInfo.usesReversedZBuffer ? 1f : 0f);
                         material.SetFloat("_DiagnosticMode", debugMode == 4 ? 2 : debugMode);
                         cmd.SetGlobalTexture(SceneColorId, target);
@@ -217,13 +293,13 @@ namespace IamFish.Rendering
                 CoreUtils.SetRenderTarget(cmd, target, depth, ClearFlag.None);
             }
 
-            private static float SkyGain(int sky, IamFishHdri hdri, IamFishGradient gradient, IamFishAtmosphere physical)
+            internal static float SkyGain(int sky, IamFishHdri hdri, IamFishGradient gradient, IamFishAtmosphere physical)
             {
                 if (sky == 1)
-                    return Intensity(hdri.skyIntensityMode.value, hdri.exposure.value, hdri.multiplier.value,
+                    return ReferenceExposure * Intensity(hdri.skyIntensityMode.value, hdri.exposure.value, hdri.multiplier.value,
                         hdri.desiredLuxValue.value, hdri.upperHemisphereLuxValue.value);
                 if (sky == 3)
-                    return Intensity(gradient.skyIntensityMode.value, gradient.exposure.value, gradient.multiplier.value,
+                    return ReferenceExposure * Intensity(gradient.skyIntensityMode.value, gradient.exposure.value, gradient.multiplier.value,
                         gradient.desiredLuxValue.value, gradient.upperHemisphereLuxValue.value);
                 return Intensity(physical.skyIntensityMode.value, physical.exposure.value, physical.multiplier.value,
                     physical.desiredLuxValue.value, physical.upperHemisphereLuxValue.value);

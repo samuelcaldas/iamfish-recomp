@@ -122,6 +122,16 @@ The player passes the smoke test: 20 of 20 scenes, 0 exceptions. The build itsel
 - The 11 probe sets that `urp_baked_lighting.py --check` kept listing only differed in number format. The check now compares values.
 - **R9 fixed.** The original probes are half-float and hold up to 63,488 nits; the export clipped them to 8 bits. All 108 were matched to their originals by content.
 
+## P4 findings, 2026-12-28
+
+| Defect | Cause | State |
+|---|---|---|
+| Green sky and fog in the menu, the reunion scene and Gold_3 | The installer copied default-profile values that are stored but switched off, such as fog albedo `(0.64, 1.00, 0.80)` | Fixed in code; the link to those captures is still to confirm |
+| Blue-white fog | HDRP sent fog and sky colors as typed. The port converted them from gamma, so a tint of 2.43 became about 7 | Fixed in code |
+| White sky and fog with a constant color | HDRI, gradient and constant fog color were never multiplied by `E` | Fixed in code |
+| Sunlight too blue | HDRP filtered the sun through the atmosphere on every lit surface. At noon it keeps 94/88/74% of red/green/blue; in Piranha_3, 75/55/25% | Fixed in code |
+| No ambient light or fallback reflection from the sky | URP does not derive them from a Volume | [ADR 0006](../../adr/0006-cpu-sky-and-ambient.md) |
+
 ### Families left for P5
 
 These need the realtime water maps, which are not produced yet: `SnapToWaterSurface` (2), `WaterDepthTestLit` (2) and its `MaskMap` variant (1), `ParticleLitWaterClip` (1), `ZeroGeeWater` (3), `unlit-stencilonly` (2), `StencilWriteShader` (1), `SSWaterLightAbsorption` (1) and `aquatic-plant-simple` (2, sway only). Until then they keep the `URP/Lit` conversion.

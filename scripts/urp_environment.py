@@ -23,7 +23,9 @@ VOLUMES = {
          'bottom': 'ColorParameter(Color.black)', 'gradientDiffusion': 'FloatParameter(1f)',
          **SKY_INTENSITY}),
     '08b3500920a9f2856cbafcba2eefb9df': ('IamFishAtmosphere', 'ac15f3179b7c4b208c2eea9cd1b90137',
-        {'airTint': 'ColorParameter(Color.white)', 'groundTint': 'ColorParameter(Color.grey)',
+        {'groundTint': 'ColorParameter(new Color(0.4f, 0.25f, 0.15f))',
+         'aerosolTint': 'ColorParameter(new Color(0.9f, 0.9f, 0.9f))', 'aerosolAnisotropy': 'FloatParameter(0f)',
+         'alphaSaturation': 'FloatParameter(1f)', 'alphaMultiplier': 'FloatParameter(1f)',
          'horizonTint': 'ColorParameter(Color.white)', 'zenithTint': 'ColorParameter(Color.white)',
          **SKY_INTENSITY}),
     '05e9345f4553f314dc456f890d7ebc1f': ('IamFishIndirect', 'ac15f3179b7c4b208c2eea9cd1b90138',
@@ -53,6 +55,7 @@ COMPONENT_DECLARATION = re.compile(
 PARAMETER_BLOCK = re.compile(
     r'(?m)^  ([A-Za-z_][A-Za-z_0-9]*):\n(?P<body>(?:    .*\n)+)'
 )
+PARAMETER_ON = re.compile(r'(?m)^    m_OverrideState: 1$')
 PARAMETER_VALUE = re.compile(r'(?m)^    m_Value: (.+)$')
 
 
@@ -85,6 +88,8 @@ def _source_constructor(field, current, source):
     value = PARAMETER_VALUE.search(body) if body else None
     if not value:
         raise ValueError(f'clean HDRP default is missing Volume parameter {field}')
+    if not PARAMETER_ON.search(body):
+        return current  # a switched-off value never reached HDRP's stack; the class default did
     raw = value[1].strip()
     parameter_type = current.partition('(')[0]
     if parameter_type == 'ColorParameter':
