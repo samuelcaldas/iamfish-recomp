@@ -241,6 +241,8 @@ namespace IamFish.Rendering
         {
             private static readonly int TableId = Shader.PropertyToID("_InternalGradingLut");
             private static readonly int CopyId = Shader.PropertyToID("_IamFishToneTable");
+            // Bound by hand: Blit only fills _MainTex when the shader declares it as a property, and reads grey otherwise.
+            private static readonly int SourceId = Shader.PropertyToID("_IamFishToneSource");
             private readonly HableCurve curve = new HableCurve();
             private readonly Vector4[] segments = new Vector4[6];
             public Material material;
@@ -265,8 +267,10 @@ namespace IamFish.Rendering
                     cmd.SetGlobalVector("_ToneCurve", curve.uniforms.curve);
                     cmd.SetGlobalVectorArray("_ToneSegments", segments);
                     cmd.SetGlobalFloat("_ToneMode", mode);
+                    cmd.SetGlobalTexture(SourceId, TableId);
                     cmd.Blit(TableId, CopyId, material, 2);
                     cmd.SetGlobalFloat("_ToneMode", 0);
+                    cmd.SetGlobalTexture(SourceId, CopyId);
                     cmd.Blit(CopyId, TableId, material, 2);
                     cmd.ReleaseTemporaryRT(CopyId);
                     context.ExecuteCommandBuffer(cmd);

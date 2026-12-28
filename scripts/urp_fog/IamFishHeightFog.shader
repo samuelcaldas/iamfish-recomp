@@ -154,7 +154,7 @@ Shader "Hidden/IAmFish/ExperimentalHeightFog"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/ACES.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
-            TEXTURE2D(_MainTex);
+            TEXTURE2D(_IamFishToneSource);
             SAMPLER(sampler_PointClamp);
             float4 _ToneCurve;       // x: one over the white point, y: end of the toe, z: start of the shoulder
             float4 _ToneSegments[6]; // toe, middle, shoulder; each as offset and scale, then ln(A) and B
@@ -182,7 +182,7 @@ Shader "Hidden/IAmFish/ExperimentalHeightFog"
             }
             float4 Frag(Varyings input) : SV_Target
             {
-                float3 color = SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_PointClamp, input.uv, 0).rgb;
+                float3 color = SAMPLE_TEXTURE2D_LOD(_IamFishToneSource, sampler_PointClamp, input.uv, 0).rgb;
                 if (_ToneMode > 2.5) color = float3(Curve(color.r), Curve(color.g), Curve(color.b));
                 else if (_ToneMode > 1.5) color = AcesTonemap(unity_to_ACES(color));
                 else if (_ToneMode > 0.5) color = NeutralTonemap(color);

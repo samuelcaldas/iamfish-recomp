@@ -167,6 +167,16 @@ class FogInstallerTests(unittest.TestCase):
         body = source.split('public void Release()')[1].split('private void Begin')[0]
         self.assertNotIn('RenderSettings.', body)
 
+    def test_no_pass_relies_on_blit_to_bind_an_undeclared_main_texture(self):
+        """Blit skips _MainTex when the shader has no such property; every scene then turned flat grey."""
+        folder = Path(__file__).resolve().parents[1] / 'scripts/urp_fog'
+        shader = (folder / 'IamFishHeightFog.shader').read_text()
+        self.assertNotIn('Properties', shader)
+        self.assertNotIn('_MainTex', shader)
+        feature = (folder / 'IamFishHeightFogFeature.cs').read_text()
+        for source, target in (('TableId', 'CopyId'), ('CopyId', 'TableId')):
+            self.assertRegex(feature, rf'SetGlobalTexture\(SourceId, {source}\);\s*cmd\.Blit\({source}, {target}')
+
     def test_tone_curve_runs_on_an_hdr_table_for_every_camera(self):
         root = Path(__file__).resolve().parents[1]
         source = (root / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
