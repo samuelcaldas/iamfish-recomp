@@ -5,21 +5,27 @@ from pathlib import Path
 from install_urp_height_fog import GUIDS, SOURCE, FOG_GUID, HDRP_GUID, SCRIPT
 from urp_reference import GUID
 
+SKY_INTENSITY = {
+    'skyIntensityMode': 'NoInterpIntParameter(0)', 'exposure': 'FloatParameter(0f)',
+    'multiplier': 'FloatParameter(1f)', 'desiredLuxValue': 'FloatParameter(20000f)',
+    'upperHemisphereLuxValue': 'MinFloatParameter(1f, 0f)',
+}
+
 # Source and target script IDs are separate from the GUIDs of Volume sub-assets.
 VOLUMES = {
     '884e70f1e5f1dbac114c963a05079a70': ('IamFishEnvironment', 'ac15f3179b7c4b208c2eea9cd1b90134',
         {'skyType': 'NoInterpIntParameter(0)'}),
     'aea17bbf022e5e00c577afeb4adeeea4': ('IamFishHdri', 'ac15f3179b7c4b208c2eea9cd1b90135',
         {'hdriSky': 'CubemapParameter(null)', 'rotation': 'FloatParameter(0f)',
-         'exposure': 'FloatParameter(0f)', 'multiplier': 'FloatParameter(1f)'}),
+         **SKY_INTENSITY}),
     'cc4926af1d1b3e66549417efdd75b7a0': ('IamFishGradient', 'ac15f3179b7c4b208c2eea9cd1b90136',
         {'top': 'ColorParameter(Color.blue)', 'middle': 'ColorParameter(Color.grey)',
          'bottom': 'ColorParameter(Color.black)', 'gradientDiffusion': 'FloatParameter(1f)',
-         'exposure': 'FloatParameter(0f)', 'multiplier': 'FloatParameter(1f)'}),
+         **SKY_INTENSITY}),
     '08b3500920a9f2856cbafcba2eefb9df': ('IamFishAtmosphere', 'ac15f3179b7c4b208c2eea9cd1b90137',
         {'airTint': 'ColorParameter(Color.white)', 'groundTint': 'ColorParameter(Color.grey)',
          'horizonTint': 'ColorParameter(Color.white)', 'zenithTint': 'ColorParameter(Color.white)',
-         'exposure': 'FloatParameter(0f)', 'multiplier': 'FloatParameter(1f)'}),
+         **SKY_INTENSITY}),
     '05e9345f4553f314dc456f890d7ebc1f': ('IamFishIndirect', 'ac15f3179b7c4b208c2eea9cd1b90138',
         {'indirectDiffuseLightingMultiplier': 'FloatParameter(1f)',
          'reflectionLightingMultiplier': 'FloatParameter(1f)', 'reflectionProbeIntensityMultiplier': 'FloatParameter(1f)'}),
@@ -227,6 +233,7 @@ def install(assets, changes, profiles=True, reference=None):
     return converted
 
 
+ACTIVE = re.compile(r'(?m)^  active: [01]$')
 PARAMETER = re.compile(r'(?m)^  (\w+):\n    m_OverrideState: ([01])\n    m_Value: ([^\n]*)$')
 
 
@@ -247,6 +254,11 @@ def restore_parameters(text, source, fields, reference, assets, changes, relativ
         return target
 
     result = PARAMETER.sub(replace, text)
+    active = ACTIVE.search(source)
+    if active and not ACTIVE.search(result):
+        changes.pending.append(f'{relative}: missing Volume activation')
+    if active:
+        result = ACTIVE.sub(active[0], result, count=1)
     for key in sorted(wanted.keys() - seen):
         changes.pending.append(f'{relative}: missing Volume parameter {key}')
     return result

@@ -654,6 +654,26 @@ class TestBuildUnityLinuxModuleParsers(unittest.TestCase):
             log_path.write_text(text, encoding="utf-8")
             return self.mod.parse_smoke_player_log(log_path, stems)
 
+    def test_smoke_runner_focuses_the_player_window_after_it_appears(self) -> None:
+        responses = [
+            subprocess.CompletedProcess([], 1, stdout="", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="14680084\n", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="14680084\n", stderr=""),
+        ]
+        with mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/xdotool"), \
+             mock.patch.object(self.mod.subprocess, "run", side_effect=responses) as run, \
+             mock.patch.object(self.mod.time, "sleep"):
+            focused = self.mod.focus_player_window(123, {"DISPLAY": ":0"}, timeout=1)
+
+        self.assertTrue(focused)
+        self.assertEqual(run.call_args_list[0].args[0], ["xdotool", "search", "--onlyvisible", "--pid", "123"])
+        self.assertEqual(run.call_args_list[2].args[0], ["xdotool", "windowfocus", "--sync", "14680084"])
+
+    def test_smoke_runner_reports_when_focus_tool_is_unavailable(self) -> None:
+        with mock.patch.object(self.mod.shutil, "which", return_value=None):
+            self.assertFalse(self.mod.focus_player_window(123, {"DISPLAY": ":0"}, timeout=0))
+
     def test_build_mode_defaults_to_development_and_release_is_explicit(self) -> None:
         self.assertTrue(self.mod.parse_args([]).development)
         self.assertTrue(self.mod.parse_args(["--development"]).development)

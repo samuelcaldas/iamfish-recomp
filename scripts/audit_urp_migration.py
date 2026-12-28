@@ -37,6 +37,8 @@ from urp_camera_masks import audit_main_camera_volume_masks
 from urp_reachability import HIGH_PRIORITY_SCENES, serialized_scene_reachability
 from audit_urp_eye_gloss import audit as audit_eye_gloss
 from audit_urp_menu_vegetation import audit as audit_menu_vegetation
+import urp_reference
+from urp_texture_bindings import source_shader_asset
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_DIR = ROOT / "generated" / "unity_project"
@@ -556,41 +558,30 @@ def scan_unbound_material_textures(assets_dir: Path) -> list[dict]:
             for row in _unbound_texture_materials(sorted(rg_files(assets_dir, "*.mat")), assets_dir)]
 
 
-def scan_texture_consumers(assets, shader_index):
+def scan_texture_consumers(assets, shader_index, reference=None):
     """Only count bindings with known shader support and enabled variants."""
-    keywords = {"_BaseMap": None, "_BumpMap": "_NORMALMAP",
-                "_OcclusionMap": "_OCCLUSIONMAP", "_EmissionMap": "_EMISSION",
-                "_MetallicGlossMap": "_METALLICSPECGLOSSMAP"}
+    from urp_texture_bindings import missing_slots, supported_slots
+
     issues = []
     for path in sorted(rg_files(assets, "*.mat")):
         text = path.read_text()
         shader = MAT_SHADER_GUID_RE.search(text)
-        if not shader or "fonts & materials" in str(path).lower():
+        if not shader:
             continue
         lines = text.splitlines()
         props = _properties(lines, "m_TexEnvs")
-        populated = {k for k, v in props.items() if _block_has_texture(lines, v) and not k.startswith("unity_")}
+        populated = {k: v for k, v in props.items() if _block_has_texture(lines, v) and not k.startswith("unity_")}
         if not populated:
             continue
-        words = re.search(r"(?ms)^  m_ShaderKeywords:(.*?)(?=^  \w|\Z)", text)
-        active = set(words[1].split()) if words else set()
-        supported = set()
-        if shader[1] == LIT and LIT in shader_index:
-            supported = {k for k, kw in keywords.items() if not kw or kw in active}
-            if "_SPECULAR_SETUP" in active:
-                supported.discard("_MetallicGlossMap")
-        elif shader[1] in shader_index and not shader_index[shader[1]]["is_placeholder"]:
-            code = (assets.parent / shader_index[shader[1]]["file"]).read_text(errors="replace")
-            code = re.sub(r"(?s)/\*.*?\*/|//[^\n]*", "", code)
-            supported = set(re.findall(
-                r"\b(?:tex2D|SAMPLE_TEXTURE2D|SAMPLE_TEXTURE2D_LOD)\s*\(\s*(\w+)", code
-            ))
-        consumed = {next((l.strip() for l in lines[props[k][0]:props[k][1]] if "m_Texture:" in l), "")
-                    for k in populated & supported}
-        missing = sorted(k for k in populated - supported
-                         if not any(l.strip() in consumed for l in lines[props[k][0]:props[k][1]]))
+        guid = shader[1].lower()
+        supported = supported_slots(assets.parent, shader_index, guid, text)
+        relative = str(path.relative_to(assets))
+        missing = missing_slots(
+            guid, lines, populated, supported,
+            source_shader_asset(relative, reference),
+        )
         if missing:
-            issues.append({"file": str(path.relative_to(assets)), "unverified": missing})
+            issues.append({"file": relative, "unverified": missing})
     return issues
 
 
@@ -604,12 +595,22 @@ def pass_evidence(assets, candidates):
         path = assets / "Scripts/Assembly-CSharp" / file
         source = path.read_text() if path.exists() else ""
         kind = re.search(r"class \w+ : ([^\n]+)", source)
-        # No verified URP equivalence contract exists yet for these source scripts.
-        # A renderer feature (e.g. experimental fog) cannot certify any of them.
-        rows.append(dict(script=file, source_type=kind[1] if kind else "missing",
-                         source_guarded="#if UNITY_PIPELINE_HDRP" in source,
-                         required_resources=sorted(set(re.findall(r'PropertyToID\("([^"]+)"', source))),
-                         unverified=["activation", "resources", "execution_order", "consumers"]))
+        resources = sorted(set(re.findall(r'(?:PropertyToID|SetGlobal(?:Texture|Vector|Float))\("([^"]+)"', source)))
+        produced = sorted(set(re.findall(r'SetGlobal(?:Texture|Vector|Float)\("([^"]+)"', source)))
+        execution_order = bool(re.search(r'renderPassEvent|EnqueuePass', source))
+        # A renderer feature (e.g. experimental fog) cannot certify any game pass.
+        rows.append(dict(
+            script=file,
+            source_type=kind[1] if kind else "missing",
+            source_guarded="#if UNITY_PIPELINE_HDRP" in source,
+            required_resources=sorted(set(re.findall(r'PropertyToID\("([^"]+)"', source))),
+            declared_resources=resources,
+            produced_resources=produced,
+            activation=False,
+            execution_order=execution_order,
+            consumers=[],
+            unverified=["activation", "resources", "execution_order", "consumers"],
+        ))
     return ids, rows
 
 
@@ -670,12 +671,13 @@ def baseline_evidence(unbound, volumes, placeholders, passes, consumers,
     }
 
 
-    def evidence_paths_are_valid(resolution):
+    def evidence_paths_are_valid(record_id, resolution):
         paths = resolution.get("evidence")
         if isinstance(paths, str):
             paths = [paths]
         if not isinstance(paths, list) or not paths:
             return False
+        records = []
         for item in paths:
             if not isinstance(item, str) or not item.strip():
                 return False
@@ -689,7 +691,35 @@ def baseline_evidence(unbound, volumes, placeholders, passes, consumers,
                 return False
             if not candidate.is_file():
                 return False
-        return True
+            try:
+                document = json.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                return False
+            record = document.get(record_id) if isinstance(document, dict) else None
+            if isinstance(record, dict):
+                records.append(record)
+        if not records:
+            return False
+
+        def digest(value):
+            return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-fA-F]{64}", value))
+
+        for record in records:
+            if record.get("review") != "pass" or not digest(record.get("asset_sha256")):
+                continue
+            if not digest(record.get("player_sha256")) or not digest(record.get("frame_sha256")):
+                continue
+            if not isinstance(record.get("rule_version"), int) or not record.get("scenes"):
+                continue
+            if resolution.get("status") == "fixed":
+                return True
+            if resolution.get("status") != "not_applicable":
+                continue
+            if not isinstance(record.get("scan_command"), str) or not digest(record.get("scan_sha256")):
+                continue
+            if all(record.get(name) == [] for name in ("serialized_consumers", "code_consumers", "player_consumers")):
+                return True
+        return False
 
     raw_resolutions = ledger.get("resolutions", {})
     if not isinstance(raw_resolutions, dict):
@@ -712,7 +742,7 @@ def baseline_evidence(unbound, volumes, placeholders, passes, consumers,
         if not isinstance(resolution.get("reason"), str) or not resolution["reason"].strip():
             resolution_issues.append({"id": record_id, "reason": "resolution reason is required"})
             continue
-        if not evidence_paths_are_valid(resolution):
+        if not evidence_paths_are_valid(record_id, resolution):
             resolution_issues.append({"id": record_id, "reason": "evidence must reference existing repository docs"})
             continue
         valid_resolutions[record_id] = resolution
@@ -1053,6 +1083,8 @@ def main() -> int:
     parser.add_argument("--strict", action="store_true", help="Exit 1 if HDRP blockers remain")
     parser.add_argument("--player-dir", type=Path, default=ROOT / "generated/builds/linux")
     parser.add_argument("--player-log", type=Path, default=ROOT / "generated/logs/linux_player_smoke.log")
+    parser.add_argument("--reference", type=Path, default=urp_reference.DEFAULT,
+                        help="independent source reference for source-specific texture semantics")
     args = parser.parse_args()
 
     assets_dir = args.project_dir / "Assets"
@@ -1083,10 +1115,18 @@ def main() -> int:
     menu_vegetation_issues = audit_menu_vegetation(args.project_dir)
     pending_custom_passes = list(POTENTIAL_CUSTOM_PASS_SCRIPTS)
     features, pass_rows = pass_evidence(assets_dir, pending_custom_passes)
+    import iamfish_storage
     player = audit_player(args.player_dir, args.player_log)
+    player["storage_manifest"] = iamfish_storage.identity(args.player_dir)
     environment = audit_environment_feature(assets_dir, features)
     renderer_feature_count = len(features)
-    consumers = scan_texture_consumers(assets_dir, shader_asset_index)
+    reference = None
+    if args.reference.is_file():
+        try:
+            reference = urp_reference.load(args.reference)
+        except (OSError, KeyError, ValueError, json.JSONDecodeError) as exc:
+            print(f"source reference unavailable; source-specific texture aliases stay open: {exc}", file=sys.stderr)
+    consumers = scan_texture_consumers(assets_dir, shader_asset_index, reference)
     baseline_result = baseline_evidence(
         unbound_materials,
         volume_profiles["unsupported_hdrp_components"],
@@ -1249,4 +1289,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import iamfish_storage
+    raise SystemExit(iamfish_storage.cli(main))

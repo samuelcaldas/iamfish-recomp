@@ -3,28 +3,31 @@
 
 Purpose:
     Automates two stages for the reconstructed Unity 2020.3.9f1 project:
-    1. Build stage (`iamfish-unity:2020.3.9f1` via Docker context `docker-dev`):
+    1. Build stage (local Unity Hub via --local-editor or an existing Docker image):
        Validates project/output paths, disk headroom (>= 12 GB), license mount,
        and stale `Temp/UnityLockfile`, then invokes `IamFishLinuxBuild.BuildLinuxPlayer`
-       headlessly to produce `/mnt/svn/iamfish_builds/linux/IAmFish.x86_64`
-       (with `generated/builds/linux` symlinked to `/mnt/svn/iamfish_builds/linux`).
+       headlessly to produce `~/source/iamfish-runtime/builds/linux/current/IAmFish.x86_64`
+       (with `generated/builds/linux` symlinked to `~/source/iamfish-runtime/builds/linux/current`).
     2. Smoke stage (host X11 + hardware GPU Vulkan):
        Verifies host display (`DISPLAY`), DRI device, `libvulkan.so.1`,
        `libSDL2-2.0.so.0`, and hardware Vulkan ICD (`VK_ICD_FILENAMES`), runs
        `IAmFish.x86_64 -force-vulkan -iamfish-smoke-test`, tees stdout/stderr,
-       and asserts hardware Vulkan + HDRP init, runtime shims (`LocalPlatform`,
+       and keeps the Unity window focused while the smoke is running so its
+       startup animation and scene capture coroutines continue on X11. It
+       asserts hardware Vulkan + HDRP init, runtime shims (`LocalPlatform`,
        `TelemetryService`, `FallbackGraphicsSettings`, `Rewired`), scene loading,
-       and zero `DllNotFoundException` / `NullReferenceException` errors.
+       and zero `DllNotFoundException` / `NullReferenceException` errors. Scene captures include a Unity-rendered PNG and a JSON camera/Volume/material context record under `.playwright-mcp/`.
 
 Inputs / CLI Arguments:
     --project-dir PATH        Unity project root (default: `generated/unity_project`).
-    --output-dir PATH         Linux player output dir (default: `/mnt/svn/iamfish_builds/linux`).
-    --library-cache-dir PATH  Host Unity Library cache dir (default: XDG cache under `~/.cache`).
+    --output-dir PATH         Linux player output dir (default: `~/source/iamfish-runtime/builds/linux/current`).
+    --library-cache-dir PATH  Host Unity Library cache dir (default: managed Unity cache).
     --binary-name NAME        Linux player executable name (default: `IAmFish.x86_64`).
     --docker-context NAME     Docker context name (default: `docker-dev`).
     --image NAME              Unity Docker image tag (default: `iamfish-unity:2020.3.9f1`).
     --license-file PATH       Path to Unity `.ulf` license file.
-    --build-only              Run only the headless Docker build stage.
+    --local-editor            Use the installed Unity 2020.3.9f1 in bubblewrap.
+    --build-only              Run only the headless build stage.
     --smoke-only              Run only the host hardware Vulkan smoke test stage.
     --development             Build a Development Build (default).
     --release                 Build without `BuildOptions.Development`.
@@ -32,7 +35,7 @@ Inputs / CLI Arguments:
     --display VALUE           X11 DISPLAY for smoke test (default: env `DISPLAY` or `:0`).
     --icd-file PATH           Vulkan ICD JSON path for `VK_ICD_FILENAMES`.
     --scenes SPEC             Smoke scene selector (default: `all`).
-    --build-timeout INT       Docker build timeout in seconds (default: `3600`).
+    --build-timeout INT       Unity build timeout in seconds (default: `3600`).
     --smoke-timeout INT       Smoke binary timeout in seconds (default: `2400`).
     --report PATH             Output JSON report (default: `generated/linux-build-report.json`).
     -h, --help                Show CLI help and exit.
@@ -53,10 +56,11 @@ Environment Variables:
 
 Outputs:
     - `<output-dir>/IAmFish.x86_64` (+ `IAmFish_Data/`, `UnityPlayer.so`)
-    - `generated/builds/linux` (symlink -> `/mnt/svn/iamfish_builds/linux` when using default)
+    - `generated/builds/linux` (symlink -> `~/source/iamfish-runtime/builds/linux/current` when using default)
     - `generated/logs/unity_linux_build.log`
     - `generated/logs/linux_player_smoke.log`
     - `generated/logs/linux_smoke_runner.log`
+    - `.playwright-mcp/smoke/<run-id>/` (Unity PNG + JSON scene context)
     - `generated/linux-build-report.json`
 
 Example Invocation:
@@ -85,9 +89,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+try:
+    import iamfish_storage as storage
+except ModuleNotFoundError:
+    from scripts import iamfish_storage as storage
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_DIR = ROOT / "generated" / "unity_project"
-DEFAULT_SVN_BUILD_DIR = Path("/mnt/svn/iamfish_builds/linux")
+DEFAULT_BUILD_DIR = storage.CURRENT
 DEFAULT_BUILD_SYMLINK = ROOT / "generated" / "builds" / "linux"
 LOGS_DIR = ROOT / "generated" / "logs"
 DEFAULT_REPORT_PATH = ROOT / "generated" / "linux-build-report.json"
@@ -97,7 +106,6 @@ SMOKE_RUNNER_LOG_PATH = LOGS_DIR / "linux_smoke_runner.log"
 UNITY_EDITOR_PATH = Path("/opt/unity/Editor/Unity")
 DEFAULT_ULF_PATH = Path.home() / ".local" / "share" / "unity3d" / "Unity" / "Unity_lic.ulf"
 VULKAN_ICD_DIR = Path("/usr/share/vulkan/icd.d")
-MIN_BUILD_FREE_BYTES = 12 * 1024 * 1024 * 1024
 
 SOFTWARE_ICD_TOKENS = ("lvp", "gfxstream", "virtio")
 MULTIARCH_LIB_DIRS = (
@@ -195,61 +203,13 @@ def validate_project_dir(project_arg: Path, require_exists: bool = True) -> Path
     return resolved
 
 
-def ensure_builds_symlink(resolved_output: Path) -> None:
-    """Maintain `generated/builds/linux -> /mnt/svn/iamfish_builds/linux` when applicable."""
-    if resolved_output != DEFAULT_SVN_BUILD_DIR.resolve():
-        return
-    DEFAULT_BUILD_SYMLINK.parent.mkdir(parents=True, exist_ok=True)
-    if DEFAULT_BUILD_SYMLINK.is_symlink():
-        if DEFAULT_BUILD_SYMLINK.resolve() == resolved_output:
-            return
-        DEFAULT_BUILD_SYMLINK.unlink()
-    elif DEFAULT_BUILD_SYMLINK.exists():
-        return
-    DEFAULT_BUILD_SYMLINK.symlink_to(resolved_output)
-
-
 def validate_and_prepare_output_dir(output_arg: Path, smoke_only: bool) -> Path:
-    """Resolve `--output-dir`, verify disk/path constraints, and host `mkdir -p`."""
-    resolved = output_arg.resolve()
-    repo_root = ROOT.resolve()
-    generated_root = (ROOT / "generated").resolve()
-
-    if is_within(resolved, repo_root) and not is_within(resolved, generated_root):
-        raise PreconditionError(
-            f"Unsafe output directory inside repository outside generated/: {resolved}"
-        )
-
-    if not smoke_only:
-        probe_dir = existing_ancestor(resolved)
-        root_dev = Path("/").stat().st_dev
-        target_dev = probe_dir.stat().st_dev
-        if is_within(resolved, repo_root) and target_dev == root_dev:
-            free_bytes = shutil.disk_usage(probe_dir).free
-            if free_bytes < MIN_BUILD_FREE_BYTES:
-                raise PreconditionError(
-                    f"Output path {resolved} is on / with only {free_bytes / (1024**3):.2f} GB free "
-                    "(requires >= 12 GB); use /mnt/svn/iamfish_builds/linux."
-                )
-        free_bytes = shutil.disk_usage(probe_dir).free
-        if free_bytes < MIN_BUILD_FREE_BYTES:
-            raise PreconditionError(
-                f"Insufficient disk space at {probe_dir} ({free_bytes / (1024**3):.2f} GB free; "
-                "need >= 12 GB)."
-            )
-        try:
-            resolved.mkdir(parents=True, exist_ok=True)
-        except PermissionError as exc:
-            raise PreconditionError(
-                f"Permission denied creating output directory {resolved}: {exc}. "
-                "Create or chown the directory on the host, or pass a writable --output-dir / "
-                "IAMFISH_LINUX_BUILD_DIR."
-            ) from exc
-        ensure_builds_symlink(resolved)
-    elif resolved == DEFAULT_SVN_BUILD_DIR.resolve():
-        ensure_builds_symlink(resolved)
-
-    return resolved
+    if smoke_only:
+        storage.identity(output_arg)
+        return output_arg.resolve()
+    if output_arg.expanduser().absolute() not in (DEFAULT_BUILD_DIR, DEFAULT_BUILD_SYMLINK):
+        raise PreconditionError(f"Build output must be {DEFAULT_BUILD_DIR}")
+    return storage.candidate()
 
 
 def resolve_license(
@@ -299,6 +259,8 @@ def detect_active_unity_processes(docker_context: str, image: str) -> list[str]:
     if pgrep_proc.returncode == 0 and pgrep_proc.stdout.strip():
         active.extend(line.strip() for line in pgrep_proc.stdout.splitlines() if line.strip())
 
+    if docker_context == "local-editor":
+        return active
     docker_proc = subprocess.run(
         ["docker", "--context", docker_context, "ps", "--format", "{{.ID}} {{.Image}} {{.Names}}"],
         capture_output=True,
@@ -322,17 +284,7 @@ def resolve_library_cache_dir(
     if configured_cache_dir is not None:
         cache_dir = configured_cache_dir.expanduser().resolve()
     else:
-        xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
-        cache_root = Path(xdg_cache).expanduser() if xdg_cache else Path.home() / ".cache"
-        project_key = hashlib.sha256(str(resolved_project.resolve()).encode("utf-8")).hexdigest()[:12]
-        cache_dir = (
-            cache_root
-            / "iamfish"
-            / "unity"
-            / "2020.3.9f1"
-            / project_key
-            / "Library"
-        ).resolve()
+        cache_dir = storage.library(resolved_project)
 
     project_dir = resolved_project.resolve()
     protected_roots = (project_dir, ROOT.resolve())
@@ -432,7 +384,7 @@ def prepare_unity_library_cache(
 def prepare_unity_project_overlay(
     resolved_project: Path, library_cache_dir: Path
 ) -> Path:
-    """Prepare an NVMe project root so Unity's Temp and Library share one filesystem."""
+    """Keep Unity Temp and Library on the same managed filesystem."""
     overlay_root = library_cache_dir.parent
     required_dirs = ("Assets", "Packages", "ProjectSettings")
     optional_dirs = ("UserSettings",)
@@ -523,7 +475,7 @@ def ensure_urp_settings_writable(
     uid_gid = f"{os.getuid()}:{os.getgid()}"
     project_mount = f"{resolved_project}:/work/unity_project:rw"
     command = [
-        "docker", "--context", docker_context, "run", "--rm", "--user", "0:0",
+        "docker", "--context", docker_context, "run", "--rm", "--pull=never", "--user", "0:0",
         "--volume", project_mount, image, "chown", "-R", uid_gid,
         "/work/unity_project/Assets/Settings",
     ]
@@ -565,6 +517,9 @@ def build_unity_docker_command(
         args.docker_context,
         "run",
         "--rm",
+        "--pull=never",
+        "-v",
+        f"{storage.ROOT / 'tmp/unity'}:/tmp",
         "--name",
         container_name,
         "--user",
@@ -610,6 +565,13 @@ def build_unity_docker_command(
     if args.disable_burst_aot:
         unity_flags.extend(["--burst-disable-compilation", "-iamfishDisableBurst"])
     unity_flags.extend(["-logFile", "/src/generated/logs/unity_linux_build.log"])
+
+    if getattr(args, "local_editor", False):
+        if not license_cfg.ulf_path:
+            raise PreconditionError("Local editor requires a license file")
+        cmd = storage.local_prefix(resolved_project, project_overlay_dir, LOGS_DIR,
+                                   license_cfg.ulf_path, resolved_output)
+        return cmd + unity_flags, None, "local-editor"
 
     run_env: dict[str, str] | None = None
     if license_cfg.ulf_path is not None:
@@ -989,9 +951,15 @@ def run_build_stage(
     )
     library_cache["project_overlay_path"] = str(project_overlay_dir)
     removed_script_assemblies = remove_unwritable_script_assembly_cache(library_cache_dir)
-    urp_settings_permissions = ensure_urp_settings_writable(
-        resolved_project, args.docker_context, args.image
-    )
+    if getattr(args, "local_editor", False):
+        settings = resolved_project / "Assets/Settings"
+        if not os.access(settings, os.W_OK) or any(not os.access(f, os.W_OK) for f in settings.iterdir()):
+            raise PreconditionError("Local editor needs writable URP settings")
+        urp_settings_permissions = {"passed": True, "repaired": False, "path": str(settings)}
+    else:
+        urp_settings_permissions = ensure_urp_settings_writable(
+            resolved_project, args.docker_context, args.image
+        )
     if not urp_settings_permissions.get("passed"):
         return {
             "executed": False,
@@ -1038,7 +1006,7 @@ def run_build_stage(
         rc = 124
     timeout_cleanup = (
         stop_timed_out_build_container(args.docker_context, container_name)
-        if timed_out
+        if timed_out and not args.local_editor
         else None
     )
     elapsed = round(time.monotonic() - t0, 2)
@@ -1368,6 +1336,53 @@ def parse_smoke_player_log(log_path: Path, expected_scenes: list[str]) -> dict[s
     }
 
 
+def focus_player_window(pid: int, env: dict[str, str], timeout: float = 15.0) -> bool:
+    """Focus the visible X11 window for a spawned Unity player process."""
+    if shutil.which("xdotool") is None or timeout <= 0:
+        return False
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            search = subprocess.run(
+                ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=2,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            time.sleep(0.1)
+            continue
+
+        if search.returncode == 0:
+            for window_id in search.stdout.splitlines():
+                try:
+                    focused = subprocess.run(
+                        ["xdotool", "windowfocus", "--sync", window_id],
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                        timeout=2,
+                        check=False,
+                    )
+                    current = subprocess.run(
+                        ["xdotool", "getwindowfocus"],
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                        timeout=2,
+                        check=False,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    continue
+                if focused.returncode == 0 and current.returncode == 0 and current.stdout.strip() == window_id:
+                    return True
+        time.sleep(0.1)
+    return False
+
+
 def run_smoke_stage(
     args: argparse.Namespace,
     resolved_project: Path,
@@ -1389,9 +1404,10 @@ def run_smoke_stage(
         env["VK_ICD_FILENAMES"] = str(icd_file)
 
     from urp_evidence import manifest
-    captures = ROOT / "generated" / "captures" / str(time.time_ns())
+    captures = ROOT / ".playwright-mcp" / "smoke" / str(time.time_ns())
     captures.mkdir(parents=True)
     env["IAMFISH_CAPTURE_DIR"] = str(captures)
+    env.update(storage.player_environment())
     cmd = [
         str(binary_path),
         "-force-vulkan",
@@ -1407,6 +1423,7 @@ def run_smoke_stage(
         f"-iamfish-smoke-scenes={args.scenes}",
     ]
 
+    cmd.extend(PROBE_ARGS[args.probe])
     print(
         f"[smoke] Launching {binary_path} on DISPLAY={display} "
         f"(VK_ICD_FILENAMES={env.get('VK_ICD_FILENAMES', '<default>')}, scenes={args.scenes})"
@@ -1416,7 +1433,7 @@ def run_smoke_stage(
     captured_lines: list[str] = []
     proc = subprocess.Popen(
         cmd,
-        cwd=str(resolved_output),
+        cwd=str(captures),
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -1436,13 +1453,24 @@ def run_smoke_stage(
 
     tee_thread = threading.Thread(target=_tee_output, daemon=True)
     tee_thread.start()
-    try:
-        rc = proc.wait(timeout=args.smoke_timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        proc.kill()
-        proc.wait()
-        rc = 124
+    window_focused = focus_player_window(proc.pid, env)
+    print(f"[smoke] player_window_focused={window_focused}")
+    deadline = time.monotonic() + args.smoke_timeout
+    rc = proc.poll()
+    while rc is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            timed_out = True
+            proc.kill()
+            proc.wait()
+            rc = 124
+            break
+        try:
+            rc = proc.wait(timeout=min(1.0, remaining))
+            break
+        except subprocess.TimeoutExpired:
+            window_focused = focus_player_window(proc.pid, env, timeout=0.2) or window_focused
+            rc = proc.poll()
     tee_thread.join(timeout=5)
     elapsed = round(time.monotonic() - t0, 2)
 
@@ -1484,7 +1512,10 @@ def run_smoke_stage(
         "icd_file": str(icd_file) if icd_file else None,
         "vulkan_device": parsed["vulkan_device"],
         "vulkan_verified": parsed["vulkan_verified"],
+        "probe": args.probe,
+        "player_manifest": storage.identity(resolved_output),
         "capture_dir": str(captures),
+        "player_window_focused": window_focused,
         "frames": manifest(binary_path, captures, expected_scenes),
         "hdrp_verified": parsed["hdrp_verified"],
         "tmp_fonts_verified": parsed["tmp_fonts_verified"],
@@ -1546,6 +1577,7 @@ def default_smoke_report() -> dict[str, Any]:
         "status": "NOT_RUN",
         "exit_code": None,
         "duration_sec": 0.0,
+        "player_window_focused": False,
         "vulkan_device": None,
         "vulkan_verified": False,
         "hdrp_verified": False,
@@ -1566,10 +1598,20 @@ def default_smoke_report() -> dict[str, Any]:
     }
 
 
+PROBE_ARGS = {
+    "normal": [],
+    "fog-disabled": ["-iamfish-disable-height-fog"],
+    "lighting-disabled": ["-iamfish-disable-lighting-pass"],
+    "environment-disabled": ["-iamfish-disable-environment-pass"],
+    **{mode: [f"-iamfish-environment-debug={mode}"]
+       for mode in ("depth", "background", "copy", "background-pre")},
+}
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments for StandaloneLinux64 build and smoke test."""
     parser = argparse.ArgumentParser(
-        description="Build StandaloneLinux64 headlessly in Docker and run host Vulkan smoke test."
+        description="Build StandaloneLinux64 with Docker or the local editor and run Vulkan smoke tests."
     )
     parser.add_argument(
         "--project-dir",
@@ -1581,13 +1623,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--output-dir",
         type=Path,
         default=None,
-        help="StandaloneLinux64 output directory (default: IAMFISH_LINUX_BUILD_DIR or /mnt/svn/iamfish_builds/linux).",
+        help="StandaloneLinux64 output directory (default: IAMFISH_LINUX_BUILD_DIR or ~/source/iamfish-runtime/builds/linux/current).",
     )
     parser.add_argument(
         "--library-cache-dir",
         type=Path,
         default=None,
-        help="Host Unity Library cache directory (default: XDG cache under ~/.cache, per project).",
+        help="Host Unity Library cache directory (default: managed Unity cache, per project).",
     )
     parser.add_argument(
         "--binary-name",
@@ -1674,6 +1716,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_REPORT_PATH,
         help="Output JSON report path (default: generated/linux-build-report.json).",
     )
+    parser.add_argument("--local-editor", action="store_true", help="Use installed Unity Hub editor in bubblewrap")
+    parser.add_argument("--probe", choices=PROBE_ARGS, default="normal")
     return parser.parse_args(argv)
 
 
@@ -1708,6 +1752,14 @@ def write_report(
     }
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    logs = [BUILD_LOG_PATH] if build_data.get("executed") else []
+    if smoke_data.get("executed"):
+        logs.extend([SMOKE_PLAYER_LOG_PATH, SMOKE_RUNNER_LOG_PATH])
+    if logs:
+        storage.archive(report_path, logs, smoke_data.get("capture_dir"))
+        data = build_data.get("player_manifest", {})
+        if data.get("state") == "failed" and BUILD_LOG_PATH.is_file():
+            storage.save(resolved_output, dict(data, archived=True))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1717,6 +1769,12 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return 0 if exc.code == 0 else 3
 
+    if args.probe != "normal" and not args.smoke_only:
+        print("Probes require --smoke-only", file=sys.stderr)
+        return 3
+    if args.binary_name != storage.BINARY:
+        print("Use the standard Linux player name", file=sys.stderr)
+        return 3
     if args.build_timeout <= 0 or args.smoke_timeout <= 0:
         print("[build_unity_linux] ERROR: Timeouts must be positive integers.", file=sys.stderr)
         return 3
@@ -1727,7 +1785,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     output_arg = args.output_dir or Path(
         get_config_value("IAMFISH_LINUX_BUILD_DIR", dotenv_values)
-        or (DEFAULT_BUILD_SYMLINK if DEFAULT_BUILD_SYMLINK.is_dir() else DEFAULT_SVN_BUILD_DIR)
+        or DEFAULT_BUILD_DIR
     )
     configured_library_cache = args.library_cache_dir or get_config_value(
         "IAMFISH_UNITY_LIBRARY_CACHE", dotenv_values
@@ -1741,6 +1799,9 @@ def main(argv: list[str] | None = None) -> int:
         get_config_value("IAMFISH_UNITY_IMAGE", dotenv_values) or "iamfish-unity:2020.3.9f1"
     )
 
+    if args.local_editor:
+        args.image = "local-unity:2020.3.9f1"
+        args.docker_context = "local-editor"
     run_build = not args.smoke_only
     run_smoke = not args.build_only
     build_mode = "development" if args.development else "release"
@@ -1750,16 +1811,27 @@ def main(argv: list[str] | None = None) -> int:
     try:
         resolved_project = validate_project_dir(project_arg, require_exists=run_build)
         resolved_output = validate_and_prepare_output_dir(output_arg, smoke_only=args.smoke_only)
-    except PreconditionError as exc:
+    except (PreconditionError, storage.StorageError) as exc:
         print(f"[build_unity_linux] ERROR: {exc}", file=sys.stderr)
         return 3
 
     try:
         if run_build:
-            build_data = run_build_stage(args, resolved_project, resolved_output, dotenv_values)
+            cache = resolve_library_cache_dir(resolved_project, args.library_cache_dir)
+            storage.preflight(resolved_project, cache, args.docker_context, args.image, args.local_editor)
+            from prepare_unity_project import IAMFISH_LINUX_BUILD_CS, ensure_cs_with_meta
+            ensure_cs_with_meta(resolved_project / "Assets/Editor/IamFishLinuxBuild.cs", IAMFISH_LINUX_BUILD_CS)
+            storage.start(resolved_output, build_mode)
+            passed = False
+            try:
+                build_data = run_build_stage(args, resolved_project, resolved_output, dotenv_values)
+                passed = build_data.get("status") == "PASSED"
+            finally:
+                storage.finish(resolved_output, passed)
+            build_data["player_manifest"] = storage.read(resolved_output)
         if run_smoke and (not run_build or build_data.get("status") == "PASSED"):
             smoke_data = run_smoke_stage(args, resolved_project, resolved_output)
-    except PreconditionError as exc:
+    except (PreconditionError, storage.StorageError) as exc:
         print(f"[build_unity_linux] ERROR: {exc}", file=sys.stderr)
         overall_status = "FAILED"
         write_report(
@@ -1818,4 +1890,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import iamfish_storage
+    raise SystemExit(iamfish_storage.cli(main))

@@ -42,10 +42,10 @@ class EnvironmentInventoryTests(unittest.TestCase):
         original = (
             '%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n'
             '  m_Script: {fileID: 11500000, guid: ' + source_guid + ', type: 3}\n'
-            '  skyType:\n    m_OverrideState: 1\n    m_Value: 0\n'
+            '  active: 0\n  skyType:\n    m_OverrideState: 1\n    m_Value: 0\n'
             '  foreignValue:\n    m_OverrideState: 1\n    m_Value: 9\n'
         )
-        clean = original.replace('m_Value: 0', 'm_Value: 3', 1)
+        clean = original.replace('m_Value: 0', 'm_Value: 3', 1).replace('active: 0', 'active: 1')
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
             assets = project / 'Assets'
@@ -57,6 +57,7 @@ class EnvironmentInventoryTests(unittest.TestCase):
             })
             converted = profile.read_text()
             self.assertIn(f'm_Script: {{fileID: 11500000, guid: {target_guid}, type: 3}}', converted)
+            self.assertIn('  active: 1\n', converted)
             self.assertIn('m_Value: 3', converted)
             self.assertIn('foreignValue:', converted)
             self.assertIn('m_Value: 9', converted)
@@ -87,6 +88,7 @@ class EnvironmentInventoryTests(unittest.TestCase):
 
             visual = source({'skyType': '4'})
             sky = source({
+                'skyIntensityMode': '2', 'upperHemisphereLuxValue': '1', 'desiredLuxValue': '20000',
                 'airTint': '{r: 0.9, g: 0.9, b: 1, a: 1}',
                 'groundTint': '{r: 0.09, g: 0.08, b: 0.1, a: 1}',
                 'horizonTint': '{r: 0.9, g: 0.8, b: 1, a: 1}',
@@ -115,7 +117,14 @@ class EnvironmentInventoryTests(unittest.TestCase):
 
             target = assets / 'IamFish/ExperimentalFog'
             self.assertIn('NoInterpIntParameter(4)', (target / 'IamFishEnvironment.cs').read_text())
-            self.assertIn('FloatParameter(2.5f)', (target / 'IamFishAtmosphere.cs').read_text())
+            atmosphere = (target / 'IamFishAtmosphere.cs').read_text()
+            self.assertIn('FloatParameter(2.5f)', atmosphere)
+            self.assertIn('skyIntensityMode = new NoInterpIntParameter(2)', atmosphere)
+            for sky_class in ('IamFishAtmosphere', 'IamFishGradient', 'IamFishHdri'):
+                sky_script = (target / f'{sky_class}.cs').read_text()
+                self.assertIn('NoInterpIntParameter skyIntensityMode', sky_script)
+                self.assertIn('FloatParameter desiredLuxValue', sky_script)
+                self.assertIn('FloatParameter upperHemisphereLuxValue', sky_script)
             fog_code = (target / 'IamFishHeightFog.cs').read_text()
             self.assertIn('BoolParameter(true)', fog_code)
             self.assertIn('MinFloatParameter(62f, 1f)', fog_code)
@@ -163,6 +172,69 @@ class EnvironmentInventoryTests(unittest.TestCase):
             self.assertEqual(report['scenes'][0]['urp_volumes'][0]['priority'], '2')
             component.unlink()
             self.assertIn('missing component: MonoBehaviour/Fog.asset', inventory(audit, assets)['errors'])
+
+    def test_nine_types_and_local_global_consumers_survive_source_comparison(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory)
+            audit = self.create_profiles(assets)
+            report = inventory(audit, assets)
+            scene = report['scenes'][0]
+            self.assertEqual(scene['profiles'][0]['urp_volume_file_ids'], ['10', '11'])
+            self.assertEqual([v['is_global'] for v in scene['urp_volumes']], ['1', '0'])
+            self.assertEqual(scene['urp_volumes'][1]['weight'], '0.25')
+            self.assertEqual(scene['urp_volumes'][1]['blend_distance'], '2.5')
+            self.assertEqual(len(scene['profiles'][0]['components']), 9)
+
+    @staticmethod
+    def create_profiles(assets):
+        settings = ''.join(f'  {field}: 0\n' for field in (
+            'm_Fog', 'm_FogColor', 'm_FogMode', 'm_FogDensity',
+            'm_LinearFogStart', 'm_LinearFogEnd', 'm_AmbientMode', 'm_SkyboxMaterial'))
+        volume = ('--- !u!114 &ID\nMonoBehaviour:\n  m_Enabled: 1\n'
+                  '  m_Script: {fileID: 11500000, guid: 172515602e62fb746b5d573b38a5fe58, type: 3}\n'
+                  '  isGlobal: GLOBAL\n  priority: 1\n  weight: 0.25\n  blendDistance: 2.5\n'
+                  '  sharedProfile: {fileID: 11400000, guid: 0123456789abcdef0123456789abcdef, type: 2}\n')
+        (assets / 'Test.unity').write_text(settings + volume.replace('&ID', '&10').replace('GLOBAL', '1')
+                                          + volume.replace('&ID', '&11').replace('GLOBAL', '0'))
+        (assets / 'Profile.asset.meta').write_text('guid: 0123456789abcdef0123456789abcdef\n')
+        types = ['HDRP Fog', 'VisualEnvironment', 'PhysicallyBasedSky', 'HDRI Sky', 'Gradient Sky',
+                 'IndirectLightingController', 'HDShadowSettings', 'HDRP Screen Space Reflection',
+                 'HDRP Screen Space Refraction']
+        components = [{'asset': f'{name}.asset', 'type': name} for name in types]
+        for component in components:
+            (assets / component['asset']).write_text('  active: 1\n  enabled:\n    m_OverrideState: 1\n    m_Value: 1\n')
+        profile = {'profile': 'Profile.asset', 'scenes': ['Test.unity'], 'components': components}
+        return {'scene_inventory': [{'scene': 'Test.unity'}], 'volume_profile_audit': {'profiles': [profile]}}
+
+    def test_compare_active_overrides_against_clean_reference_and_consumer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory)
+            audit = self.create_profiles(assets)
+            profile = audit['volume_profile_audit']['profiles'][0]
+            profile['components'] = profile['components'][:1]
+            path = assets / 'HDRP Fog.asset'
+            clean = (path.read_text() + '  tint:\n    m_OverrideState: 0\n    m_Value: 7\n'
+                     '  depthExtent:\n    m_OverrideState: 1\n    m_Value: 64\n'
+                     '  denoisingMode:\n    m_OverrideState: 1\n    m_Value: 2\n')
+            path.write_text(clean.replace('m_Value: 64', 'm_Value: 8').replace('m_Value: 7', 'm_Value: 6'))
+            reference = {'volumes': {path.name: {'type': 'Fog', 'text': clean}}}
+            feature = assets / 'IamFish/ExperimentalFog/IamFishHeightFogFeature.cs'
+            feature.parent.mkdir(parents=True)
+            feature.write_text('var fog = stack.GetComponent<IamFishHeightFog>();\n'
+                               'bool enabled = fog.enabled.value; // fog.depthExtent.value\n')
+            report = inventory(audit, assets, reference)
+            component = report['scenes'][0]['profiles'][0]['components'][0]
+            self.assertEqual(component['source_parameters']['depthExtent']['value'], '64')
+            self.assertEqual(component['parameters']['depthExtent']['value'], '8')
+            self.assertEqual(component['unmanaged_overrides'], ['denoisingMode'])
+            self.assertEqual(component['unread_overrides'], ['depthExtent'])
+            self.assertEqual(component['differences'], ['depthExtent'])
+            self.assertTrue(report['errors'])
+            path.write_text(clean.replace('active: 1', 'active: 0'))
+            next_report = inventory(audit, assets, reference)
+            record = next_report['scenes'][0]['profiles'][0]['components'][0]
+            self.assertEqual(record['differences'], ['active'])
+            self.assertIn('missing source: HDRP Fog.asset', inventory(audit, assets, {'volumes': {}})['errors'])
 
 
 if __name__ == '__main__':

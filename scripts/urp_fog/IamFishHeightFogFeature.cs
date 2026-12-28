@@ -13,6 +13,7 @@ namespace IamFish.Rendering
         private Material material;
         private FogPass pass;
         private LightingPass lighting;
+        private bool disableLighting;
         private static bool? disableEnvironmentPassForDiagnostics;
         private static bool diagnosticSwitchLogged;
         private static bool? disableHeightFogForDiagnostics;
@@ -23,6 +24,9 @@ namespace IamFish.Rendering
         {
             CoreUtils.Destroy(material);
             material = shader != null ? CoreUtils.CreateEngineMaterial(shader) : null;
+            disableLighting = Debug.isDebugBuild && Array.IndexOf(
+                Environment.GetCommandLineArgs(), "-iamfish-disable-lighting-pass") >= 0;
+            if (disableLighting) Debug.LogWarning("[IamFishEnvironmentTrace] Diagnostic switch active: lighting pass skipped.");
             lighting = new LightingPass { renderPassEvent = RenderPassEvent.BeforeRenderingOpaques };
             pass = new FogPass { renderPassEvent = RenderPassEvent.BeforeRenderingTransparents };
             pass.ConfigureInput(ScriptableRenderPassInput.Depth);
@@ -34,7 +38,7 @@ namespace IamFish.Rendering
                 SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan ||
                 data.cameraData.camera.stereoEnabled || data.cameraData.renderType != CameraRenderType.Base)
                 return;
-            renderer.EnqueuePass(lighting);
+            if (!disableLighting) renderer.EnqueuePass(lighting);
             if (IsEnvironmentPassDisabledForDiagnostics()) return;
             int debugMode = GetEnvironmentDebugMode();
             bool debugFinalTarget = debugMode > 0 && debugMode < 3 && data.cameraData.resolveFinalTarget;
@@ -50,7 +54,7 @@ namespace IamFish.Rendering
             renderer.EnqueuePass(pass);
         }
 
-        private static bool IsEnvironmentPassDisabledForDiagnostics()
+        private bool IsEnvironmentPassDisabledForDiagnostics()
         {
             if (!Debug.isDebugBuild) return false;
             if (!disableEnvironmentPassForDiagnostics.HasValue)
@@ -61,7 +65,9 @@ namespace IamFish.Rendering
 
             if (disableEnvironmentPassForDiagnostics.Value && !diagnosticSwitchLogged)
             {
-                Debug.LogWarning("[IamFishEnvironmentTrace] Diagnostic switch active: sky/height-fog pass skipped; lighting pass remains enabled.");
+                Debug.LogWarning(disableLighting
+                    ? "[IamFishEnvironmentTrace] Diagnostic switches active: sky/height-fog and lighting passes skipped."
+                    : "[IamFishEnvironmentTrace] Diagnostic switch active: sky/height-fog pass skipped; lighting pass remains enabled.");
                 diagnosticSwitchLogged = true;
             }
             return disableEnvironmentPassForDiagnostics.Value;
@@ -149,7 +155,8 @@ namespace IamFish.Rendering
                             heightFogDiagnosticSwitchLogged = true;
                         }
                     }
-                    TraceEnvironment(data.cameraData, env, fog, sky, enabled);
+                    float skyGain = sky == 0 ? 1f : SkyGain(sky, hdri, gradient, physical);
+                    TraceEnvironment(data.cameraData, env, fog, sky, enabled, skyGain);
                     if (enabled || sky != 0 || debugMode != 0)
                     {
                         var desc = data.cameraData.cameraTargetDescriptor;
@@ -170,9 +177,7 @@ namespace IamFish.Rendering
                             physical.zenithTint.value * physical.airTint.value * new Color(0.25f,0.49f,0.91f));
                         material.SetColor("_Horizon", sky == 3 ? gradient.middle.value : physical.horizonTint.value);
                         material.SetColor("_Ground", sky == 3 ? gradient.bottom.value : physical.groundTint.value);
-                        float ev = sky == 1 ? hdri.exposure.value : sky == 3 ? gradient.exposure.value : physical.exposure.value;
-                        float mult = sky == 1 ? hdri.multiplier.value : sky == 3 ? gradient.multiplier.value : physical.multiplier.value;
-                        material.SetFloat("_SkyGain", Mathf.Pow(2f, ev) * mult);
+                        material.SetFloat("_SkyGain", skyGain);
                         material.SetFloat("_Diffusion", sky == 3 ? gradient.gradientDiffusion.value : 1f);
                         material.SetFloat("_DepthReversedZ", SystemInfo.usesReversedZBuffer ? 1f : 0f);
                         material.SetFloat("_DiagnosticMode", debugMode == 4 ? 2 : debugMode);
@@ -195,6 +200,27 @@ namespace IamFish.Rendering
                 finally { CommandBufferPool.Release(cmd); }
             }
 
+            private static float SkyGain(int sky, IamFishHdri hdri, IamFishGradient gradient, IamFishAtmosphere physical)
+            {
+                if (sky == 1)
+                    return Intensity(hdri.skyIntensityMode.value, hdri.exposure.value, hdri.multiplier.value,
+                        hdri.desiredLuxValue.value, hdri.upperHemisphereLuxValue.value);
+                if (sky == 3)
+                    return Intensity(gradient.skyIntensityMode.value, gradient.exposure.value, gradient.multiplier.value,
+                        gradient.desiredLuxValue.value, gradient.upperHemisphereLuxValue.value);
+                return Intensity(physical.skyIntensityMode.value, physical.exposure.value, physical.multiplier.value,
+                    physical.desiredLuxValue.value, physical.upperHemisphereLuxValue.value);
+            }
+
+            private static float Intensity(int mode, float exposure, float multiplier, float desiredLux, float upperLux)
+            {
+                // HDRP's SkyIntensityMode selects one of three mutually exclusive authoring units.
+                if (mode == 2) return multiplier;
+                if (mode == 1) return desiredLux / Mathf.Max(upperLux, 1e-5f);
+                if (mode == 0) return ColorUtils.ConvertEV100ToExposure(-exposure);
+                return 1f;
+            }
+
             private static bool IsHeightFogDisabledForDiagnostics()
             {
                 if (!Debug.isDebugBuild) return false;
@@ -207,7 +233,7 @@ namespace IamFish.Rendering
             }
 
             private static void TraceEnvironment(CameraData cameraData, IamFishEnvironment env,
-                IamFishHeightFog fog, int sky, bool fogEnabled)
+                IamFishHeightFog fog, int sky, bool fogEnabled, float skyGain)
             {
                 if (!Debug.isDebugBuild) return;
 
@@ -218,12 +244,12 @@ namespace IamFish.Rendering
                     "scene={0} camera={1} skyType={2} envActive={3} fogActive={4} fogEnabled={5} " +
                     "colorMode={6} meanFreePath={7:0.0} baseHeight={8:0.0} maximumHeight={9:0.0} " +
                     "maxFogDistance={10:0.0} volumetric={11} tint={12} color={13} albedo={14} " +
-                    "anisotropy={15:0.00} depthReversedZ={16}",
+                    "anisotropy={15:0.00} depthReversedZ={16} skyGain={17:0.000}",
                     scene, camera.name, sky, env.active, fog.active, fogEnabled, fog.colorMode.value,
                     fog.meanFreePath.value, fog.baseHeight.value, fog.maximumHeight.value,
                     fog.maxFogDistance.value, fog.enableVolumetricFog.value,
                     fog.tint.value.ToString("F2"), fog.color.value.ToString("F2"),
-                    fog.albedo.value.ToString("F2"), fog.anisotropy.value, SystemInfo.usesReversedZBuffer);
+                    fog.albedo.value.ToString("F2"), fog.anisotropy.value, SystemInfo.usesReversedZBuffer, skyGain);
                 if (values == lastTraceKey && Time.unscaledTime - lastTraceTime < 5f) return;
 
                 string position = camera.transform.position.ToString("F1");

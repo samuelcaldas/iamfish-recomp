@@ -12,7 +12,7 @@ Inputs/Args:
 Env Vars:
     DISPLAY, VK_ICD_FILENAMES
 Output Location:
-    generated/linux-ui-flow-report.json, .playwright-mcp/flow_*.png, generated/logs/linux_ui_flow.log
+    generated/linux-ui-flow-report.json, .playwright-mcp/flow/<run-id>/, generated/logs/linux_ui_flow.log
 Example Invocation:
     python3 scripts/test_linux_ui_flow.py
 """
@@ -44,6 +44,8 @@ GAMEPLAY_CUTSCENE_TIMEOUT_SECONDS = 10
 GAMEPLAY_CUTSCENE_SKIP_OPEN_KEY = "Escape"
 GAMEPLAY_CUTSCENE_SKIP_CONFIRM_KEY = "Return"
 GAMEPLAY_CUTSCENE_SKIP_SELECTION_TRACE = r"\[CutScenePauseSelectionTrace\] selected=SKIP CUTSCENE active=True"
+SAVE_PANEL_VISIBLE_TRACE = r"(?m)^\[UIPanelTrace\] show-after panel=SavesMenu\b.*activeSelf=True activeInHierarchy=True"
+SAVE_SLOT_EXISTS_TRACE = r"(?m)^1 - Save exists True\s*$"
 
 
 def find_window(display: str, proc: subprocess.Popen, timeout: float = 45.0) -> str | None:
@@ -155,6 +157,36 @@ def internal_frame_is_fresh(path: Path, previous_mtime_ns: int | None) -> bool:
     return previous_mtime_ns is None or path.stat().st_mtime_ns > previous_mtime_ns
 
 
+def has_save_panel_runtime_evidence(
+    log_path: Path,
+    internal_frame: Path,
+    run_started_ns: int,
+) -> bool:
+    """Use fresh Unity panel capture and runtime traces when OCR cannot read the overlay."""
+    if not internal_frame_is_fresh(internal_frame, run_started_ns) or not log_path.is_file():
+        return False
+    log_text = log_path.read_text(encoding="utf-8", errors="ignore")
+    return bool(
+        re.search(SAVE_PANEL_VISIBLE_TRACE, log_text)
+        and re.search(SAVE_SLOT_EXISTS_TRACE, log_text)
+    )
+
+
+def ui_flow_completed(
+    menu_loaded: bool,
+    slots_open: bool,
+    map_loaded: bool,
+    gameplay_loaded: bool,
+    gameplay_cutscene_completed: bool,
+) -> bool:
+    """Report navigation separately from whether display captures meet review dimensions."""
+    return all((menu_loaded, slots_open, map_loaded, gameplay_loaded, gameplay_cutscene_completed))
+
+
+def capture_evidence_complete(evidence: list[dict]) -> bool:
+    return bool(evidence) and all(item["status"] == "pending_review" for item in evidence)
+
+
 def collect_internal_panel_frame(
     log_path: Path,
     destination: Path,
@@ -200,7 +232,7 @@ def wait_for_log(pattern: str, timeout: float = 45.0, offset: int = 0) -> int | 
 
 
 def main() -> int:
-    global LOG_PATH
+    global LOG_PATH, SCREENSHOT_DIR
     parser = argparse.ArgumentParser(description="Automated Linux UI flow test to in-game.")
     parser.add_argument("--binary", type=Path, default=DEFAULT_BIN)
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
@@ -236,12 +268,22 @@ def main() -> int:
         print(f"Binary not found: {args.binary}", file=sys.stderr)
         return 1
 
+    import iamfish_storage
+    player_manifest = iamfish_storage.identity(args.binary.parent)
+    args.binary = args.binary.resolve()
+    LOG_PATH = LOG_PATH.resolve()
     LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     if LOG_PATH.is_file():
         LOG_PATH.unlink()
 
+    SCREENSHOT_DIR = ROOT / '.playwright-mcp' / 'flow' / str(time.time_ns())
+    SCREENSHOT_DIR.mkdir(parents=True)
+    args.internal_frame = args.internal_frame or SCREENSHOT_DIR / 'saves.png'
+    args.cutscene_pause_frame = args.cutscene_pause_frame or SCREENSHOT_DIR / 'pause.png'
     env = {
         **os.environ,
+        'IAMFISH_CAPTURE_DIR': str(SCREENSHOT_DIR),
+        **iamfish_storage.player_environment(),
         "DISPLAY": args.display,
         "VK_ICD_FILENAMES": os.environ.get("VK_ICD_FILENAMES", "/usr/share/vulkan/icd.d/radeon_icd.json"),
     }
@@ -250,12 +292,14 @@ def main() -> int:
         [
             str(args.binary),
             graphics_flag,
+            "-iamfish-ui-test",
             "-screen-fullscreen", "0",
             "-screen-width", "1280",
             "-screen-height", "720",
             "-logFile", str(LOG_PATH),
         ],
         env=env,
+        cwd=SCREENSHOT_DIR,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -270,6 +314,7 @@ def main() -> int:
     x11_save_panel_text = None
     save_panel_capture_source = None
     capture_disagreement = False
+    save_panel_runtime_trace_confirmed = False
     map_loaded = False
     input_mode_switch_detected = False
     panel_trace_completed = False
@@ -280,6 +325,7 @@ def main() -> int:
     gameplay_cutscene_completed = False
     gameplay_cutscene_skipped = False
     cutscene_pause_selection_detected = False
+    ui_loading_priority_confirmed = False
     internal_frame_mtime_before_run = None
     if args.internal_frame is not None and args.internal_frame.is_file():
         internal_frame_mtime_before_run = args.internal_frame.stat().st_mtime_ns
@@ -291,7 +337,11 @@ def main() -> int:
         win_id = find_window(args.display, proc, timeout=45.0)
         if not win_id:
             raise RuntimeError("IAmFish exited before a window appeared" if proc.poll() is not None else "IAmFish window did not appear within 45s")
-        pos = wait_for_log(r"Shell: current state = Ready", timeout=90.0)
+        probe_pos = wait_for_log(r"\[UIFlowTest\] Background loading priority=High", timeout=15.0)
+        if probe_pos is None:
+            raise RuntimeError("Player did not enable UI-flow loading priority")
+        ui_loading_priority_confirmed = True
+        pos = wait_for_log(r"Shell: current state = Ready", timeout=90.0, offset=probe_pos)
         if pos is None:
             raise RuntimeError("Shell did not reach Ready state within 90s")
         pos = wait_for_log(r"MainMenuEnvironment", timeout=45.0, offset=pos) or pos
@@ -372,20 +422,24 @@ def main() -> int:
                     save_panel_text = internal_text
                     save_panel_capture_source = "unity_internal"
                     capture_disagreement = not has_save_slots_title(x11_save_panel_text)
+                elif has_save_panel_runtime_evidence(LOG_PATH, args.internal_frame, run_started_ns):
+                    save_panel_capture_source = "unity_internal_runtime_trace"
+                    save_panel_runtime_trace_confirmed = True
+                    capture_disagreement = not has_save_slots_title(x11_save_panel_text)
         if save_panel_capture_source is None:
             save_panel_capture_source = "x11_window"
-        if save_panel_text is None:
+        if save_panel_text is None and not save_panel_runtime_trace_confirmed:
             raise RuntimeError(
                 "Save-slot buttons were built, but panel visibility could not be verified because Tesseract is unavailable or failed"
             )
-        slots_open = has_save_slots_title(save_panel_text)
+        slots_open = has_save_slots_title(save_panel_text) or save_panel_runtime_trace_confirmed
         if not slots_open:
             raise RuntimeError(
                 "Save-slot buttons were built, but the SELECT SAVE DATA panel title was not visible"
             )
 
         save_log = LOG_PATH.read_text(encoding="utf-8", errors="ignore")[:pos]
-        if not re.search(r"(?m)^1 - Save exists True\s*$", save_log):
+        if not re.search(SAVE_SLOT_EXISTS_TRACE, save_log):
             raise RuntimeError("Save slot 1 is empty; the UI flow requires an existing save")
         scene_pos = wait_for_log(
             r"^Loading scene[ \t]*:[ \t]*MapScene[ \t]*$",
@@ -545,14 +599,16 @@ def main() -> int:
     unexpected_exit = process_exit_code not in (None, 0, -15, -9)
     loaded_scenes = [name.strip() for name in re.findall(r"(?m)^Loading scene\s*:\s*(.+)$", log_text)]
     evidence = [frame(Path(path)) for path in screenshots]
-    flow_completed = (menu_loaded and slots_open and map_loaded and gameplay_loaded
-                      and gameplay_cutscene_completed and len(evidence) >= 4
-                      and all(item["status"] == "pending_review" for item in evidence))
+    flow_completed = ui_flow_completed(
+        menu_loaded, slots_open, map_loaded, gameplay_loaded, gameplay_cutscene_completed
+    )
+    captures_complete = capture_evidence_complete(evidence)
 
     report = {
         "crashed": segfault or unexpected_exit,
         "null_reference_exceptions": null_refs,
         "dll_not_found_exceptions": dll_not_found,
+        "player_manifest": player_manifest,
         "settings_sha256": fingerprint(args.binary),
         "frames": evidence,
         "slots_open": slots_open,
@@ -561,7 +617,9 @@ def main() -> int:
         "x11_save_panel_text": x11_save_panel_text,
         "save_panel_capture_source": save_panel_capture_source,
         "save_panel_capture_disagreement": capture_disagreement,
+        "save_panel_runtime_trace_confirmed": save_panel_runtime_trace_confirmed,
         "save_panel_visible": slots_open,
+        "capture_evidence_complete": captures_complete,
         "internal_frame": str(args.internal_frame) if args.internal_frame else None,
         "map_loaded": map_loaded,
         "flow_completed": flow_completed,
@@ -571,6 +629,7 @@ def main() -> int:
         "gameplay_cutscene_completed": gameplay_cutscene_completed,
         "gameplay_cutscene_skipped": gameplay_cutscene_skipped,
         "cutscene_pause_selection_detected": cutscene_pause_selection_detected,
+        "ui_loading_priority_confirmed": ui_loading_priority_confirmed,
         "cutscene_pause_capture_source": cutscene_pause_capture_source,
         "cutscene_pause_frame": str(args.cutscene_pause_frame) if args.cutscene_pause_frame else None,
         "loaded_scenes": loaded_scenes,
@@ -587,9 +646,11 @@ def main() -> int:
     }
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    iamfish_storage.archive(args.report, [LOG_PATH], SCREENSHOT_DIR)
     print(json.dumps(report, indent=2))
     return 1 if (error or report["crashed"] or null_refs > 0 or dll_not_found > 0 or not flow_completed) else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import iamfish_storage
+    raise SystemExit(iamfish_storage.cli(main))

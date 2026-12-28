@@ -86,6 +86,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+try:
+    import iamfish_storage as storage
+except ModuleNotFoundError:
+    from scripts import iamfish_storage as storage
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_DIR = ROOT / "generated" / "unity_project"
 DEFAULT_ORIGINAL_DIR = ROOT / "original" / "I Am Fish"
@@ -1069,6 +1074,9 @@ def build_base_docker_run(
         docker_context,
         "run",
         "--rm",
+        "--pull=never",
+        "-v",
+        f"{storage.ROOT / 'tmp/unity'}:/tmp",
         "--user",
         uid_gid,
         "-e",
@@ -1079,14 +1087,16 @@ def build_base_docker_run(
     from build_unity_linux import resolve_library_cache_dir, prepare_unity_project_overlay
     configured = os.environ.get("IAMFISH_UNITY_LIBRARY_CACHE")
     cache = resolve_library_cache_dir(resolved_project, Path(configured) if configured else None)
-    if (cache / "PackageCache").is_dir():
+    from build_unity_linux import prepare_unity_library_cache
+    prepare_unity_library_cache(resolved_project, cache)
+    if cache.is_dir():
         overlay = prepare_unity_project_overlay(resolved_project, cache)
         cmd.extend(["-v", f"{overlay}:/work/unity_project"])
         for folder in ("Assets", "Packages", "ProjectSettings", "UserSettings"):
             if (resolved_project / folder).is_dir():
                 cmd.extend(["-v", f"{resolved_project / folder}:/work/unity_project/{folder}"])
     else:
-        cmd.extend(["-v", f"{resolved_project}:/work/unity_project"])
+        raise storage.StorageError("Managed Library unavailable")
     if original_dir.is_dir():
         cmd.extend(["-v", f"{original_dir.resolve()}:/work/original:ro"])
     if Path("/etc/machine-id").is_file():
@@ -1101,6 +1111,14 @@ def build_base_docker_run(
     return cmd
 
 
+def local_gate(project, original, license_file=None):
+    from build_unity_linux import prepare_unity_library_cache, prepare_unity_project_overlay
+    cache = storage.library(project)
+    prepare_unity_library_cache(project, cache)
+    overlay = prepare_unity_project_overlay(project, cache)
+    return storage.local_prefix(project, overlay, LOGS_DIR, license_file, original=original)
+
+
 def run_gate_a(
     args: argparse.Namespace,
     resolved_project: Path,
@@ -1112,15 +1130,12 @@ def run_gate_a(
     if result_file.exists():
         result_file.unlink()
 
-    cmd = build_base_docker_run(args.docker_context, args.image, resolved_project, original_dir)
-    cmd.extend(
-        [
-            args.image,
-            "python3",
-            "/src/scripts/verify_unity_compile.py",
-            "--container-gate-a",
-        ]
-    )
+    if args.local_editor:
+        cmd = local_gate(resolved_project, original_dir)
+    else:
+        cmd = build_base_docker_run(args.docker_context, args.image, resolved_project, original_dir)
+        cmd.append(args.image)
+    cmd.extend(["python3", "/src/scripts/verify_unity_compile.py", "--container-gate-a"])
     for sym in args.define or []:
         cmd.extend(["--define", sym])
 
@@ -1293,8 +1308,14 @@ def run_gate_b(
             "log_path": "generated/logs/unity_editor_compile.log",
         }
 
-    cmd = build_base_docker_run(args.docker_context, args.image, resolved_project, original_dir)
-    if ulf_path is not None:
+    if args.local_editor:
+        cmd = local_gate(resolved_project, original_dir, ulf_path)
+        cmd.extend([str(UNITY_EDITOR_PATH), "-batchmode", "-nographics", "-quit",
+                    "-projectPath", "/work/unity_project",
+                    "-logFile", "/src/generated/logs/unity_editor_compile.log"])
+    else:
+        cmd = build_base_docker_run(args.docker_context, args.image, resolved_project, original_dir)
+    if not args.local_editor and ulf_path is not None:
         cmd.extend(
             [
                 "-v",
@@ -1313,7 +1334,7 @@ def run_gate_b(
                 ),
             ]
         )
-    else:
+    elif not args.local_editor:
         run_env = dict(os.environ)
         run_env["UNITY_USERNAME"] = username
         run_env["UNITY_PASSWORD"] = password
@@ -1343,7 +1364,10 @@ def run_gate_b(
     cache = resolve_library_cache_dir(resolved_project, Path(configured) if configured else None)
     handle_unity_lockfile(resolved_project, args.docker_context, args.image, cache)
     if args.configure_urp:
-        cmd[-1] += " -executeMethod IamFishUrpSetup.ConfigureUrp"
+        if args.local_editor:
+            cmd.extend(["-executeMethod", "IamFishUrpSetup.ConfigureUrp"])
+        else:
+            cmd[-1] += " -executeMethod IamFishUrpSetup.ConfigureUrp"
     print(f"[gate-b] Running Unity 2020.3.9f1 Editor batchmode ({license_source})...")
     t0 = time.monotonic()
     proc = subprocess.run(
@@ -1469,6 +1493,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help=argparse.SUPPRESS,
     )
+    parser.add_argument("--local-editor", action="store_true", help="Use Unity Hub in bubblewrap")
     return parser.parse_args(argv)
 
 
@@ -1498,6 +1523,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[verify_unity_compile] ERROR: {exc}", file=sys.stderr)
         return 1
 
+    from build_unity_linux import resolve_library_cache_dir
+    configured = get_config_value("IAMFISH_UNITY_LIBRARY_CACHE", dotenv_values)
+    cache = resolve_library_cache_dir(resolved_project, Path(configured) if configured else None)
+    if args.local_editor:
+        args.image = "local-unity:2020.3.9f1"
+        args.docker_context = "local-editor"
+        if not args.gate_a_only and not args.license_file:
+            args.license_file = get_config_value("UNITY_LICENSE_FILE", dotenv_values) or (
+                Path.home() / ".local/share/unity3d/Unity/Unity_lic.ulf")
+    storage.preflight(resolved_project, cache, args.docker_context, args.image, args.local_editor)
     run_a = not args.gate_b_only
     run_b = not args.gate_a_only
 
@@ -1521,10 +1556,15 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     try:
-        if run_a:
+        # The offline compiler needs the URP assembly produced on the first Editor import.
+        runtime = cache / "ScriptAssemblies/Unity.RenderPipelines.Universal.Runtime.dll"
+        cold_import = run_a and run_b and not runtime.is_file()
+        if run_a and not cold_import:
             gate_a_data = run_gate_a(args, resolved_project, original_arg)
         if run_b:
             gate_b_data = run_gate_b(args, resolved_project, original_arg, dotenv_values)
+        if cold_import:
+            gate_a_data = run_gate_a(args, resolved_project, original_arg)
     except Exception as exc:
         print(f"[verify_unity_compile] ERROR: {exc}", file=sys.stderr)
         return 1
@@ -1570,4 +1610,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import iamfish_storage
+    raise SystemExit(iamfish_storage.cli(main))

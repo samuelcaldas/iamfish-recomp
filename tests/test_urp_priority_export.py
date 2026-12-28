@@ -12,6 +12,18 @@ from export_urp_priority_queue import export_queue
 
 
 class TestExportUrpPriorityQueue(unittest.TestCase):
+    def test_empty_queue_requires_all_records_resolved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report, output = Path(folder) / 'audit.json', Path(folder) / 'queue.csv'
+            row = {'id': 'material:pending', 'status': 'blocked'}
+            report.write_text(json.dumps({'baseline': [row], 'prioritized_queue': []}))
+            with self.assertRaises(ValueError):
+                export_queue(report, output)
+            row['status'] = 'resolved'
+            report.write_text(json.dumps({'baseline': [row], 'prioritized_queue': []}))
+            self.assertEqual(export_queue(report, output), 0)
+            self.assertEqual(len(output.read_text().splitlines()), 1)
+
     def test_exports_only_open_queue_records_in_rank_order(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

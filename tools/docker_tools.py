@@ -22,6 +22,17 @@ TARGETS = {
 
 def build_image(name: str, context: str) -> int:
     tag, dockerfile = TARGETS[name]
+    if name == "unity":
+        prefix = ["docker", "--context", context]
+        endpoint = subprocess.check_output(
+            ["docker", "context", "inspect", context, "--format", "{{.Endpoints.docker.Host}}"],
+            text=True).strip()
+        if endpoint.startswith("unix://"):
+            directory = Path(subprocess.check_output(
+                [*prefix, "info", "--format", "{{.DockerRootDir}}"], text=True).strip())
+            if not directory.is_dir() or directory.stat().st_dev == Path("/").stat().st_dev:
+                print("Refusing Unity image build on root disk or unknown storage", file=sys.stderr)
+                return 3
     cmd = ["docker", "--context", context, "build", "-t", tag, "-f", str(dockerfile), str(ROOT)]
     print(f"[docker_tools] building {tag} from {dockerfile.name} (context={context})")
     return subprocess.call(cmd)

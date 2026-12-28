@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def main() -> int:
     checks = [
+        [sys.executable, "-m", "unittest", "tests.test_unity_storage"],
         [sys.executable, str(ROOT / "tools" / "check_platform_header.py")],
         [sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tests"),
          "-p", "test_urp_*.py"],

@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import migrate_hdrp_to_urp as migration
 import prepare_unity_project as prepare
-from urp_reference import digest, load
+from urp_reference import digest, load, scene_data
 from urp_io import Changes, configure_manifest, write_changed
 from urp_conversion import convert_cameras, HD_CAMERA, URP_CAMERA_DATA_GUID, LIT, transitions
 from audit_urp_migration import pass_evidence, scan_unbound_material_textures, scan_texture_consumers
@@ -60,6 +60,72 @@ MonoBehaviour:
             self.assertIn(token, fixed)
         self.assertEqual(convert_cameras(fixed, {'12': 17})[0], fixed)
         self.assertTrue(convert_cameras(text.replace('fileID: -30', 'fileID: 30'), {})[1])
+
+    def camera_pair(self, linked):
+        source = "%YAML 1.1\n--- !u!1 &7\nGameObject:\n  m_Component:\n"
+        source += ''.join(f'  - component: {{fileID: {key}}}\n' for key in ['21', *linked])
+        source += '--- !u!20 &21\nCamera:\n  m_GameObject: {fileID: 7}\n'
+        for key, mask in [('-50', 17), ('55', 1)]:
+            source += f'--- !u!114 &{key}\nMonoBehaviour:\n  m_GameObject: {{fileID: 7}}\n  m_Enabled: 1\n'
+            source += f'  m_Script: {{fileID: 11500000, guid: {HD_CAMERA}, type: 3}}\n'
+            source += f'  volumeLayerMask:\n    serializedVersion: 2\n    m_Bits: {mask}\n'
+        return source
+
+    def run_camera_migration(self, scene, target):
+        path = self.assets / 'level.unity'
+        path.write_text(target)
+        changes = Changes(self.root, False)
+        reports = migration.migrate_cameras(self.assets, {'scenes': {path.name: scene}}, changes)
+        return path.read_text(), changes.pending, reports[path.name]
+
+    def test_only_reciprocally_linked_source_controls_volume_mask(self):
+        target = self.camera_pair(['-50']).partition('--- !u!114 &55')[0].replace('m_Bits: 17', 'm_Bits: 99')
+        for key, mask in [('-50', 17), ('55', 1)]:
+            scene = scene_data(self.camera_pair([key]), HD_CAMERA)
+            fixed, pending, report = self.run_camera_migration(scene, target.replace('-50', '71'))
+            self.assertEqual(pending, [])
+            self.assertIn(f'm_Bits: {mask}\n', fixed)
+            self.assertEqual(report['camera_identities']['7']['linked_data_ids'], [key])
+            self.assertEqual(self.run_camera_migration(scene, fixed)[:2], (fixed, []))
+
+    def test_two_live_links_do_not_choose_by_mask_order_or_reused_target_id(self):
+        scene = scene_data(self.camera_pair(['55', '-50']), HD_CAMERA)
+        target = self.camera_pair(['-50']).partition('--- !u!114 &55')[0].replace('m_Bits: 17', 'm_Bits: 99')
+        fixed, pending, report = self.run_camera_migration(scene, target)
+        self.assertEqual(pending, ['level.unity: ambiguous source camera 7'])
+        self.assertIn('m_Bits: 99\n', fixed)
+        self.assertIn('camera_identities', report)
+        identity = report['camera_identities']['7']
+        self.assertEqual(identity['source_camera_ids'], ['21'])
+        self.assertCountEqual(identity['linked_data_ids'], ['55', '-50'])
+        self.assertEqual(identity['target_camera_ids'], ['21'])
+
+    def test_reference_does_not_publish_last_conflicting_mask_as_the_camera_default(self):
+        source = self.camera_pair(['-50', '55'])
+        self.assertIsNone(scene_data(source, HD_CAMERA)['cameras']['7'])
+        disabled = source.replace('m_Enabled: 1', 'm_Enabled: 0', 1)
+        self.assertEqual(scene_data(disabled, HD_CAMERA)['cameras']['7'], 1)
+
+    def test_missing_or_changed_camera_link_remains_pending(self):
+        source = self.camera_pair(['-50'])
+        target = source.partition('--- !u!114 &55')[0]
+        scene = scene_data(source, HD_CAMERA)
+        mismatched = target.replace('fileID: 21', 'fileID: 23').replace('&21', '&23')
+        self.assertTrue(self.run_camera_migration(scene, mismatched)[1])
+        scene.pop('camera_links', None)
+        self.assertTrue(self.run_camera_migration(scene, target)[1])
+
+    def test_reference_links_source_camera_and_components_by_owner(self):
+        source = self.camera_pair(['-50'])
+        scene = scene_data(source, HD_CAMERA)
+        identity = scene['camera_links']['7']
+        self.assertEqual(identity['camera_ids'], ['21'])
+        self.assertIn('-50', identity['component_ids'])
+        target = self.camera_pair(['-50']).partition('--- !u!114 &55')[0].replace('m_Bits: 17', 'm_Bits: 99')
+        fixed, pending, report = self.run_camera_migration(scene, target)
+        self.assertEqual(pending, [])
+        self.assertEqual(report['camera_identities']['7']['linked_data_ids'], ['-50'])
+        self.assertIn('m_Bits: 17\n', fixed)
 
     def test_manifest_preserves_registry(self):
         data = {'scopedRegistries': ['local'], 'dependencies': {'com.unity.render-pipelines.high-definition': '10'}}
@@ -132,10 +198,11 @@ MonoBehaviour:
 
     def test_reference_corruption(self):
         path = self.root / 'reference.json'
-        data = {'version': 1}
-        path.write_text(json.dumps(dict(data=data, sha256=digest(data))))
-        self.assertEqual(load(path), data)
-        path.write_text(path.read_text().replace('1}', '2}'))
+        for version in (1, 2, 3):
+            data = {'version': version}
+            path.write_text(json.dumps(dict(data=data, sha256=digest(data))))
+            self.assertEqual(load(path), data)
+        path.write_text(path.read_text().replace(digest(data), '0' * 64))
         with self.assertRaises(ValueError):
             load(path)
 

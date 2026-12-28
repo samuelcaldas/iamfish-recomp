@@ -2836,7 +2836,7 @@ public static class IamFishLinuxBuild
 \t\ttry
 \t\t{
 \t\t\tstring[] args = Environment.GetCommandLineArgs();
-\t\t\tstring outputPath = Path.GetFullPath("Build/Linux/IAmFish.x86_64");
+\t\t\tstring outputPath = null;
 \t\t\tbool development = true;
 \t\t\tbool disableBurst = false;
 \t\t\tstring scenesFilter = null;
@@ -2865,6 +2865,10 @@ public static class IamFishLinuxBuild
 \t\t\t\t}
 \t\t\t}
 
+\t\t\tif (outputPath != "/work/build_out/IAmFish.x86_64")
+\t\t\t{
+\t\t\t\tthrow new InvalidOperationException("Use the managed Linux build wrapper.");
+\t\t\t}
 \t\t\tstring outputDir = Path.GetDirectoryName(outputPath);
 \t\t\tif (!string.IsNullOrEmpty(outputDir))
 \t\t\t{
@@ -3022,6 +3026,7 @@ namespace IAmFish.Core.Bootstrap
 \t\t{
 \t\t\tstring[] args = Environment.GetCommandLineArgs();
 \t\t\tbool enabled = false;
+\t\t\tbool uiTest = false;
 \t\t\t_scenesSpec = "all";
 
 \t\t\tfor (int i = 0; i < args.Length; i++)
@@ -3029,6 +3034,10 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\tif (args[i] == "-iamfish-smoke-test")
 \t\t\t\t{
 \t\t\t\t\tenabled = true;
+\t\t\t\t}
+\t\t\t\telse if (args[i] == "-iamfish-ui-test")
+\t\t\t\t{
+\t\t\t\t\tuiTest = true;
 \t\t\t\t}
 \t\t\t\telse if (args[i].StartsWith("-iamfish-smoke-scenes=", StringComparison.Ordinal))
 \t\t\t\t{
@@ -3038,6 +3047,12 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t{
 \t\t\t\t\t_scenesSpec = args[++i];
 \t\t\t\t}
+\t\t\t}
+
+\t\t\tif (uiTest)
+\t\t\t{
+\t\t\t\tApplication.backgroundLoadingPriority = UnityEngine.ThreadPriority.High;
+\t\t\t\tDebug.Log("[UIFlowTest] Background loading priority=High");
 \t\t\t}
 
 \t\t\tif (!enabled || _instance != null)
@@ -3114,16 +3129,6 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t}
 \t\t}
 
-\t\tprivate void CaptureScene(string sceneName)
-\t\t{
-\t\t\tstring folder = Environment.GetEnvironmentVariable("IAMFISH_CAPTURE_DIR");
-\t\t\tif (!string.IsNullOrEmpty(folder))
-\t\t\t{
-\t\t\t\tScreenCapture.CaptureScreenshot(Path.Combine(folder, sceneName + ".png"));
-\t\t\t\tDebug.Log($"[SmokeTest] CAPTURE scene={sceneName} frame={Time.frameCount} resolution={Screen.width}x{Screen.height}");
-\t\t\t}
-\t\t}
-
 \t\tprivate IEnumerator RunSmokeSuite()
 \t\t{
 \t\t\tApplication.backgroundLoadingPriority = UnityEngine.ThreadPriority.High;
@@ -3163,6 +3168,7 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t\tDebug.LogWarning("[SmokeTest] HDRP_DEPENDENCY " + assembly.GetName().Name);
 \t\t\t}
 
+\t\t\tTransitionProbe.Run(Environment.GetEnvironmentVariable("IAMFISH_CAPTURE_DIR"));
 \t\t\tbool localPlatformOk = CheckLocalPlatform();
 \t\t\tbool telemetryOk = CheckTelemetryService();
 \t\t\tbool fallbackGfxOk = CheckFallbackGraphicsSettings();
@@ -3195,7 +3201,7 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t\t{
 \t\t\t\t\t\tverifiedIndices.Add(idx);
 \t\t\t\t\t\tDebug.Log($"[SmokeTest] SCENE_LOADED index={idx} name={sceneName} mode=boot");
-\t\t\t\t\t\tCaptureScene(sceneName);
+\t\t\t\t\t\tyield return SceneProbe.Capture(sceneName);
 \t\t\t\t\t}
 \t\t\t\t\telse
 \t\t\t\t\t{
@@ -3242,7 +3248,7 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t{
 \t\t\t\t\tverifiedIndices.Add(idx);
 \t\t\t\t\tDebug.Log($"[SmokeTest] SCENE_LOADED index={idx} name={sceneName} mode=single");
-\t\t\t\t\tCaptureScene(sceneName);
+\t\t\t\t\tyield return SceneProbe.Capture(sceneName);
 \t\t\t\t\t// Scene-specific UI and its fallback fonts can differ from boot.
 \t\t\t\t\tbool sceneFontsOk = CheckTmpFonts();
 \t\t\t\t\ttmpFontsOk = tmpFontsOk && sceneFontsOk;
@@ -3926,6 +3932,10 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
     )
     if changed_build:
         modified.append("Assets/Editor/IamFishLinuxBuild.cs")
+    for probe in sorted((ROOT / 'scripts/urp_probes').glob('*.cs')):
+        target = ac_dir / 'IAmFish/Core/Bootstrap' / probe.name
+        if ensure_cs_with_meta(target, probe.read_text())[0]:
+            modified.append(str(target.relative_to(scripts_dir)))
     changed_smoke, _ = ensure_cs_with_meta(
         ac_dir / "IAmFish" / "Core" / "Bootstrap" / "LinuxSmokeTestRunner.cs",
         LINUX_SMOKE_TEST_RUNNER_CS,
@@ -4412,6 +4422,39 @@ def apply_platform_shims(scripts_dir: Path, log: LogBuffer) -> list[str]:
         modified.append("Assembly-CSharp/UiHudManager.cs")
 
     apanel_path = ac_dir / "aPanel.cs"
+    panel_captures = {
+        apanel_path: (
+            '\t\t\tstring capturePath = Application.dataPath + "/../save-panel-runtime-" + panelInstanceID + ".png";\n'
+            '\t\t\tScreenCapture.CaptureScreenshot(capturePath);\n'
+            '\t\t\tDebug.Log($"[UIPanelCaptureTrace] panel={Type} path={capturePath} frame={Time.frameCount}");',
+            '\t\t\tstring folder = System.Environment.GetEnvironmentVariable("IAMFISH_CAPTURE_DIR");\n'
+            '\t\t\tif (!string.IsNullOrEmpty(folder))\n'
+            '\t\t\t{\n'
+            '\t\t\t\tstring capturePath = System.IO.Path.Combine(folder, "save-panel-runtime-" + panelInstanceID + ".png");\n'
+            '\t\t\t\tScreenCapture.CaptureScreenshot(capturePath);\n'
+            '\t\t\t\tDebug.Log($"[UIPanelCaptureTrace] panel={Type} path={capturePath} frame={Time.frameCount}");\n'
+            '\t\t\t}',
+        ),
+        cutscene_pause_path: (
+            '\t\t\tstring capturePath = Application.dataPath + "/../cutscene-pause-runtime-" + GetInstanceID() + ".png";\n'
+            '\t\t\tScreenCapture.CaptureScreenshot(capturePath);\n'
+            '\t\t\tDebug.Log($"[UIPanelCaptureTrace] panel={Type} path={capturePath} frame={Time.frameCount}");',
+            '\t\t\tstring folder = System.Environment.GetEnvironmentVariable("IAMFISH_CAPTURE_DIR");\n'
+            '\t\t\tif (!string.IsNullOrEmpty(folder))\n'
+            '\t\t\t{\n'
+            '\t\t\t\tstring capturePath = System.IO.Path.Combine(folder, "cutscene-pause-runtime-" + GetInstanceID() + ".png");\n'
+            '\t\t\t\tScreenCapture.CaptureScreenshot(capturePath);\n'
+            '\t\t\t\tDebug.Log($"[UIPanelCaptureTrace] panel={Type} path={capturePath} frame={Time.frameCount}");\n'
+            '\t\t\t}',
+        ),
+    }
+    for panel, (old_capture, new_capture) in panel_captures.items():
+        if not panel.is_file():
+            continue
+        original = panel.read_text()
+        routed = original.replace(old_capture, new_capture)
+        if routed != original and write_text_if_changed(panel, routed):
+            modified.append(str(panel.relative_to(scripts_dir)))
     if fix_text_replacements(
         apanel_path,
         [

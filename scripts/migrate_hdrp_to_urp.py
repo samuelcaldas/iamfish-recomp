@@ -25,8 +25,14 @@ from urp_io import Changes, configure_manifest, write_changed, HDRP, VERSION
 from urp_conversion import LIT, RULE_VERSION, convert_cameras, transitions, resolve_texture
 from urp_conversion import LIGHTING, SHADERS, shader_for, install_shaders
 import urp_reference
+from urp_pickers import bind_pickers
+from urp_camera_identity import source_masks
 import urp_environment
 from urp_tmp import migrate_dynamic_fonts
+from urp_texture_bindings import (
+    CUSTOM_TEXTURE_TARGETS, PREMULTIPLIED_SOURCE_SHADERS,
+    SOURCE_TEXTURE_TARGETS, sampled_properties, source_shader_asset,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_DIR = ROOT / "generated" / "unity_project"
@@ -44,6 +50,7 @@ HDRP_PROPERTY_RE = re.compile(
     r"_SurfaceType|_AlphaCutoffEnable|_AlphaCutoff|_DoubleSidedEnable|"
     r"_CullMode|_EmissiveColor):"
 )
+TREE_GRAPH_SOURCE = "Shader/Shader Graphs_Tree.shader.meta"
 
 # Channel layouts match URP/Lit: metallic is R and smoothness is A; normal maps
 # use the same tangent-space convention; the material's authored colors remain
@@ -85,13 +92,6 @@ VOLUME_SCRIPT_MIGRATIONS = {
 HDRP_TONEMAPPING_SCRIPT_GUID = "157a5d9b89ed9df807ed57b64daee335"
 HDRP_EXPOSURE_SCRIPT_GUID = "5810f201708766566ab831d9361013f1"
 URP_COLOR_ADJUSTMENTS_SCRIPT_GUID = "66f335fb1ffd8684294ad653bf1c7564"
-CUSTOM_TEXTURE_TARGETS = {
-    "Texture2D_8ED1370B": "_BaseMap",
-    "_baseColour": "_BaseMap",
-    "_normalMap": "_BumpMap",
-    "_Normal": "_BumpMap",
-    "_occlusionMap": "_OcclusionMap",
-}
 KNOWN_NON_BASE_TEXTURE_KEYS = {
     "_ThicknessMap", "_AnimatedRefractionNormals", "_normalMap", "_Normal",
     "_occlusionMap", "_tintMask", "_utilityMap", "_curtainUtilityMap",
@@ -193,18 +193,12 @@ def migrate_cameras(assets, reference, changes):
         text = path.read_text()
         if not scene and "23c1ce4fb46143f46bc5cb5224c934f6" not in text:
             continue
-        expected = scene.get("cameras", {}).copy()
-        rows = scene.get("components", [])
-        for key in set(row["owner"] for row in rows):
-            enabled = {row["mask"] for row in rows if row["owner"] == key and row.get("enabled", True)}
-            if len(enabled) == 1:
-                expected[key] = next(iter(enabled))
-            elif len(enabled) > 1:
-                expected.pop(key, None)
-                changes.pending.append(f"{relative}: ambiguous source camera {key}")
+        expected, unresolved, identities = source_masks(scene, text)
+        changes.pending.extend(f"{relative}: ambiguous source camera {key}" for key in unresolved)
         updated, issues, count = convert_cameras(text, expected, scene.get("lights"), LIGHTING.get(relative) if scene else None)
         changes.pending.extend(f"{relative}: {issue}" for issue in issues)
-        results[relative] = dict(source=rows, target_count=count, issues=issues)
+        results[relative] = dict(source=scene.get("components", []), target_count=count,
+                                 issues=issues, camera_identities=identities)
         if not issues:
             changes.write(path, updated)
     return results
@@ -269,11 +263,74 @@ def _block_has_texture(lines: list[str], block: tuple[int, int, str]) -> bool:
 
 def _texture_reference(lines: list[str], block: tuple[int, int, str]) -> str | None:
     start, end, _ = block
-    for index in range(start, end):
-        match = re.search(r"m_Texture:\s*(\{[^}]+\})", lines[index])
-        if match:
-            return match.group(1)
-    return None
+    match = re.search(r"m_Texture:\s*(\{[^}]+\})", "\n".join(lines[start:end]))
+    return match.group(1) if match else None
+
+
+def _texture_signature(text: str) -> tuple[str | None, ...]:
+    return tuple(
+        match[1] if (match := re.search(rf"(?m)^\s*{name}:\s*(\{{[^}}]+\}})", text)) else None
+        for name in ("m_Texture", "m_Scale", "m_Offset")
+    )
+
+
+def _set_color_rgb(lines: list[str], name: str, source_value: str) -> bool:
+    source = re.search(r"\{\s*r:\s*([^,]+),\s*g:\s*([^,]+),\s*b:\s*([^,]+),\s*a:\s*([^}]+)\}", source_value)
+    if not source:
+        return False
+    props = _properties(lines, "m_Colors")
+    target = props.get(name)
+    alpha = "1"
+    if target:
+        start, end, _ = target
+        current = re.search(r"\{\s*r:\s*([^,]+),\s*g:\s*([^,]+),\s*b:\s*([^,]+),\s*a:\s*([^}]+)\}",
+                            "\n".join(lines[start:end]))
+        if not current:
+            return False
+        alpha = current[4].strip()
+    serialized = f"{{r: {source[1].strip()}, g: {source[2].strip()}, b: {source[3].strip()}, a: {alpha}}}"
+    if target:
+        start = target[0]
+        updated = re.sub(r"\{[^}]+\}", serialized, lines[start], count=1)
+        if updated == lines[start]:
+            return False
+        lines[start] = updated
+        return True
+
+    ranges = _section_ranges(lines)
+    if "m_Colors" not in ranges:
+        return False
+    _, end, indent = ranges["m_Colors"]
+    style = next((block[2] for block in props.values()), "map")
+    prefix = " " * (indent if style == "list" else indent + 2)
+    lines.insert(end, prefix + ("- " if style == "list" else "") + f"{name}: {serialized}")
+    return True
+
+
+def _copy_tree_graph_color(lines: list[str], source: str, source_shader_path: str | None,
+                           reference: dict, assets: Path) -> bool:
+    """Bind the Tree graph's Color input only when its texture is the migrated BaseMap."""
+    if source_shader_path != TREE_GRAPH_SOURCE:
+        return False
+    source_lines = source.splitlines()
+    source_texture = _properties(source_lines, "m_TexEnvs").get("Texture2D_8ED1370B")
+    target_texture = _properties(lines, "m_TexEnvs").get("_BaseMap")
+    source_colors = _properties(source_lines, "m_Colors")
+    color = source_colors.get("Color_12311D30")
+    if (not source_texture or not target_texture
+            or not _block_has_texture(source_lines, source_texture)
+            or not _block_has_texture(lines, target_texture)
+            or not color):
+        return False
+    source_start, source_end, _ = source_texture
+    target_start, target_end, _ = target_texture
+    resolved_source_texture = resolve_texture("\n".join(source_lines[source_start:source_end]), reference, assets)
+    if (not resolved_source_texture
+            or _texture_signature(resolved_source_texture)
+            != _texture_signature("\n".join(lines[target_start:target_end]))):
+        return False
+    source_color = source_lines[color[0]].partition(":")[2].strip()
+    return _set_color_rgb(lines, "_BaseColor", source_color)
 
 
 def _rename_property(lines: list[str], section: str, source: str, target: str) -> bool:
@@ -467,6 +524,7 @@ def migrate_material(path, assets, reference, changes):
     original = path.read_text()
     relative = str(path.relative_to(assets))
     clean_material = reference.get("materials", {}).get(re.sub(r"_case\d+(?=\.mat$)", "", relative))
+    source_shader_path = source_shader_asset(relative, reference)
     shader = re.search(r"(?m)^  m_Shader: .*guid: ([a-f0-9]{32})", original)
     lit = shader and shader[1] in (LIT, *SHADERS.values())
     if not lit and not _is_tmp_font_material(path, original):
@@ -535,6 +593,11 @@ def migrate_material(path, assets, reference, changes):
                     and _texture_reference(lines, tex_props[source]) == _texture_reference(lines, tex_props[target])):
                 _remove_property(lines, "m_TexEnvs", target)
 
+    if not custom_target:
+        for source, target in SOURCE_TEXTURE_TARGETS.get(source_shader_path, {}).items():
+            if _copy_custom_texture(lines, source, target):
+                explicit_texture_bindings[source] = target
+
     # A previous migration pass used a too-broad one-texture heuristic. Remove
     # those generated copies when the source field names a normal, occlusion,
     # thickness, refraction, or utility texture.
@@ -572,34 +635,27 @@ def migrate_material(path, assets, reference, changes):
             clean_material, lines, reference, assets, changes, relative,
             texture_mappings=not custom_target,
         )
+    if (clean_material and target_shader_guid == LIT
+            and _copy_tree_graph_color(lines, clean_material, source_shader_path, reference, assets)):
+        renamed_counts["tree_graph_color_to_base_color"] = 1
+    if target_shader_guid == SHADERS.get('TextureLerp'):
+        _copy_custom_texture(lines, '_MetallicGlossMap', '_OcclusionMap')
     surface = _property_scalar(lines, "m_Floats", "_Surface")
     alpha_clip = _property_scalar(lines, "m_Floats", "_AlphaClip")
-    # These menu plants were authored with Shader Graphs/Tree. Its exported
-    # property schema has alpha clipping enabled, while the grayscale atlas
-    # contains transparent pixels. URP/Lit needs its own alpha-test state and
-    # ignores the graph's Color parameter. This bounded approximation keeps
-    # the existing opacity and cutoff; original graph code was not recovered.
-    if (path.parent.name.casefold() == "material"
+    # These three menu materials override the Tree graph's alpha-clip toggle
+    # off despite using the grayscale atlas with transparent cutouts. Keep this
+    # narrow correction separate from the graph's authored Color binding.
+    if (source_shader_path == TREE_GRAPH_SOURCE
+            and path.parent.name.casefold() == "material"
             and path.name.casefold() in {"leafyboiz.mat", "leafyboiz_orange.mat", "leafyboiz 1.mat"}
             and surface in ("0", "0.0")
             and alpha_clip in (None, "0", "0.0", "1", "1.0")):
         tex = _properties(lines, "m_TexEnvs").get("Texture2D_8ED1370B")
-        color_props = _properties(lines, "m_Colors")
-        graph_color = color_props.get("Color_12311D30")
-        base_color = color_props.get("_BaseColor")
         atlas = _texture_reference(lines, tex) if tex else None
-        if (atlas and "faffeffc9d2f2f34faf8387901d20495" in atlas
-                and graph_color and base_color):
-            src_index = graph_color[0]
-            dst_index = base_color[0]
-            rgb = re.search(r"\{r:\s*([^,]+),\s*g:\s*([^,]+),\s*b:\s*([^,]+),\s*a:\s*([^}]+)\}", lines[src_index])
-            dst = re.search(r"\{r:\s*([^,]+),\s*g:\s*([^,]+),\s*b:\s*([^,]+),\s*a:\s*([^}]+)\}", lines[dst_index])
-            if rgb and dst:
-                replacement = f"{{r: {rgb.group(1)}, g: {rgb.group(2)}, b: {rgb.group(3)}, a: {dst.group(4)}}}"
-                lines[dst_index] = lines[dst_index][:dst.start()] + replacement + lines[dst_index][dst.end():]
-                _set_float(lines, "_AlphaClip", "1")
-                alpha_clip = "1"
-                renamed_counts["tree_graph_color_and_alpha_clip"] = 1
+        if atlas and "faffeffc9d2f2f34faf8387901d20495" in atlas:
+            _set_float(lines, "_AlphaClip", "1")
+            alpha_clip = "1"
+            renamed_counts["tree_graph_alpha_clip"] = 1
     # HDRP preserves specular on these fully transparent eye lenses by using
     # One/OneMinusSrcAlpha. URP/Lit interprets that as premultiplied alpha and
     # adds their white base color even at alpha zero. Use URP's ordinary alpha
@@ -625,6 +681,8 @@ def migrate_material(path, assets, reference, changes):
     _ensure_keyword(lines, "_SURFACE_TYPE_TRANSPARENT", surface in ("1", "1.0"))
     _ensure_keyword(lines, "_ALPHATEST_ON", alpha_clip in ("1", "1.0"))
     _ensure_keyword(lines, "_NORMALMAP", bool(bump_map and _block_has_texture(lines, bump_map)))
+    if source_shader_path in PREMULTIPLIED_SOURCE_SHADERS:
+        _ensure_keyword(lines, "_ALPHAPREMULTIPLY_ON", surface in ("1", "1.0"))
     _ensure_keyword(lines, "_DISABLE_SSR_TRANSPARENT", False)
 
     # Remove only HDRP fields whose URP equivalents have been handled above.
@@ -797,12 +855,6 @@ def migrate_volume_overrides(assets_dir: Path, changes) -> dict[str, Any]:
 def _custom_shader_texture_bindings(assets_dir: Path) -> dict[str, set[str]]:
     """Texture inputs declared and sampled by non-placeholder project shaders."""
     bindings: dict[str, set[str]] = {}
-    property_pattern = re.compile(
-        r'(?m)^\s*(?:\[[^\]]+\]\s*)*([A-Za-z_][A-Za-z_0-9]*)\s*\([^\n]*,\s*2D\s*\)\s*='
-    )
-    sample_pattern = re.compile(
-        r'\b(?:tex2D|SAMPLE_TEXTURE2D|SAMPLE_TEXTURE2D_LOD)\s*\(\s*(\w+)'
-    )
     for meta in assets_dir.rglob("*.shader.meta"):
         shader_path = meta.with_suffix("")
         if not shader_path.is_file():
@@ -811,12 +863,9 @@ def _custom_shader_texture_bindings(assets_dir: Path) -> dict[str, set[str]]:
         if not guid_match:
             continue
         source = shader_path.read_text(encoding="utf-8", errors="replace")
-        if "DummyShaderTextExporter" in source or not re.search(r'(?m)^Shader\s+"IAmFish/', source):
+        if not re.search(r'(?m)^Shader\s+"(?:IAmFish|TextMeshPro)/', source):
             continue
-        properties = source.partition("Properties")[2].partition("SubShader")[0]
-        declared = set(property_pattern.findall(properties))
-        code = re.sub(r"(?s)/\*.*?\*/|//[^\n]*", "", source)
-        supported = declared & set(sample_pattern.findall(code))
+        supported = sampled_properties(source)
         if supported:
             bindings[guid_match[1]] = supported
     return bindings
@@ -828,14 +877,15 @@ def _unbound_texture_materials(
     issues: list[dict[str, Any]] = []
     custom_bindings = _custom_shader_texture_bindings(assets_dir) if assets_dir else {}
     for path in paths:
-        if "/resources/fonts & materials/" in path.as_posix().casefold():
-            # TMP SDF materials intentionally bind their atlas through
-            # _MainTex; the dedicated audit handles those materials.
-            continue
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        lines = text.splitlines()
         props = _properties(lines, "m_TexEnvs")
-        shader = re.search(r"(?m)^  m_Shader: .*guid: ([a-f0-9]{32})", "\n".join(lines))
+        shader = re.search(r"(?m)^  m_Shader: .*guid: ([a-f0-9]{32})", text)
         custom_texture_properties = custom_bindings.get(shader[1], set()) if shader else set()
+        if "_MainTex" in props and _is_tmp_font_material(path, text):
+            atlas = _texture_reference(lines, props["_MainTex"]) or ""
+            if not re.search(r"guid:\s*(?!0{32})[0-9a-fA-F]{32}\b", atlas):
+                custom_texture_properties = custom_texture_properties - {"_MainTex"}
         bound = set(URP_TEXTURE_KEYS)
         bound.update(CUSTOM_TEXTURE_TARGETS)
         unbound = [
@@ -882,6 +932,7 @@ def main() -> int:
     guarded = guard_cs_files(assets_dir, changes)
     cameras = migrate_cameras(assets_dir, reference, changes)
     transitions(assets_dir, changes)
+    bind_pickers(assets_dir, changes)
     migrate_dynamic_fonts(assets_dir, changes)
     install_shaders(assets_dir, changes)
     environment_files = urp_environment.install(assets_dir, changes, reference=reference)

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Report authored HDRP environment overrides attached to audited scene profiles.
 
-Run the URP migration audit first. The report records source parameter values and
-whether each was overridden; it does not claim that URP renders these effects.
+Run the URP migration audit first. Compare --project-dir against --reference
+(checksummed HDRP v2) using --audit-report. No environment variables required.
+Writes --report (generated/urp-environment-inventory.json by default). A field
+read by the renderer feature does not prove that the effect renders correctly.
+Example: python3 scripts/inventory_urp_environment.py --audit-report generated/urp-audit-report.json
 """
 from __future__ import annotations
 
@@ -11,9 +14,21 @@ import json
 import re
 from pathlib import Path
 
+import urp_reference
+from urp_conversion import resolve_texture
+from urp_environment import VOLUMES, SOURCE
+
 ROOT = Path(__file__).resolve().parent.parent
-TYPES = {"HDRP Fog", "VisualEnvironment", "PhysicallyBasedSky", "HDRI Sky", "Gradient Sky"}
-PARAM = re.compile(r"(?m)^  ([A-Za-z_][A-Za-z_0-9]*):\s*\n(?P<body>(?:    .*\n)+)")
+TYPES = {
+    'HDRP Fog': 'IamFishHeightFog', 'VisualEnvironment': 'IamFishEnvironment',
+    'PhysicallyBasedSky': 'IamFishAtmosphere', 'HDRI Sky': 'IamFishHdri',
+    'Gradient Sky': 'IamFishGradient', 'IndirectLightingController': 'IamFishIndirect',
+    'HDShadowSettings': 'IamFishShadow', 'HDRP Screen Space Reflection': 'IamFishReflection',
+    'HDRP Screen Space Refraction': 'IamFishRefraction',
+}
+MANAGED = {name: set(fields) for name, _, fields in VOLUMES.values()}
+MANAGED['IamFishHeightFog'] = set(re.findall(r'public \w+Parameter (\w+) = ', (SOURCE / 'IamFishHeightFog.cs').read_text()))
+PARAM = re.compile(r"(?m)^  ([A-Za-z_][A-Za-z_0-9]*):[ \t]*\n(?P<body>(?:    [^\n]*(?:\n|$))+)")
 OVERRIDE = re.compile(r"(?m)^    m_OverrideState:\s*(\d+)\s*$")
 VALUE = re.compile(r"(?m)^    m_Value:\s*(.*?)\s*$")
 VOLUME_GUID = '172515602e62fb746b5d573b38a5fe58'
@@ -30,7 +45,53 @@ def parameters(text: str) -> dict[str, dict[str, object]]:
     return result
 
 
-def inventory(audit: dict, assets: Path) -> dict:
+def _renderer_reads(assets):
+    path = assets / 'IamFish/ExperimentalFog/IamFishHeightFogFeature.cs'
+    code = re.sub(r'(?s)/\*.*?\*/|//[^\n]*', '', path.read_text() if path.is_file() else '')
+    declarations = re.findall(r'var (\w+) = stack.GetComponent<(\w+)>\(\)', code)
+    return {kind: set(re.findall(rf'\b{name}\.(\w+)\.value\b', code)) for name, kind in declarations}
+
+
+def _different(source, target, reference, assets):
+    if not source or not target or source['override'] != target['override']:
+        return True
+    if not source['override']:
+        return False
+    return resolve_texture(source['value'], reference, assets) != target['value']
+
+
+def _compare(record, source, reference, assets, reads):
+    kind = TYPES[record['type']]
+    fields = parameters(source['text'])
+    active = bool(re.search(r'(?m)^  active: 1\s*$', source['text']))
+    overridden = {name for name, item in fields.items() if active and item['override']}
+    managed = MANAGED[kind]
+    names = managed & (fields.keys() | record['parameters'].keys())
+    differences = {key for key in names if _different(fields.get(key), record['parameters'].get(key), reference, assets)}
+    if active != record['active']:
+        differences.add('active')
+    record.update(source_type=source['type'], source_active=active, source_parameters=fields,
+                  unmanaged_overrides=sorted(overridden - managed), differences=sorted(differences),
+                  unread_overrides=sorted((overridden & managed) - reads.get(kind, set())))
+
+
+def _check_reference(record, reference, assets, reads, errors):
+    asset = record['asset']
+    source = reference['volumes'].get(asset)
+    if not source:
+        errors.append(f'missing source: {asset}')
+        return
+    if source['type'] != record['type'].removeprefix('HDRP ').replace(' ', ''):
+        errors.append(f'source type mismatch: {asset}')
+        return
+    _compare(record, source, reference, assets, reads)
+    if record['differences']:
+        errors.append(f"{asset}: changed Volume fields: {', '.join(record['differences'])}")
+
+
+def inventory(audit: dict, assets: Path, reference: dict | None = None) -> dict:
+    """Index audited profiles by scene, optionally reporting source and renderer differences."""
+    reads = _renderer_reads(assets) if reference is not None else {}
     scenes = {item['scene']: {'scene': item['scene'], 'profiles': [], 'render_settings': {}, 'urp_volumes': []}
               for item in audit['scene_inventory']}
     errors = []
@@ -80,6 +141,8 @@ def inventory(audit: dict, assets: Path) -> dict:
             components.append({'asset': comp['asset'], 'type': comp['type'],
                                'active': bool(re.search(r'(?m)^  active: 1\s*$', txt)),
                                'parameters': fields})
+            if reference is not None:
+                _check_reference(components[-1], reference, assets, reads, errors)
         if components:
             meta_path = assets / (profile['profile'] + '.meta')
             meta = meta_path.read_text(encoding='utf-8', errors='replace') if meta_path.is_file() else ''
@@ -103,9 +166,13 @@ def main() -> int:
     parser.add_argument('--project-dir', type=Path, default=ROOT / 'generated/unity_project')
     parser.add_argument('--audit-report', type=Path, default=ROOT / 'generated/urp-audit-report.json')
     parser.add_argument('--report', type=Path, default=ROOT / 'generated/urp-environment-inventory.json')
+    parser.add_argument('--reference', type=Path, default=urp_reference.DEFAULT)
     args = parser.parse_args()
     try:
-        report = inventory(json.loads(args.audit_report.read_text()), args.project_dir / 'Assets')
+        reference = urp_reference.load(args.reference)
+        if reference['version'] not in (2, 3):
+            raise ValueError('environment comparison requires a v2 or newer HDRP reference')
+        report = inventory(json.loads(args.audit_report.read_text()), args.project_dir / 'Assets', reference)
     except (OSError, KeyError, ValueError) as exc:
         print(f'environment inventory failed: {exc}')
         return 1

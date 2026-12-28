@@ -5,7 +5,10 @@ from pathlib import Path
 from urp_reference import GUID, MASK, OWNER, SCRIPT
 from urp_camera_masks import URP_CAMERA_DATA_GUID
 
-RULE_VERSION = 1
+# Version 2 added source-graph-scoped texture semantics for collectible and
+# premultiplied-particle graphs. Version 3 binds the Tree graph's Color input
+# only when its source texture is the migrated URP/Lit base map.
+RULE_VERSION = 3
 HD_CAMERA = '23c1ce4fb46143f46bc5cb5224c934f6'
 LIT = '933532a4fcc9baf4fa0491de14d08ed7'
 
@@ -147,7 +150,9 @@ SHADERS = {'Standard': '9849da350bd44eb39477174c5328dca4',
            'Dissolve': '9849da350bd44eb39477174c5328dca5',
            'BowlWater': '9849da350bd44eb39477174c5328dca6',
            'Foliage': '9849da350bd44eb39477174c5328dca7',
-           'ParticleClip': '9849da350bd44eb39477174c5328dca8'}
+           'ParticleClip': '9849da350bd44eb39477174c5328dca8',
+           'TextureLerp': '9849da350bd44eb39477174c5328dca9',
+           'Cutout': '9849da350bd44eb39477174c5328dcaa'}
 SOURCE = Path(__file__).parent / 'urp_shaders'
 
 
@@ -235,6 +240,11 @@ def shader_for(relative, source, reference):
         return SHADERS['Foliage']
     if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_ParticleLitWaterClip.shader.meta':
         return SHADERS['ParticleClip']
+    source_path = reference.get('guid_paths', {}).get(match[1]) if match else ''
+    if source_path and 'LitDiffuseTextureLerp' in source_path:
+        return SHADERS['TextureLerp']
+    if source_path and ('pbr_standard_opacity' in source_path or 'pbr_standard_alpha' in source_path) and '_SurfaceType: 1' not in source:
+        return SHADERS['Cutout']
     if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_pbr_standard.shader.meta':
         return SHADERS['Standard']
     if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_WaterGraph.shader.meta':

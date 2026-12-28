@@ -22,6 +22,13 @@ class FogInstallerTests(unittest.TestCase):
                         source.index('if (IsEnvironmentPassDisabledForDiagnostics()) return;'))
         self.assertIn('sky/height-fog pass skipped; lighting pass remains enabled', source)
 
+    def test_lighting_can_be_isolated_without_disabling_sky_pass(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
+        self.assertIn('"-iamfish-disable-lighting-pass"', source)
+        self.assertIn('disableLighting = Debug.isDebugBuild &&', source)
+        self.assertIn('if (!disableLighting) renderer.EnqueuePass(lighting);', source)
+        self.assertIn('skyGain={17:', source)
+
     def test_diagnostic_can_disable_height_fog_while_retaining_sky(self):
         source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
         self.assertIn('"-iamfish-disable-height-fog"', source)
@@ -72,6 +79,22 @@ class FogInstallerTests(unittest.TestCase):
         fog_integral = shader.index('OpticalDepthHeightFog(')
         self.assertLess(zero_extinction, fog_integral)
         self.assertIn('float fogDistance = background ? max(0.0, _Params.w) : min(rayLength, _Params.w);', shader)
+
+    def test_installed_sky_uses_one_intensity_mode_instead_of_multiplying_exposure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            (project / 'Assets').mkdir()
+            install(project, [])
+            feature = project / 'Assets/IamFish/ExperimentalFog/IamFishHeightFogFeature.cs'
+            source = feature.read_text()
+            for sky in ('physical', 'gradient', 'hdri'):
+                self.assertIn(f'{sky}.skyIntensityMode.value', source)
+                self.assertIn(f'{sky}.upperHemisphereLuxValue.value', source)
+                self.assertIn(f'{sky}.desiredLuxValue.value', source)
+            self.assertIn('if (mode == 2) return multiplier;', source)
+            self.assertIn('if (mode == 1) return desiredLux / Mathf.Max(upperLux, 1e-5f);', source)
+            self.assertIn('ColorUtils.ConvertEV100ToExposure(-exposure)', source)
+            self.assertNotIn('Mathf.Pow(2f, ev) * mult', source)
 
     def test_explicit_conversion_preserves_other_serialized_data_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:

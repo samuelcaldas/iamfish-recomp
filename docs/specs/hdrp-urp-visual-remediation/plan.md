@@ -56,4 +56,4 @@ For every scene, record:
 - Correcting a shared material or renderer feature can change several levels at once, so its full scene usage must be checked.
 - `Puffer_1_Master.unity` contains the specifically named “Box Volume puffer level 1 cutscene petshop” and is the scene associated with the Pet Shop captures.
 - Linux build/import reproducibility is a prerequisite for automated captures; editor or build failures must be resolved or recorded before they can serve as visual regression evidence.
-- The Unity `Library` cache is now on NVMe at `~/.cache/iamfish/unity/2020.3.9f1/cfa2132da120/Library`. Keep `Temp` and `Library` in the same NVMe overlay because Unity moves script assemblies between them; the successful build validates this layout. The wrapper resumes interrupted cache copies by checking file sizes and timestamps.
+- Use [managed Unity storage](../unity-build-storage/plan.md) for the Library and Temp overlay. Reuse the current player for diagnostic modes.

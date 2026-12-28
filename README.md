@@ -25,7 +25,7 @@ See [docs/README.md](docs/README.md) for the full documentation index, [Architec
    ```bash
    python3 tools/decompile_managed.py
    ```
-5. Build Docker toolchains (`unity`, `extract`, `android`, `switch`, `switch-emulator`):
+5. For Linux player builds, first read the [storage and local editor workflow](docs/specs/unity-build-storage/plan.md). Unity image creation requires Docker storage off the root disk. Build Docker toolchains (`unity`, `extract`, `android`, `switch`, `switch-emulator`):
    ```bash
    python3 tools/docker_tools.py unity extract
    ```

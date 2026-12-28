@@ -31,8 +31,9 @@ def export_queue(report_path: Path, output_path: Path) -> int:
         queue = prioritized_blocker_queue(baseline)
     baseline_by_id = {row["id"]: row for row in baseline if isinstance(row, dict) and "id" in row}
     ids = [row.get("id") for row in queue if isinstance(row, dict)]
-    if len(ids) != len(queue) or len(ids) != len(set(ids)) or any(record_id not in baseline_by_id for record_id in ids):
-        raise ValueError("prioritized queue must contain unique baseline IDs")
+    open_ids = {key for key, row in baseline_by_id.items() if row.get('status') == 'blocked'}
+    if len(baseline_by_id) != len(baseline) or len(ids) != len(queue) or len(ids) != len(set(ids)) or set(ids) != open_ids:
+        raise ValueError('prioritized queue must contain exactly the open baseline IDs once')
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8", newline="") as stream:

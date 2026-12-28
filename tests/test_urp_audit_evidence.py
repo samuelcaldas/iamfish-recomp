@@ -1,4 +1,5 @@
 """Regression checks for evidence-backed URP blocker resolutions."""
+import hashlib
 import json
 import sys
 import tempfile
@@ -15,8 +16,13 @@ class TestBaselineEvidence(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         (self.root / "docs").mkdir()
-        self.evidence = self.root / "docs" / "ui-capture.md"
-        self.evidence.write_text("Observed in a Linux player capture.\n", encoding="utf-8")
+        self.evidence = self.root / 'docs' / 'ui-capture.json'
+        self.record = dict(asset_sha256='a' * 64, player_sha256='b' * 64, review='pass',
+                           rule_version=1, scenes=['Scenes/Menu.unity'], frame_sha256='c' * 64)
+        self.store_evidence()
+
+    def store_evidence(self):
+        self.evidence.write_text(json.dumps({'material:Material/fish.mat': self.record}))
         self.ledger = self.root / "baseline.json"
 
     def evaluate(self, resolutions=None, *, unbound=()):
@@ -70,7 +76,7 @@ class TestBaselineEvidence(unittest.TestCase):
             "material:Material/fish.mat": {
                 "status": "fixed",
                 "reason": "Texture is bound and renders in the menu.",
-                "evidence": "docs/ui-capture.md",
+                "evidence": "docs/ui-capture.json",
             }
         }
         gone = self.evaluate(resolution)
@@ -79,12 +85,28 @@ class TestBaselineEvidence(unittest.TestCase):
         self.assertEqual(still_detected["rows"][0]["status"], "blocked")
         self.assertEqual(still_detected["rows"][0]["reason"], "detected_after_resolution")
 
+    def test_generic_document_or_unreviewed_evidence_cannot_close_a_record(self):
+        fixed = {'material:Material/fish.mat': dict(status='fixed', reason='Visible.', evidence='docs/ui-capture.json')}
+        for invalid in ('{}', 'text', '[]', '{"unrelated": {}}'):
+            self.evidence.write_text(invalid)
+            self.assertEqual(self.evaluate(fixed)['rows'][0]['status'], 'blocked')
+        self.record['review'] = 'pending_review'
+        self.store_evidence()
+        self.assertEqual(self.evaluate(fixed)['rows'][0]['status'], 'blocked')
+
+    def test_frame_alone_does_not_prove_inapplicability(self):
+        invalid = dict(status='not_applicable', reason='Not seen', evidence='docs/ui-capture.json')
+        self.assertEqual(self.evaluate({'material:Material/fish.mat': invalid})['rows'][0]['status'], 'blocked')
+
     def test_evidenced_not_applicable_can_resolve_a_live_record(self):
+        self.record.update(scan_command='python3 scripts/scan.py', scan_sha256='d' * 64,
+                           serialized_consumers=[], code_consumers=[], player_consumers=[])
+        self.store_evidence()
         result = self.evaluate({
             "material:Material/fish.mat": {
                 "status": "not_applicable",
                 "reason": "The material is used only by an editor diagnostic.",
-                "evidence": ["docs/ui-capture.md"],
+                "evidence": ["docs/ui-capture.json"],
             }
         }, unbound=[{"file": "Material/fish.mat"}])
         self.assertEqual(result["rows"][0]["status"], "resolved")
@@ -100,7 +122,7 @@ class TestBaselineEvidence(unittest.TestCase):
             "material:Material/unknown.mat": {
                 "status": "not_applicable",
                 "reason": "Unknown record.",
-                "evidence": "docs/ui-capture.md",
+                "evidence": "docs/ui-capture.json",
             },
         })
         self.assertEqual(result["rows"][0]["reason"], "requires player evidence")
@@ -122,9 +144,15 @@ class TestBaselineEvidence(unittest.TestCase):
         ]
         self.assertEqual(len(ids), 588)
         self.assertEqual(len(set(ids)), 588)
-        report_rows = baseline_evidence([], [], [], [], [], ledger_path, repo)["rows"]
-        self.assertEqual(len(report_rows), 588)
-        self.assertTrue(all(row["priority"] and row["evidence_state"] == "blocked" for row in report_rows))
+        digest = hashlib.sha256(('\n'.join(sorted(ids)) + '\n').encode()).hexdigest()
+        self.assertEqual(digest, '8a5c093a0b8625dc85d301545fa797ccde677395c72c40e893ae968d8e6c4994')
+        result = baseline_evidence([], [], [], [], [], ledger_path, repo)
+        self.assertEqual(result['resolution_issues'], [])
+        rows = result['rows']
+        resolved = {row['id'] for row in rows if row['status'] == 'resolved'}
+        self.assertEqual(resolved, set(ledger['resolutions']))
+        self.assertEqual({row['id'] for row in prioritized_blocker_queue(rows)}, set(ids) - resolved)
+        self.assertTrue(all(row['priority'] and row['evidence_state'] == row['status'] for row in rows))
 
     def test_queue_orders_fine_priority_then_shared_consumers_and_skips_closed_rows(self):
         rows = [

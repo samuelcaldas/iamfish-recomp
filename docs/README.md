@@ -1,5 +1,7 @@
 # Documentation Index
 
+- [Unity Linux storage](specs/unity-build-storage/spec.md), [operations](specs/unity-build-storage/plan.md) and [retention](specs/unity-build-storage/retention-policy.md).
+
 - [Architecture](sot/architecture.md): Porting pipeline, repository layout, and target platforms.
 - [Game Stack & Technical Inventory](sot/game-stack.md): Unity 2020.3.9f1, Mono, HDRP, managed DLLs, native x86_64 plugins, and `IAmFish_Data` layout.
 - [Quality Gates](sot/quality-gates.md): Active and planned automated quality gates (static, Roslyn, Unity Editor, Linux Vulkan, URP/EGL, Android, Switch).
@@ -7,6 +9,7 @@
 - [HDRP-to-URP Visual Artifact Diagnosis & Remediation](specs/hdrp-urp-visual-remediation/spec.md), [Plan](specs/hdrp-urp-visual-remediation/plan.md), [588-blocker priorities](specs/hdrp-urp-visual-remediation/blocker-prioritization.md), [Scene Matrix](specs/hdrp-urp-visual-remediation/scene-matrix.md), and [Visual Evidence](specs/hdrp-urp-visual-remediation/visual-evidence.md): Evidence-backed diagnosis, prioritized correction order, all-scene inventory, and status for all 21 scenes.
 - [Decompilation Scope & Blocker Inventory](sot/decompilation-blockers.md): Empirical Tier 1–3 managed decompilation counts, AssetRipper deferral rationale, and 9-category compilation/portability blockers.
 - [Specifications Index](specs/README.md): Feature and porting specifications (`docs/specs/`).
+- [Active 588-blocker implementation plan](plans/enchanted-inventing-falcon-of-e8951f5d-be63-4962-a1de-527c682d1657.md): Current execution plan, evidence gates, and verification order.
 - [ADR 0001: Spec-Driven Development](adr/0001-spec-driven-development.md): Adoption of Spec-Driven Development.
 - [ADR 0002: Unity Project Reconstruction & Android-First Strategy](adr/0002-unity-project-reconstruction-strategy.md): Pivot from `x86_64 -> C` engine lifting to Unity reconstruction + Android ARM64 IL2CPP.
 - [ADR 0003: Cross-Platform Bridge, URP/EGL Migration & Switch Integration](adr/0003-cross-platform-bridge-and-urp-egl-strategy.md): Shared Linux/Android/Switch codebase, `iamfish_switch_bridge`, URP/GLES3 EGL conversion, and Switch RAM/thread budgets.

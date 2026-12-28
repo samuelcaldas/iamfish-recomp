@@ -5,12 +5,12 @@ import json
 import re
 from pathlib import Path
 
+from urp_camera_identity import OWNER, camera_links
 from urp_io import write_changed
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT = ROOT / 'generated/hdrp-reference-v2.json'
+DEFAULT = ROOT / 'generated/hdrp-reference-v3.json'
 GUID = re.compile(r'(?m)^guid: ([0-9a-f]{32})$')
-OWNER = re.compile(r'(?m)^  m_GameObject: \{fileID: (-?\d+)\}$')
 SCRIPT = re.compile(r'(?m)^  m_Script: \{fileID: 11500000, guid: ([a-f0-9]{32}), type: 3\}$')
 MASK = re.compile(r'(?m)^  (?:volumeLayerMask|m_VolumeLayerMask):\n    serializedVersion: \d+\n    m_Bits: (-?\d+)')
 
@@ -21,7 +21,7 @@ def digest(data):
 
 def load(path):
     envelope = json.loads(path.read_text())
-    if digest(envelope['data']) != envelope['sha256'] or envelope['data']['version'] not in (1, 2):
+    if digest(envelope['data']) != envelope['sha256'] or envelope['data']['version'] not in (1, 2, 3):
         raise ValueError('Invalid HDRP reference checksum or version')
     return envelope['data']
 
@@ -48,7 +48,15 @@ def scene_data(text, camera_guid):
             if script and script[1] == camera_guid and bits:
                 components.append(dict(owner=key, file_id=rest.partition('\n')[0], mask=int(bits[1]), enabled='  m_Enabled: 1\n' in rest))
                 masks[key] = int(bits[1])
-    return {'components': components, 'cameras': {key: masks.get(key) for key in cameras}, 'lights': lights}
+    enabled_masks = {}
+    for row in components:
+        if not row['enabled']:
+            continue
+        enabled_masks.setdefault(row['owner'], set()).add(row['mask'])
+    camera_masks = {key: next(iter(values)) if len(values) == 1 else None
+                    for key, values in enabled_masks.items()}
+    return {'components': components, 'cameras': {key: camera_masks.get(key) for key in cameras},
+            'camera_links': camera_links(text, cameras), 'lights': lights}
 
 
 def capture(source, output):
@@ -80,7 +88,7 @@ def capture(source, output):
         meta = guid_paths.get(script[1], '') if script else ''
         if '/Unity.RenderPipelines.HighDefinition.Runtime/' in meta:
             volumes[str(path.relative_to(assets))] = {'type': Path(meta).name.split('.')[0], 'text': text}
-    data = dict(version=2, scenes=scenes, volumes=volumes, materials=materials, guid_paths=guid_paths)
+    data = dict(version=3, scenes=scenes, volumes=volumes, materials=materials, guid_paths=guid_paths)
     write_changed(output, json.dumps(dict(data=data, sha256=digest(data))))
     output.chmod(0o444)
     print(len(materials), 'materials,', sum(len(s['cameras']) for s in scenes.values()), 'cameras')
