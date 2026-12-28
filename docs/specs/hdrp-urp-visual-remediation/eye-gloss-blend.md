@@ -13,3 +13,7 @@ The migration must be reproducible and idempotent. A strict audit must check bot
 ## Correction 2026-12-28
 
 The "glass spheres" had a second and dominant cause: the fog pass rebound color without depth, so the lenses were drawn through the fish. Captures with the pass disabled hide them correctly with the same materials. Commit `ddfbdee` restores depth, with a regression test in `tests/test_urp_height_fog.py`. See R3 in [root causes](root-causes.md).
+
+Confirmed in the Development Build of 2026-12-28 (left: before, right: after). The white background and cyan plants are other causes.
+
+![Before and after](evidence/depth-rebind-before-after-2026-12-28.png)
