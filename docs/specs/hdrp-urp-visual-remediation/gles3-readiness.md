@@ -20,7 +20,7 @@ Limits are the OpenGL ES 3.0 minimums: 16 fragment texture units, 16 vertex text
 
 | # | Blocker | Count | Severity | Status |
 |---|---|---|---|---|
-| 1 | Layered family: 25 textures in the worst forward program (ungated) | 136 materials, 4 use all three layers | hard | allow-listed; fix below |
+| 1 | Layered family had 25 textures in one program | 136 materials, 4 use the upper layers | resolved | 10 textures without upper layers, 16 with them on GLES3 |
 | 2 | Sky and height-fog full-screen pass runs only on Vulkan | `IamFishHeightFogFeature.cs:126` | hard | allow-listed; fix below |
 | 3 | C# compute use with no `supportsComputeShaders` check | 23 files | hard | allow-listed; fix below |
 | 4 | Terrain/Lit forward pass: 18 certain (13 splat and control, 5 URP); audit upper bound 22 | 3 materials | hard | allow-listed; fix below |
@@ -32,7 +32,7 @@ Limits are the OpenGL ES 3.0 minimums: 16 fragment texture units, 16 vertex text
 | 10 | Lightmap encoding left at default on Android (decodes HDR lightmaps about 2x too bright, assumed) | project setting | high | player-settings change below |
 | 11 | Native `.texture2D` lightmaps in BC6H, BC7 and RGBA formats, which Android GPUs do not sample | 223 files | high | conversion plan below |
 
-Items 1 to 4 block the Android target until a design is built. The allow-list is [`scripts/gles3_allowlist.json`](../../../scripts/gles3_allowlist.json), and the audit fails if an entry stops matching an issue.
+Items 2 to 4 block the Android target until a design is built. The allow-list is [`scripts/gles3_allowlist.json`](../../../scripts/gles3_allowlist.json), and the audit fails if an entry stops matching an issue.
 
 ## Layered
 
@@ -45,12 +45,10 @@ Measured in the material files (136 materials, shader GUID match):
 - 4 materials have all three layer floats set.
 - 132 materials have none set. For these, only layer 0, the noise map and the URP inputs contribute: 4 + 1 + 5 = 10 textures, under 16.
 
-Design (recommended):
+Built:
 
-1. Replace the three float gates with `shader_feature_local` keywords (`_LAYER01_ON` and so on) and wrap each layer's sampling in `#if`. A migration sets the keywords from the float values in each material. The output is the same, since a zero weight never changed it.
-2. The 4 materials with all three layers stay at 25. Options: a Texture2DArray per channel (BaseColour 4, NormalMap 4, MGOE 4, TintMask 4, VBMM 3 = 5 array units; 5 + 1 noise + 5 URP = 11 of 16), or a two-layer variant (4 + 4 + 1 VBMM + 1 noise + 5 URP = 15 of 16). The array option keeps the look but needs the layers to share size and format.
-
-The audit still reports 25 because it is ungated. Extending it to evaluate the keyword variants is not built yet.
+1. The keyword `_UPPER_LAYERS_ON` compiles layers 1 to 3. The migration sets it from the three floats, which are always equal in this project. The other 132 materials look the same as before.
+2. On GLES3 the 4 materials that use the upper layers keep their colour and blend masks, 16 textures in total. Their tint masks are switched off in all four, so nothing is lost there. Metallic, gloss, occlusion and normal maps of the upper layers become neutral constants, which is a visible simplification on those 4 only. Desktop keeps every map.
 
 ## Terrain Lit
 
@@ -170,7 +168,6 @@ Not run: Unity Editor, any player build, `check_urp_shaders.py`, `check_probe_im
 - Player settings (build owner): Android lightmap encoding to full HDR in `ProjectSettings.asset`. Android graphics APIs to OpenGL ES 3 only, with Vulkan removed from the Android list (`m_BuildTargetGraphicsAPIs`, around line 272).
 - Sky and fog (coordinator): `IamFishHeightFogFeature.cs` (Vulkan gate at 126, the LUT at 264, the temporary target at 317, the copy at 344), `IamFishSky.cs` (ARGBHalf at 120, readback at 121 to 125), `IamFishHeightFog.shader` (shadow steps and depth convention).
 - LensFlare (`urp_shaders`): one depth sample in the fragment stage.
-- Layered (project shader family): `shader_feature_local` gating on the three layer enables, a material migration to set the keywords, and the array or two-layer variant for the 4 full-set materials.
 - Terrain (project shader): a Texture2DArray variant with constant masks.
 - Compute C# (23 files): a `supportsComputeShaders` guard with a fallback.
 - Textures: run `prepare_android_textures.py --apply` only after a probe import confirms the format numbers, and only in the build step.

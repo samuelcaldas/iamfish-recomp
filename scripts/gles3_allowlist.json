@@ -3,12 +3,6 @@
   "entries": [
     {
       "rule": "fragment_texture_units",
-      "family": "Layered",
-      "reason": "25 textures in the forward pass against 16 units: 20 layer textures and 5 URP inputs. Fix designed, not built.",
-      "plan": "docs/specs/hdrp-urp-visual-remediation/gles3-readiness.md#layered"
-    },
-    {
-      "rule": "fragment_texture_units",
       "family": "UrpTerrainLit",
       "reason": "Terrain/Lit samples 13 splat textures plus URP inputs; at least 18 units in the forward pass. Fix designed, not built.",
       "plan": "docs/specs/hdrp-urp-visual-remediation/gles3-readiness.md#terrain-lit"
