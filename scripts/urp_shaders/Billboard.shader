@@ -38,6 +38,7 @@ Shader "IAmFish/Billboard"
             #pragma shader_feature_local DISTSCALE_ON
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
             CBUFFER_START(UnityPerMaterial)
             half4 _Color;
             float _Intensity, _Density, _HorizontalSize, _VerticalSize, _CameraOffset, _Depth, _Opacity;

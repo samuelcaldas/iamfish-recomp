@@ -13,6 +13,7 @@ Example: python3 scripts/check_urp_shaders.py
 import argparse
 import collections
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,8 @@ LOGS = REPO / 'generated/logs'
 REPORT = REPO / 'generated/shader-compile-report.json'
 PACKAGE = 'com.unity.render-pipelines.universal'
 MODULES = ('terrain', 'physics', 'particlesystem', 'animation', 'ui', 'vr', 'xr', 'imgui', 'jsonserialize', 'terrainphysics')
+
+LOG_MESSAGE = re.compile(r"(?m)^Shader (error|warning) in '([^']+)': (.*?)(?: at line (\d+))?(?: \(on (\w+)\))?$")
 
 
 def prepare(project):
@@ -41,9 +44,20 @@ def prepare(project):
     sources = {f'IamFish{name}.shader': shader_source(name) for name in SHADERS}
     sources.update({path.name: path.read_text() for path in (SOURCE.parent / 'urp_fog').glob('*.shader')})
     for name, text in sources.items():
-        (shaders / name).write_text(text)
+        (shaders / name).write_text(every_variant(text))
     (project / 'Assets/result.tsv').unlink(missing_ok=True)
     return sorted(sources)
+
+
+def every_variant(text):
+    """Without materials Unity strips each shader_feature, so compile them as multi_compile here."""
+    return text.replace('#pragma shader_feature', '#pragma multi_compile')
+
+
+def log_messages(log):
+    """Read compiler messages from the editor log: the message API drops some of them after a bundle build."""
+    found = LOG_MESSAGE.findall(log)
+    return [(severity.capitalize(), shader, platform, line, text) for severity, shader, text, line, platform in found]
 
 
 def summarize(rows, expected):
@@ -78,7 +92,7 @@ def main():
     if not result.is_file():
         print(f'FAILED: editor exit {status} without a result; see {log}')
         return 1
-    report = summarize([line.split('\t') for line in result.read_text().splitlines()], expected)
+    report = summarize([line.split('\t') for line in result.read_text().splitlines()] + log_messages(log.read_text(errors='replace')), expected)
     REPORT.write_text(json.dumps(report, indent=2) + '\n')
     failed = bool(status or report['errors'] or report['missing'])
     print(f"{'FAILED' if failed else 'PASSED'}: {len(expected)} shaders, {len(report['errors'])} errors, "
