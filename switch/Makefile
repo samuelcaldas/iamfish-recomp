@@ -22,13 +22,13 @@ EXCLUDED_SOURCES := desktop_main.c
 
 ARCH      := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 WARNINGS  := -Wall -Wextra
-INCLUDE   := $(foreach dir,$(INCLUDE_DIRS),-I$(dir)) -I$(LIBNX)/include
+INCLUDE   := $(foreach dir,$(INCLUDE_DIRS),-I$(dir)) -I$(LIBNX)/include -I$(PORTLIBS)/include
 CFLAGS    := -g $(WARNINGS) -O2 -ffunction-sections $(ARCH) -D__SWITCH__ $(INCLUDE)
 CXXFLAGS  := $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS   := -g $(ARCH)
 LDFLAGS   := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH)
 LD        := $(CC)
-LIBS      := -lEGL -lglapi -lGLESv2 -ldrm_nouveau -lz -lnx -lm
+LIBS      := -lEGL -lglapi -lGLESv2 -ldrm_nouveau -lz -lnx -lm -lstdc++ -lsupc++
 LIBDIRS   := $(PORTLIBS) $(LIBNX)
 LIBPATHS  := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 

@@ -43,3 +43,14 @@ WEAK void *iamfish_jni_activity(void) {
 WEAK void *iamfish_native_window(void) {
     return NULL;
 }
+
+__attribute__((weak)) int iamfish_android_start_player(void) {
+    return -1;
+}
+
+__attribute__((weak)) int iamfish_android_render_frame(void) {
+    return 0;
+}
+
+__attribute__((weak)) void iamfish_android_stop_player(void) {
+}

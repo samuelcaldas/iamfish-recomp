@@ -19,12 +19,14 @@
 
 static const char *const LIBRARY_NAMES[] = {"libunity.so", "libil2cpp.so"};
 
+/* The console owns the window while open, and EGL needs the window, so it is opened only for messages. */
 static void show_message(const char *first, const char *second) {
-    consoleClear();
+    consoleInit(NULL);
     printf("iamfish\n\n%s\n%s\n\nPress + to exit.\n", first, second);
     consoleUpdate(NULL);
 }
 
+/* Only after a message, which leaves the console open. */
 static void wait_for_plus(void) {
     PadState pad;
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
@@ -74,7 +76,17 @@ static int start_libraries(void) {
         show_message("Start-up failed. Details are in iamfish.log.", loader_status_name(status));
         return -1;
     }
-    show_message("Libraries loaded and initialized.", "The game module starts here.");
+    return 0;
+}
+
+static int run_game(void) {
+    if (iamfish_android_start_player() != 0) {
+        show_message("Unity did not start.", "Details are in iamfish.log.");
+        return -1;
+    }
+    while (appletMainLoop() && iamfish_android_render_frame()) {
+    }
+    iamfish_android_stop_player();
     return 0;
 }
 
@@ -86,23 +98,28 @@ static int run_startup(void) {
     if (check_data_folder() != 0 || check_libraries() != 0) {
         return -1;
     }
-    return start_libraries();
+    if (start_libraries() != 0) {
+        return -1;
+    }
+    return run_game();
 }
 
 int main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
-    consoleInit(NULL);
-    if (iamfish_thread_attach() != 0) {
+    int status = iamfish_thread_attach();
+    if (status != 0) {
         show_message("Out of memory while starting the main thread.", "Restart the console and try again.");
     } else {
         loader_platform_init();
-        run_startup();
+        status = run_startup();
     }
-    wait_for_plus();
+    if (status != 0) {
+        wait_for_plus();
+        consoleExit(NULL);
+    }
     loader_log_close();
     fsdevUnmountAll();
     iamfish_thread_detach();
-    consoleExit(NULL);
     return 0;
 }

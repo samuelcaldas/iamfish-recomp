@@ -1,0 +1,47 @@
+# Switch memory budget
+
+[Game services](game-services.md) · [Plan](plan.md) · [GLES3 readiness](../hdrp-urp-visual-remediation/gles3-readiness.md)
+
+This sets out the memory budget for the Switch port in two modes. The numbers are estimates, not measurements. Nothing here has run on a console.
+
+## Verdict
+
+- **Full mode: fits the planned peak, with little headroom.** The largest planned scene (Flying_3_Master) peaks at 1.85 GB of natives, against a budget of about 3.2 GB. That leaves about 1.35 GB for meshes, GPU buffers, the IL2CPP heap and loader copies. None of those is measured yet.
+- **Applet mode: not assessed.** No figure exists for it. Applet mode should not be assumed to work with the full-mode plan until it is measured.
+- **The unmeasured items decide the outcome.** Meshes, the IL2CPP heap, GPU allocations and the loader's copies of each library are all missing from the numbers.
+
+## Inputs
+
+| Input | Value | Source |
+|---|---|---|
+| Whole-game budget, full mode | about 3.2 GB | [GLES3 readiness](../hdrp-urp-visual-remediation/gles3-readiness.md), "Against the Switch budget" |
+| Largest planned scene peak, natives only | 1.85 GB (Flying_3_Master) | same, Android estimate |
+| Same scene, baseline (no plan) | 3.24 GB | same |
+| Piranha_3_Master, planned and baseline | 1.84 GB and 3.09 GB | same |
+| Natives total, planned and baseline | 1.55 GB and 3.71 GB | same |
+| Applet mode budget | not known | not measured |
+
+The readiness figures are Android estimates. Switch samples ASTC on Tegra X1, so its texture sizes may differ.
+
+## Accounting rules
+
+- **Library images are counted once.** The loader keeps a heap copy of each library image, and that copy backs the mapping for the life of the process. Count each image's size once, from the heap copy. Do not add the file size as well.
+- **GPU allocations share the pool.** Textures and buffers come out of the same memory as the rest. The natives figures do not include GPU buffers.
+- **Scenes stream.** Scene totals are not summed across the game, so no whole-game total is claimed.
+- **Thread stacks and blocks** are small but real. Each thread that runs library code also has a thread block (see [Game services](game-services.md#threads)).
+
+## What is still unmeasured
+
+1. Meshes and vertex or index buffers for each scene.
+2. The IL2CPP managed heap during a level.
+3. GPU allocations, including render targets and the sky and fog passes.
+4. The loader's per-image heap copies, summed over `libunity.so`, `libil2cpp.so` and any other libraries packaged in `lib/`.
+5. Applet-mode memory, for the whole process.
+
+## How to measure on hardware
+
+- At start-up and after each scene load, read the process's memory use with `svcGetInfo` (the Horizon memory-usage query). Log the value to the Switch log file, next to the GL log.
+- Record each peak with its scene name. Compare it against the mode budget.
+- Repeat in applet mode.
+
+Until these readings exist, the verdict above is an estimate.

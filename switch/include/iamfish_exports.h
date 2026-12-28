@@ -35,6 +35,12 @@ void *iamfish_jni_vm(void);
 void *iamfish_jni_env(void);
 void *iamfish_jni_activity(void);
 
+/* Provided by the Android layer: drive the Unity player after both libraries are loaded.
+ * start returns 0 on success. render_frame returns 0 when the game asks to quit. */
+int iamfish_android_start_player(void);
+int iamfish_android_render_frame(void);
+void iamfish_android_stop_player(void);
+
 /* Provided by the game module: the native window handle EGL and ANativeWindow use. */
 void *iamfish_native_window(void);
 

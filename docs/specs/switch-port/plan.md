@@ -18,3 +18,6 @@ Steps 3 and 4 depend on the Android build and on a real console or emulator.
 
 ## Sub-docs
 - [Android layer](android-layer.md): evidence from the Unity libraries, start-up sequence, verified and assumed items, risks, and contract requests.
+- [Game services](game-services.md): window, EGL, pad, saves, audio status, data packaging and the installer, with verified and assumed items.
+- [Memory budget](memory-budget.md): full and applet mode budgets from the readiness numbers, accounting rules and what is still unmeasured.
+- [ADR 0007](../../adr/0007-switch-input-route.md): the input route decision and its evidence.

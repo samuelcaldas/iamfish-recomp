@@ -18,7 +18,7 @@ Read from the Unity 2020.3.9f1 `arm64-v8a` IL2CPP libraries (read only, never co
 
 - Missing: 0 in both variants (gate passes with `IAMFISH_ANDROID_LIBS_DIR`).
 - Origins (Release libunity): libc 260, libm 32, libdl 6, libandroid 27, EGL 20, liblog 3, zlib 5. No OpenSL, no C++ runtime, no GLES symbols (GLES is resolved at run time through `eglGetProcAddress`).
-- NEEDED of libunity: libandroid, liblog, libz, libEGL, libm, libdl, libc. Zlib needs `-lz` from the devkitPro portlib; the loader Makefile does not link it yet.
+- NEEDED of libunity: libandroid, liblog, libz, libEGL, libm, libdl, libc.
 - JNI natives found by `RegisterNatives` in libunity include `initJni`, `nativeRender`, `nativeRecreateGfxState`, `nativeSendSurfaceChangedEvent`, `nativeResume`, `nativeFocusChanged`, `nativePause`, `nativeDone`, `nativeApplicationUnload`, and the input and audio natives (full list from `extract_android_evidence.py`).
 - JNI classes and members Unity looks up (served by the layer): `UnityPlayer`, `ClassLoader`, `Locale`, `Context` methods (files, package, display metrics, `getProperty` for audio output rate and buffer, `SDK_INT`, `RELEASE`).
 - Unity's own calls such as `sysconf(0x28)`, `clock_gettime` with ids 1 and 7, `mmap` with flags 0x22, `futex` (syscall 98), `sched_getaffinity` (syscall 123) and `prctl(PR_SET_NAME)` are handled as described in `switch/source/android/android_libc_*.c`.
@@ -29,8 +29,8 @@ The loader owns the sequence; the layer supplies the parts it calls.
 1. Loader calls `iamfish_android_init()`: JNI tables are built (the VM and env are valid from here on), TZ is set to `<-03>3`, the time service starts. Returns 0.
 2. Loader loads `libunity.so` from `IAMFISH_DATA_ROOT/lib/`, then `libil2cpp.so`, and calls each `JNI_OnLoad(iamfish_jni_vm(), NULL)`. Its `RegisterNatives` calls fill the native table (`android_jni_register`). `JNI_OnLoad` must return 0x10006 (or a value below 0x10007).
 3. Game module starts (`iamfish_game_init`).
-4. Someone must call `android_boot_init_player()` once the natives are registered. It calls `UnityPlayer.initJni(activity)`. It is not called by the loader yet (see requests).
-5. Then the render loop: `nativeRecreateGfxState(surface)`, `nativeSendSurfaceChangedEvent`, `nativeResume`, `nativeFocusChanged(true)`, then `nativeRender()` per frame. Exit: `nativePause`, `nativeDone`, `nativeApplicationUnload`.
+4. `main.c` calls `iamfish_android_start_player()`: `initJni`, `nativeRecreateGfxState`, `nativeSendSurfaceChangedEvent`, `nativeResume`, `nativeFocusChanged(true)`.
+5. `main.c` calls `iamfish_android_render_frame()` until it returns 0, then `iamfish_android_stop_player()`.
 
 Change from the earlier evidence: `libmain.so` is not loaded. Its job (`NativeLoader.load`, which dlopens libunity and libil2cpp and calls JNI_OnLoad) is done by the loader in step 2. The `NativeLoader` natives are therefore not needed.
 
@@ -74,7 +74,6 @@ Assumed, not verified on a device:
 - The StreamingAssets read path uses Java `AssetManager` (`getAssets`), which is served only as an object; `open` and `list` are not served. Game files must be on the SD card under the mapped folders.
 
 ## Requests for other modules
-- Contract (`switch/include/iamfish_exports.h`): add a function, for example `int iamfish_android_start_player(void)`, that the game module or loader calls after `libunity` is loaded to run `UnityPlayer.initJni`. Without it nothing calls `initJni`.
 - Loader: call `iamfish_thread_attach` on the main thread (already documented in `thread_block.h`).
 - Game module: provide `iamfish_native_window()` and the EGL names.
 
