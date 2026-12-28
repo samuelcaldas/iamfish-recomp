@@ -28,7 +28,7 @@ CXXFLAGS  := $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS   := -g $(ARCH)
 LDFLAGS   := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH)
 LD        := $(CC)
-LIBS      := -lEGL -lglapi -lGLESv2 -ldrm_nouveau -lz -lnx
+LIBS      := -lEGL -lglapi -lGLESv2 -ldrm_nouveau -lz -lnx -lm
 LIBDIRS   := $(PORTLIBS) $(LIBNX)
 LIBPATHS  := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
