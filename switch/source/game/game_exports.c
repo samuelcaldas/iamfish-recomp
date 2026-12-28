@@ -1,0 +1,50 @@
+/*
+ * Export table of the game module: the EGL names libunity imports (each one either a wrapper or the
+ * switch-mesa function itself) and the C ABI for pad and saves. The loader searches this table first.
+ */
+#include <EGL/egl.h>
+#include "game_bridge.h"
+#include "game_egl_wrap.h"
+#include "iamfish_exports.h"
+
+#define EXPORT(name) { #name, (const void *)(name) }
+
+static const IamFishExport GAME_EXPORTS[] = {
+    EXPORT(eglGetDisplay),
+    EXPORT(eglInitialize),
+    EXPORT(eglTerminate),
+    EXPORT(eglGetError),
+    EXPORT(eglQueryString),
+    EXPORT(eglGetConfigAttrib),
+    EXPORT(eglGetConfigs),
+    EXPORT(eglBindAPI),
+    EXPORT(eglQueryAPI),
+    EXPORT(eglCreateContext),
+    EXPORT(eglDestroyContext),
+    EXPORT(eglCreateWindowSurface),
+    EXPORT(eglSurfaceAttrib),
+    EXPORT(eglSwapInterval),
+    EXPORT(eglGetCurrentContext),
+    { "eglGetProcAddress", (const void *)iamfish_egl_get_proc_address },
+    EXPORT(eglWaitClient),
+    EXPORT(eglWaitGL),
+    EXPORT(eglWaitNative),
+    EXPORT(eglReleaseThread),
+    { "eglChooseConfig", (const void *)iamfish_egl_choose_config },
+    { "eglCreatePbufferSurface", (const void *)iamfish_egl_create_pbuffer_surface },
+    { "eglDestroySurface", (const void *)iamfish_egl_destroy_surface },
+    { "eglMakeCurrent", (const void *)iamfish_egl_make_current },
+    { "eglQuerySurface", (const void *)iamfish_egl_query_surface },
+    { "eglGetCurrentSurface", (const void *)iamfish_egl_get_current_surface },
+    { "eglSwapBuffers", (const void *)iamfish_egl_swap_buffers },
+    { "iamfish_pad_read", (const void *)iamfish_pad_read },
+    { "iamfish_pad_rumble", (const void *)iamfish_pad_rumble },
+    { "iamfish_save_read", (const void *)iamfish_save_read },
+    { "iamfish_save_write", (const void *)iamfish_save_write },
+    { "iamfish_save_exists", (const void *)iamfish_save_exists },
+};
+
+IamFishExportTable iamfish_game_exports(void) {
+    IamFishExportTable table = { GAME_EXPORTS, sizeof(GAME_EXPORTS) / sizeof(GAME_EXPORTS[0]) };
+    return table;
+}
