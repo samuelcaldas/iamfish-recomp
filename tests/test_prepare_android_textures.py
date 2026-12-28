@@ -72,10 +72,16 @@ class MetaPatch(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy.patch_android('TextureImporter:\n  serializedVersion: 10\n', 2048, 50)
 
-    def test_alpha_textures_use_rgba_astc_variant(self):
-        self.assertEqual(policy.format_for('color', True), 56)
+    def test_alpha_does_not_change_the_astc_value(self):
+        self.assertEqual(policy.format_for('color', True), policy.format_for('color', False))
+        self.assertEqual(policy.format_for('color', True), 50)
         self.assertEqual(policy.format_for('normal', False), 48)
-        self.assertIsNone(policy.format_for('hdr_cube', False))
+
+    def test_hdr_cubes_are_planned_as_rgba_half(self):
+        self.assertEqual(policy.format_for('hdr_cube', False), 17)
+
+    def test_cubes_are_not_capped_below_their_size(self):
+        self.assertGreaterEqual(policy.POLICY['hdr_cube']['max_size'], 768)
 
 
 class Budget(unittest.TestCase):
@@ -113,6 +119,39 @@ class Budget(unittest.TestCase):
         self.assertEqual(cls['scenes'], 2)
         self.assertEqual(cls['union_textures'], 2)
         self.assertEqual(cls['peak_scene'], 'Scenes/Game/Levels/A/x.unity')
+
+
+class Roles(unittest.TestCase):
+    def test_layer_base_colour_is_color_and_layer_mask_is_data(self):
+        self.assertEqual(inventory.slot_roles_from_text('- _lyr00BaseColour:\n  m_Texture: {fileID: 2800000, guid: ' + 'a' * 32 + ', type: 3}\n')['a' * 32], 'color')
+        self.assertEqual(inventory.slot_roles_from_text('- _lyr00TintMask:\n  m_Texture: {fileID: 2800000, guid: ' + 'b' * 32 + ', type: 3}\n')['b' * 32], 'data')
+
+    def test_shader_graph_slot_without_underscore_is_read(self):
+        found = inventory.slot_roles_from_text('- Texture2D_de65cdccc62040f28bf1363eefaf12cd:\n  m_Texture: {fileID: 2800000, guid: ' + 'c' * 32 + ', type: 3}\n')
+        self.assertEqual(found['c' * 32], 'color')
+
+    def test_normal_map_type_in_importer_wins_over_color_slot(self):
+        self.assertEqual(inventory.role_of('1', 'color'), 'normal')
+        self.assertEqual(inventory.role_of('0', 'data'), 'data')
+        self.assertEqual(inventory.role_of(None, None), 'color')
+
+    def test_native_kind_from_suffix(self):
+        self.assertEqual(inventory.native_kind('Lightmap-0_comp_light.texture2D'), 'light')
+        self.assertEqual(inventory.native_kind('Lightmap-0_comp_dir.texture2D'), 'dir')
+        self.assertEqual(inventory.native_kind('Lightmap-0_comp_shadowmask.texture2D'), 'shadowmask')
+        self.assertEqual(inventory.native_kind('Other.texture2D'), 'other')
+
+
+class ScenePeaks(unittest.TestCase):
+    def test_natives_join_by_scene_folder(self):
+        items = [{'asset': 'T/a.png', 'role': 'color', 'width': 512, 'height': 512, 'alpha': False, 'mipmaps': False}]
+        result = budget.budget(items, {'T/a.png': {'affected_scenes': ['Scenes/Game/Levels/F/Fly_Master.unity']}})
+        natives = [{'asset': 'Scenes/Game/Levels/F/Fly_Master/Lightmap-0_comp_light.texture2D', 'width': 256,
+                    'height': 256, 'format': 17, 'mips': 1, 'kind': 'light'}]
+        row = budget.scene_peaks(result, natives)[0]
+        self.assertEqual(row['scene'], 'Scenes/Game/Levels/F/Fly_Master.unity')
+        self.assertEqual(row['natives_planned'], 256 * 256 * 4)
+        self.assertEqual(row['planned'], row['importer_planned'] + row['natives_planned'])
 
 
 class Inventory(unittest.TestCase):

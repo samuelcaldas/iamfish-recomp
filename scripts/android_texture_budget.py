@@ -48,15 +48,17 @@ def scene_class(scene_path):
     return '/'.join(parts[:3]) if len(parts) > 3 else '/'.join(parts[:-1]) or 'root'
 
 
-NATIVE_PLANNED_BPT = {'lightmap': BYTES_PER_TEXEL['RGB9e5'], 'other': POLICY['color']['bytes_per_texel']}
+# Lightmaps by kind: HDR light maps to RGB9E5; directional and shadowmask data to ASTC 4x4 (quality); other to ASTC 6x6.
+NATIVE_PLANNED_BPT = {'light': BYTES_PER_TEXEL['RGB9e5'], 'dir': BYTES_PER_TEXEL['ASTC_4x4'],
+                      'shadowmask': BYTES_PER_TEXEL['ASTC_4x4'], 'other': BYTES_PER_TEXEL['ASTC_6x6']}
 
 
 def native_planned_bytes(item):
-    """Planned bytes of a native texture: lightmaps to RGB9E5 (4 B/px), others to ASTC 6x6 (0.44 B/px)."""
+    """Planned bytes of a native texture by its lightmap kind."""
     if item['width'] is None or item['height'] is None:
         return 0
-    kind = 'lightmap' if item['lightmap'] else 'other'
-    return bytes_for(item['width'], item['height'], bool(item['mips'] and item['mips'] > 1), NATIVE_PLANNED_BPT[kind])
+    return bytes_for(item['width'], item['height'], bool(item['mips'] and item['mips'] > 1),
+                     NATIVE_PLANNED_BPT[item['kind']])
 
 
 def native_budget(natives):
@@ -112,3 +114,27 @@ def budget(items, reachability):
             'unscoped': {'textures': len(unscoped), 'baseline': sum(baseline_bytes(item) for item in unscoped),
                          'planned': sum(planned_bytes(item) for item in unscoped),
                          'note': 'no serialized scene reaches these; Resources or code loads are unverified'}}
+
+
+def scene_peaks(result, natives):
+    """Per scene: importer textures plus the native lightmaps stored in the scene's folder.
+
+    Natives are joined by folder (the scene file name without its extension), so this is a
+    per-scene estimate, not a traced reference count.
+    """
+    native_by_folder = {}
+    for item in natives:
+        folder = '/'.join(item['asset'].split('/')[:5])
+        totals = native_by_folder.setdefault(folder, {'baseline': 0, 'planned': 0})
+        totals['baseline'] += native_bytes(item)
+        totals['planned'] += native_planned_bytes(item)
+    peaks = []
+    for scene, totals in result['per_scene'].items():
+        folder = '/'.join(scene.rsplit('.', 1)[0].split('/')[:5])
+        natives_here = native_by_folder.get(folder, {'baseline': 0, 'planned': 0})
+        peaks.append({'scene': scene, 'textures': totals['textures'],
+                      'importer_planned': totals['planned'], 'importer_baseline': totals['baseline'],
+                      'natives_planned': natives_here['planned'], 'natives_baseline': natives_here['baseline'],
+                      'planned': totals['planned'] + natives_here['planned'],
+                      'baseline': totals['baseline'] + natives_here['baseline']})
+    return sorted(peaks, key=lambda row: -row['planned'])

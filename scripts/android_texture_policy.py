@@ -7,26 +7,22 @@ Imported by scripts/prepare_android_textures.py. Writes nothing.
 import re
 
 ASTC_4X4, ASTC_6X6 = 48, 50
+RGBA_HALF = 17  # uncompressed HDR, sampleable and filterable in OpenGL ES 3.0 core  # ASTC_NxN; Unity 2020.3 deprecates the RGB_/RGBA_ aliases of these values
 ASTC_BLOCK_BYTES = {4: 16 / 16, 6: 16 / 36}  # bytes per texel for the LDR ASTC block sizes used here
 # role -> importer format (None: undecided, leave the value alone), largest side, Android block sizes.
 POLICY = {
     'color': {'format': ASTC_6X6, 'max_size': 2048, 'bytes_per_texel': ASTC_BLOCK_BYTES[6]},
     'normal': {'format': ASTC_4X4, 'max_size': 2048, 'bytes_per_texel': ASTC_BLOCK_BYTES[4]},
     'data': {'format': ASTC_6X6, 'max_size': 1024, 'bytes_per_texel': ASTC_BLOCK_BYTES[6]},
-    'hdr_cube': {'format': None, 'max_size': 256, 'bytes_per_texel': None},
+    'hdr_cube': {'format': RGBA_HALF, 'max_size': 8192, 'bytes_per_texel': 8.0},
 }
 SECTION_END = re.compile(r'(?m)^  [^\s-]')
 
 
-RGBA_FORMAT_OFFSET = 6  # ASTC RGBA values sit six above the RGB value of the same block size (48->54, 50->56)
-
-
 def format_for(role, alpha):
-    """Importer format for a role; textures with alpha use the RGBA variant of the same block size."""
-    base = POLICY[role]['format']
-    if base is None or not alpha:
-        return base
-    return base + RGBA_FORMAT_OFFSET
+    """Importer format for a role. ASTC_NxN covers alpha too, so alpha does not change the value."""
+    del alpha  # kept in the signature: callers pass it, and the value does not depend on it
+    return POLICY[role]['format']
 
 
 def android_block(max_size, format_value):

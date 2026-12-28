@@ -8,12 +8,14 @@ import re
 import struct
 from pathlib import Path
 
-MATERIAL_SLOT = re.compile(r'- (_\w+):\n\s+m_Texture:\s*\{[^}]*guid:\s*([0-9a-fA-F]{32})')
+MATERIAL_SLOT = re.compile(r'- ([A-Za-z_]\w*):\n\s+m_Texture:\s*\{[^}]*guid:\s*([0-9a-fA-F]{32})')
+TEXTURE_TYPE = re.compile(r'(?m)^  textureType: (\d+)$')
+NORMAL_MAP_TYPE = '1'
 SHAPE = re.compile(r'(?m)^  textureShape: (\d+)$')
 MIPMAPS = re.compile(r'(?m)^    enableMipMap: (\d)$')
 META_GUID = re.compile(r'(?m)^guid:\s*([0-9a-fA-F]{32})\s*$')
 DATA_SLOT = re.compile(r'mask|mgoe|metal|occlu|tint|control|splat|smooth|gloss|rough|height|util|agt|noise|'
-                       r'opacity|alpha|cutoff|dissolve|gradient|lut|lerp|drive|wind|vbmm|grime|flow|lyr\d+\w*', re.I)
+                       r'opacity|alpha|cutoff|dissolve|gradient|lut|lerp|drive|wind|vbmm|grime|flow', re.I)
 NORMAL_SLOT = re.compile(r'normal|bump', re.I)
 # Bytes per texel as the GPU stores them. Unity expands a format the device lacks to a decoded one, so
 # BC6H becomes RGBA half and the BC7/DXT family becomes RGBA8 on Android (assumption, see the plan doc).
@@ -59,21 +61,37 @@ def list_files(root, suffix):
     return sorted(found)
 
 
-def material_roles(assets):
-    """Role per texture GUID from the material slot names that use it: normal, data or color."""
+def _role_from_slot_names(names):
+    """Role of one texture from every material slot name that uses it."""
+    if any(NORMAL_SLOT.search(name) for name in names):
+        return 'normal'
+    if any(DATA_SLOT.search(name) for name in names):
+        return 'data'
+    return 'color'
+
+
+def slot_roles_from_text(text):
+    """Role per texture GUID for one material's YAML text."""
+    slots = {}
+    for name, guid in MATERIAL_SLOT.findall(text):
+        slots.setdefault(guid.lower(), set()).add(name)
+    return {guid: _role_from_slot_names(names) for guid, names in slots.items()}
+
+
+def slot_roles(assets):
+    """Role per texture GUID across every material under assets."""
     slots = {}
     for path in list_files(assets, '.mat'):
         for name, guid in MATERIAL_SLOT.findall(path.read_text(encoding='utf-8', errors='ignore')):
             slots.setdefault(guid.lower(), set()).add(name)
-    roles = {}
-    for guid, names in slots.items():
-        if any(NORMAL_SLOT.search(name) for name in names):
-            roles[guid] = 'normal'
-        elif any(DATA_SLOT.search(name) for name in names):
-            roles[guid] = 'data'
-        else:
-            roles[guid] = 'color'
-    return roles
+    return {guid: _role_from_slot_names(names) for guid, names in slots.items()}
+
+
+def role_of(texture_type, slot_role):
+    """Normal when the importer says normal map or a slot says so; data from slots; otherwise color."""
+    if texture_type == NORMAL_MAP_TYPE or slot_role == 'normal':
+        return 'normal'
+    return slot_role or 'color'
 
 
 def importer_textures(assets, roles):
@@ -90,7 +108,9 @@ def importer_textures(assets, roles):
         width, height, alpha = image_size(image)
         shape = SHAPE.search(text)
         cube = shape is not None and shape[1] == '2'
-        role = 'hdr_cube' if cube and image.suffix == '.exr' else roles.get(guid[1].lower(), 'color')
+        texture_type = TEXTURE_TYPE.search(text)
+        role = 'hdr_cube' if cube and image.suffix == '.exr' else role_of(
+            texture_type[1] if texture_type else None, roles.get(guid[1].lower()))
         mip = MIPMAPS.search(text)
         items.append({'asset': image.relative_to(assets).as_posix(), 'meta': meta.relative_to(assets).as_posix(),
                       'guid': guid[1].lower(), 'role': role, 'width': width, 'height': height, 'alpha': alpha,
@@ -98,14 +118,21 @@ def importer_textures(assets, roles):
     return items
 
 
+def native_kind(name):
+    """Lightmap kind from the AssetRipper file name suffix: light (HDR), dir, shadowmask or other."""
+    for kind in ('light', 'dir', 'shadowmask'):
+        if name.endswith(f'_comp_{kind}.texture2D'):
+            return kind
+    return 'other'
+
+
 def native_textures(assets):
-    """Native .texture2D files (AssetRipper output with no importer): size, format and role."""
+    """Native .texture2D files (AssetRipper output with no importer): size, format and kind."""
     items = []
     for path in list_files(assets, '.texture2D'):
         width, height, format_value, mips = native_size(path)
         items.append({'asset': path.relative_to(assets).as_posix(), 'width': width, 'height': height,
-                      'format': format_value, 'mips': mips,
-                      'lightmap': path.name.endswith('_comp_light.texture2D')})
+                      'format': format_value, 'mips': mips, 'kind': native_kind(path.name)})
     return items
 
 

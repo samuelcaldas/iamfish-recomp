@@ -13,8 +13,8 @@ BOUND_TEXTURE = re.compile(r'm_Texture:\s*\{[^}]*guid:\s*([0-9a-fA-F]{32})')
 META_GUID = re.compile(r'(?m)^guid:\s*([0-9a-fA-F]{32})\s*$')
 ZERO_GUID = '0' * 32
 FLOAT_PROPERTY = re.compile(r'(?m)^\s*- (_\w+): ([-+\d.eE]+)\s*$')
-VALID_KEYWORDS = re.compile(r'm_ValidKeywords:((?:\n\s+- [^\n]+)*)')
-FLAG_NAME = re.compile(r'^_?(?:ENABLE|Enable|enable)', re.I)
+SHADER_KEYWORDS = re.compile(r'(?m)^  m_ShaderKeywords: (.*)$')
+LAYER_FLAG = re.compile(r'^_ENAB\w*LYR0\d$')  # the layer enables IamFishLayered declares (floats)
 URP_INCLUDE = re.compile(r'#include\s+"Packages/com\.unity\.render-pipelines\.universal/([^"]+)"')
 URP_BUILTIN_SHADERS = {'UrpLit': 'Shaders/Lit.shader', 'UrpTerrainLit': 'Shaders/Terrain/TerrainLit.shader'}
 # (rule, pattern, severity, guard that clears the finding, file filter, detail)
@@ -58,15 +58,17 @@ def material_counts(assets, families, project_names):
         guid = shader[1].lower() if shader else ZERO_GUID
         key = families.get(guid) or (f'project:{project_names[guid]}' if guid in project_names else f'unknown:{guid}')
         entry = counts.setdefault(key, {'materials': 0, 'max_bound_textures': 0, 'example': path.relative_to(assets).as_posix(),
-                                        'flags': {}, 'keywords': {}})
+                                        'layer_sets': {}, 'keywords': {}})
         bound = sum(1 for match in BOUND_TEXTURE.findall(text) if match != ZERO_GUID)
         entry['materials'] += 1
         entry['max_bound_textures'] = max(entry['max_bound_textures'], bound)
-        for name, value in FLOAT_PROPERTY.findall(text):
-            if FLAG_NAME.search(name) and float(value) != 0:
-                entry['flags'][name] = entry['flags'].get(name, 0) + 1
-        for block in VALID_KEYWORDS.findall(text):
-            for keyword in re.findall(r'- (\S+)', block):
+        enabled = sorted(name[-2:] for name, value in FLOAT_PROPERTY.findall(text)
+                         if LAYER_FLAG.search(name) and float(value) != 0)
+        if enabled:
+            label = '+'.join(enabled)
+            entry['layer_sets'][label] = entry['layer_sets'].get(label, 0) + 1
+        for line in SHADER_KEYWORDS.findall(text):
+            for keyword in line.split():
                 entry['keywords'][keyword] = entry['keywords'].get(keyword, 0) + 1
     return counts
 

@@ -72,6 +72,7 @@ def get_reachability(assets, items, refresh):
 def build_report(assets, items, natives, changes, skipped, reachability):
     """The JSON report: counts, budget per scene class and native totals (no per-file text)."""
     counts = Counter(item['role'] for item in items)
+    result = budget_model.budget(items, reachability)
     return {
         'assets': str(assets),
         'summary': {
@@ -81,10 +82,12 @@ def build_report(assets, items, natives, changes, skipped, reachability):
             'metas_needing_change': len(changes),
             'skipped': len(skipped),
             'native_texture2d': len(natives),
-            'native_lightmaps': sum(1 for item in natives if item['lightmap']),
+            'native_lightmaps': sum(1 for item in natives if item['kind'] != 'other'),
+            'native_kinds': dict(Counter(item['kind'] for item in natives)),
             'native_formats': {str(key): value for key, value in sorted(Counter(item['format'] for item in natives).items(), key=str)},
         },
-        'budget': budget_model.budget(items, reachability),
+        'budget': result,
+        'scene_peaks': budget_model.scene_peaks(result, natives)[:10],
         'native_budget': budget_model.native_budget(natives),
         'skipped': skipped,
         'changes': [{key: value for key, value in change.items() if key != 'new_text'} for change in changes],
@@ -119,7 +122,7 @@ def main(argv=None):
     if not assets.is_dir():
         print(f'Assets folder not found: {assets}', file=sys.stderr)
         return EXIT_BAD_INPUT
-    roles = inventory.material_roles(assets)
+    roles = inventory.slot_roles(assets)
     items = inventory.importer_textures(assets, roles)
     natives = inventory.native_textures(assets)
     changes, skipped = plan_meta_changes(assets, items)
