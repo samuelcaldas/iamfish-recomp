@@ -43,3 +43,4 @@ tmp/
 
 # Git worktrees (per-agent checkouts)
 .worktrees/
+outputs/
