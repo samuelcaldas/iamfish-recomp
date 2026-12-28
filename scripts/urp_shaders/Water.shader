@@ -8,7 +8,7 @@ Shader "IAmFish/Water"
         Vector1_526A3662 ("Smoothness", Float) = 0.9
         Vector1_CD982C23 ("Foam tile size", Float) = 1
         Vector1_07bb40772da74223ad0bcf9f27eea361 ("Foam speed", Float) = 0
-        Color_866AC131 ("Foam color", Vector) = (1,1,1,1)
+        [HDR] Color_866AC131 ("Foam color", Color) = (1,1,1,1)
         [NoScaleOffset] Texture2D_898B780F ("Foam mask", 2D) = "black" {}
         [NoScaleOffset] Texture2D_f9438c40f3654999aaa1eb29c30a9199 ("Foam noise", 2D) = "white" {}
     }
@@ -68,10 +68,10 @@ Shader "IAmFish/Water"
                         float4 clipPos = ComputeScreenPos(TransformWorldToHClip(rayPoint));
                         float2 rayUV = clipPos.xy / max(0.001, clipPos.w);
                         if (clipPos.w <= 0 || any(rayUV < 0) || any(rayUV > 1)) break;
-                        float delta = -TransformWorldToView(rayPoint).z - LinearEyeDepth(SampleSceneDepth(rayUV), _ZBufferParams);
+                        float delta = -TransformWorldToView(rayPoint).z - LinearEyeDepth(SAMPLE_TEXTURE2D_X_LOD(_CameraDepthTexture, sampler_CameraDepthTexture, rayUV, 0).r, _ZBufferParams);
                         if (delta >= 0 && delta <= _IamFishScreen.z) {
                             float border = min(min(rayUV.x, rayUV.y), min(1-rayUV.x, 1-rayUV.y));
-                            reflected = lerp(reflected, SampleSceneColor(rayUV), saturate(border / max(0.001, _IamFishScreen.y)));
+                            reflected = lerp(reflected, SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_CameraOpaqueTexture, rayUV, 0).rgb, saturate(border / max(0.001, _IamFishScreen.y)));
                             break;
                         }
                     }

@@ -38,6 +38,21 @@ class OpaqueShaderTest(unittest.TestCase):
                 for name in re.findall(r'(?m)^\s*(\w+) \("[^"]*", (?:Vector|Color|Float|Range)', properties):
                     self.assertRegex(buffer, rf'\b{name}\b')
 
+    def test_colours_are_declared_as_colours_so_unity_converts_them_to_linear(self):
+        for family in OPAQUE_FAMILIES:
+            properties = shader_source(family).partition('Properties {')[2].partition('SubShader')[0]
+            for hdr, name, kind in re.findall(r'(?m)^\s*(\[HDR\] )?(\w+) \("[^"]*", (Vector|Color)\)', properties):
+                colour = re.search(r'(?i)tint[RGBA]$|colou?r|^Color_', name) is not None
+                with self.subTest(family=family, name=name):
+                    self.assertEqual(kind == 'Color', colour)
+                    self.assertEqual(bool(hdr), name == '_emissiveColour' or name.startswith('Color_'))
+
+    def test_cutout_emission_ignores_an_intensity_its_graphs_do_not_have(self):
+        self.assertNotIn('_emissiveColourIntensity', shader_source('Cutout'))
+
+    def test_texture_lerp_reads_its_plain_rgb_normal_like_the_original(self):
+        self.assertNotIn('UnpackNormal(SAMPLE_TEXTURE2D(_BumpMap', shader_source('TextureLerp'))
+
     def test_uv_offset_follows_the_object_and_not_the_clock(self):
         for family in ('Standard', 'Cutout', 'Layered', 'Dissolve'):
             self.assertNotIn('_Time', shader_source(family))
@@ -52,12 +67,29 @@ class OpaqueShaderTest(unittest.TestCase):
 
     def test_source_graphs_select_the_family(self):
         for graph, family in (('Shader Graphs_SSS_simple', 'Skin'), ('Shader Graphs_pbr_standard_opacity', 'Cutout'),
-                              ('Shader Graphs_Foliage_wind', 'Foliage'), ('HDRP_TerrainLit', 'Terrain')):
+                              ('Shader Graphs_Foliage_wind', 'Foliage'), ('HDRP_TerrainLit', 'Terrain'),
+                              ('IamFish_Lighting_unlit-billboard', 'Billboard')):
             guid = 'a' * 32
             reference = {'guid_paths': {guid: f'Shader/{graph}.shader.meta'}}
             source = f'  m_Shader: {{fileID: 4800000, guid: {guid}, type: 3}}\n'
             expected = '69c1f799e772cb6438f56c23efccb782' if family == 'Terrain' else SHADERS[family]
             self.assertEqual(shader_for('Material/x.mat', source, reference), expected)
+
+
+class UnlitExposureTest(unittest.TestCase):
+    FEATURE = Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishHeightFogFeature.cs'
+
+    def test_globals_are_set_before_the_vulkan_only_exit(self):
+        source = self.FEATURE.read_text()
+        self.assertLess(source.index('renderer.EnqueuePass(lighting);'), source.index('GraphicsDeviceType.Vulkan ||'))
+        self.assertIn('"_IamFishUnlitScale"', source)
+
+    def test_billboard_cancels_post_exposure_and_keeps_every_authored_fade(self):
+        source = shader_source('Billboard')
+        self.assertIn('_IamFishUnlitScale', source)
+        for keyword in ('DEPTHFADE_ON', 'DISTFADE_ON', 'DISTSCALE_ON'):
+            self.assertIn(f'#pragma shader_feature_local {keyword}', source)
+        self.assertIn('"DisableBatching"="True"', source)
 
 
 if __name__ == '__main__':

@@ -34,11 +34,12 @@ namespace IamFish.Rendering
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data)
         {
-            if (material == null || data.cameraData.camera.orthographic ||
-                SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan ||
-                data.cameraData.camera.stereoEnabled || data.cameraData.renderType != CameraRenderType.Base)
-                return;
+            if (data.cameraData.renderType != CameraRenderType.Base) return;
+            // Shaders read these globals on every graphics API. Only the full-screen pass below is Vulkan-only.
             if (!disableLighting) renderer.EnqueuePass(lighting);
+            if (material == null || data.cameraData.camera.orthographic ||
+                SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan || data.cameraData.camera.stereoEnabled)
+                return;
             if (IsEnvironmentPassDisabledForDiagnostics()) return;
             int debugMode = GetEnvironmentDebugMode();
             bool debugFinalTarget = debugMode > 0 && debugMode < 3 && data.cameraData.resolveFinalTarget;
@@ -109,9 +110,13 @@ namespace IamFish.Rendering
                 var shadow = stack.GetComponent<IamFishShadow>();
                 var reflection = stack.GetComponent<IamFishReflection>();
                 var refraction = stack.GetComponent<IamFishRefraction>();
+                var grading = stack.GetComponent<ColorAdjustments>();
+                bool exposed = data.cameraData.postProcessEnabled && grading.active;
                 var cmd = CommandBufferPool.Get("IAmFish lighting");
                 try
                 {
+                    // Unlit HDRP colours ignored exposure, so their shaders undo it (ADR 0004).
+                    cmd.SetGlobalFloat("_IamFishUnlitScale", exposed ? Mathf.Pow(2f, -grading.postExposure.value) : 1f);
                     cmd.SetGlobalVector("_IamFishIndirect", new Vector4(indirect.indirectDiffuseLightingMultiplier.value,
                         indirect.reflectionLightingMultiplier.value * indirect.reflectionProbeIntensityMultiplier.value,
                         shadow.maxShadowDistance.value, 1));

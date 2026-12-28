@@ -38,7 +38,7 @@ Shader "IAmFish/FAMILY"
             half3 normal : TEXCOORD2;
         };
         struct SurfaceValues {
-            half3 albedo, normalTS, emission;
+            half3 albedo, normalTS, emission, transmittance;
             half metallic, smoothness, occlusion;
         };
 
@@ -150,8 +150,10 @@ Shader "IAmFish/FAMILY"
                     data.shadowCoord = float4(0,0,2,1);
                 data.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.pos);
                 data.shadowMask = SAMPLE_SHADOWMASK(i.lightmapUV);
-                return UniversalFragmentPBR(data, surface.albedo, surface.metallic, half3(0,0,0),
+                half4 lit = UniversalFragmentPBR(data, surface.albedo, surface.metallic, half3(0,0,0),
                     surface.smoothness, surface.occlusion, surface.emission, 1);
+                // TRANSMISSION
+                return lit;
             }
             ENDHLSL
         }

@@ -30,6 +30,7 @@ from urp_exposure import (
 from urp_pickers import bind_pickers
 from urp_camera_identity import source_masks
 import urp_environment
+from urp_vegetation import MULTI_PIVOT, migrate_packages, transmittance
 from urp_tmp import migrate_dynamic_fonts
 from urp_texture_bindings import (
     CUSTOM_TEXTURE_TARGETS, PREMULTIPLIED_SOURCE_SHADERS,
@@ -711,6 +712,8 @@ def migrate_material(path, assets, reference, changes):
             _ensure_keyword(lines, "_EMISSION", True)
     if clean_material and lit:
         convert_emission(clean_material, lines)
+    if clean_material and target_shader_guid == SHADERS["Vegetation"]:
+        convert_vegetation(clean_material, lines, source_shader_path)
     _ensure_keyword(lines, "_SURFACE_TYPE_TRANSPARENT", surface in ("1", "1.0"))
     _ensure_keyword(lines, "_ALPHATEST_ON", alpha_clip in ("1", "1.0"))
     _ensure_keyword(lines, "_NORMALMAP", bool(bump_map and _block_has_texture(lines, bump_map)))
@@ -754,6 +757,26 @@ def _set_float(lines: list[str], name: str, value: str) -> None:
     style = next((block[2] for block in props.values()), "list")
     prefix = " " * (indent if style == "list" else indent + 2)
     lines.insert(start, f"{prefix}{'- ' if style == 'list' else ''}{name}: {value}")
+
+
+def _set_color(lines: list[str], name: str, rgb: tuple[float, float, float]) -> None:
+    value = "{r: %.6g, g: %.6g, b: %.6g, a: 0}" % rgb
+    props = _properties(lines, "m_Colors")
+    if name in props:
+        start = props[name][0]
+        lines[start] = lines[start].partition(":")[0] + ": " + value
+        return
+    start, _, indent = _section_ranges(lines)["m_Colors"]
+    style = next((block[2] for block in props.values()), "list")
+    prefix = " " * indent + "- " if style == "list" else " " * (indent + 2)
+    lines.insert(start, f"{prefix}{name}: {value}")
+
+
+def convert_vegetation(source: str, lines: list[str], source_shader_path: str | None) -> None:
+    original = source.splitlines()
+    scalar = lambda name: float(_property_scalar(original, "m_Floats", name) or 0)
+    _set_color(lines, "_Transmittance", transmittance(scalar("_DiffusionProfileHash"), scalar("_Thickness")))
+    _set_float(lines, "_MultiPivot", "1" if MULTI_PIVOT in (source_shader_path or "") else "0")
 
 
 def _remaining_material_issues(paths: list[Path]) -> list[dict[str, Any]]:
@@ -915,6 +938,7 @@ def main() -> int:
     guarded = guard_cs_files(assets_dir, changes)
     cameras = migrate_cameras(assets_dir, reference, changes)
     migrate_light_clips(assets_dir, changes)
+    migrate_packages(assets_dir, changes)
     transitions(assets_dir, changes)
     bind_pickers(assets_dir, changes)
     migrate_dynamic_fonts(assets_dir, changes)

@@ -31,7 +31,7 @@ The original D3D11 programs are recoverable for 266 of 269 shaders, covering 2,9
 | Exposure profiles | 63 | R1 | P1 | `postExposure` matches ADR 0004 |
 | Materials on ported families | 827 standard, 136 layered, 25 texture lerp, 34 cutout, 4 dissolve, 55 water | R4, R5 | P2, P3 | formula tests against the original program |
 | `HDRP/Lit` materials | 763 | R4 | P2 | textures bound, 21 now white reviewed |
-| Billboard lights | 789 | R6 | P3 | original falloff formula in place |
+| Billboard lights | 789 | R6 | P3 | on `IAmFish/Billboard`, original fades and falloff |
 | Small unported families | about 320 | R6 | P3 | none samples nothing |
 | Particle renderers | 2,178 | R3, R6 | P3 | materials ported, depth respected |
 | VFX Graph components | 985 | R7 | P5 | no placeholder consumers |
@@ -42,9 +42,9 @@ The original D3D11 programs are recoverable for 266 of 269 shaders, covering 2,9
 | Vehicle water, water maps | 59, 17 | not diagnosed | P5 | scripts run (only an unused import is guarded); compute use and visual result unchecked |
 | Cutscene cameras | 23 | R8 | P5 | focus, exposure and vignette active |
 | Terrains, terrain layers | 19, 18 | not diagnosed | P2 | `HDRP/TerrainLit` replacement checked in 13 files |
-| Vegetation Studio | 6 scenes | not diagnosed | P2 | indirect instancing shaders checked |
+| Vegetation Studio | 6 scenes, 39 plants | R11 | P2 | packages use `Instanced`, 24 materials on `IAmFish/Vegetation` |
 | `StaticWater`, `FishWaterShadowController` | 256, 136 | not diagnosed | P5 | scripts compile; visual result unchecked |
-| Runtime `Shader.Find` | several names | not diagnosed | P2 | every name resolves in a built player |
+| Runtime `Shader.Find` | 3 rendering shaders | R8 | P5 | every name resolves in a built player |
 
 "Not diagnosed" means counted but not traced to a visible defect. The first task of its phase is that diagnosis.
 
@@ -88,6 +88,13 @@ Not visual approval. The dark and unchanged scenes point to R4 (no lightmap in c
 - All 19 terrains used `URP/Lit`, which ignores terrain layers. They now use `Terrain/Lit`.
 - `_tintMask` defaults to white in the originals; the port defaulted to black.
 - The layered shader samples 20 textures plus lighting inputs. That is above the 16 units GLES3 guarantees; check it on Android in P6.
+- Tint colours were declared `Vector` in every ported family. AssetRipper writes `Color` and `Vector` alike, but Unity converts only `Color` to linear, so tints were washed out. Types now come from the original shader objects (`colors` in `generated/original_shaders/coverage.json`).
+- Cutout emission has no intensity control in the original; the port multiplied it by an absent property. `LitDiffuseTextureLerp` reads its normal map without unpacking.
+- **R11, plants not drawn as authored.** All 39 Vegetation Studio entries ask for `InstancedIndirect`, which needs compute culling and a shader that reads the plugin's instance buffer. `URP/Lit` does not read it. Turning the mode off with the plugin's own switches leaves a cell list that grows forever, so `scripts/urp_vegetation.py` changes the mode in the five packages to `Instanced`.
+- Leaves use HDRP thin-object transmission. The Vegetation and Foliage shaders reproduce it with the original diffusion profile values. Five materials name a profile that the game never registered; HDRP then falls back to its green profile, and so does the port.
+- `unlit-billboard` writes display-referred colour. Its shader cancels the camera's post exposure through `_IamFishUnlitScale`, set on every graphics API.
+- Distant tree billboards of Vegetation Studio (`GroupBillboards`) only have built-in pipeline passes, which HDRP does not draw. They were already invisible in the original game, so they are not ported.
+- `Shader.Find` in game code: only `LiquidCompositing`, `BlurPasses` and `SeeThroughStencil` matter for rendering; they belong to the custom passes of P5. `WaterForcesService` builds an unused `HDRP/Lit` material.
 
 ## Player log
 

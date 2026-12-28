@@ -148,7 +148,9 @@ SHADERS = {'Standard': '9849da350bd44eb39477174c5328dca4',
            'ParticleClip': '9849da350bd44eb39477174c5328dca8',
            'TextureLerp': '9849da350bd44eb39477174c5328dca9',
            'Cutout': '9849da350bd44eb39477174c5328dcaa',
-           'Skin': '9849da350bd44eb39477174c5328dcab'}
+           'Skin': '9849da350bd44eb39477174c5328dcab',
+           'Billboard': '9849da350bd44eb39477174c5328dcac',
+           'Vegetation': '9849da350bd44eb39477174c5328dcad'}
 SOURCE = Path(__file__).parent / 'urp_shaders'
 
 
@@ -194,6 +196,10 @@ def shader_for(relative, source, reference):
         return SHADERS['Standard']
     if match and reference['guid_paths'].get(match[1]) == 'Shader/Shader Graphs_WaterGraph.shader.meta':
         return SHADERS['Water']
+    if source_path.endswith('unlit-billboard.shader.meta'):
+        return SHADERS['Billboard']
+    if 'Instanced Indirect_Lit Translucent' in source_path:
+        return SHADERS['Vegetation']
     if 'SSS_simple' in source_path:
         return SHADERS['Skin']
     if source_path == 'Shader/HDRP_TerrainLit.shader.meta':

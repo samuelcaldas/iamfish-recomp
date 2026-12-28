@@ -24,7 +24,9 @@ This document describes automated conversion and remaining visual work; it is **
 | `_SurfaceType`, `_AlphaCutoffEnable`, `_AlphaCutoff`, `_CullMode`, `_DoubleSidedEnable` | `_Surface`, `_AlphaClip`, `_Cutoff`, `_Cull` | Surface, clipping threshold, and double-sided/culling fields are converted; alpha behavior still needs foliage validation. |
 | Vertex-blend and multi-layer materials (136) | `IAmFish/Layered` | Ported from the original program: per-layer tint weights, second UV set for tint masks, height blend with contrast, feather and flood, grime noise. Awaiting visual review. |
 | `pbr_standard`, `_opacity`, `_alpha`, `Disolve` (865) | `IAmFish/Standard`, `Cutout`, `Dissolve` | Ported from the original programs. The "auto offset" UV shift is per object position, not animated. Awaiting visual review. |
-| `Foliage_wind` (2), `LitDiffuseTextureLerp` (25), `SSS_simple` (28) | `IAmFish/Foliage`, `TextureLerp`, `Skin` | Ported from the original programs, without screen-space subsurface diffusion or foliage transmission, which URP lacks. |
+| `Foliage_wind` (2), `LitDiffuseTextureLerp` (25), `SSS_simple` (28) | `IAmFish/Foliage`, `TextureLerp`, `Skin` | Ported from the original programs, without screen-space subsurface diffusion, which URP lacks. Foliage keeps thin-object transmission. |
+| `Instanced Indirect/Lit Translucent*` (24) | `IAmFish/Vegetation` | Ported with cutoff, LOD shrink pivots and transmission. The Vegetation Studio packages use `Instanced`, not `InstancedIndirect`. |
+| `unlit-billboard` (789) | `IAmFish/Billboard` | Ported with depth, distance and scale fades. The four materials with noise use the plain falloff. |
 | `HDRP/TerrainLit` (3 materials, 19 terrains) | `Universal Render Pipeline/Terrain/Lit` | Rebound. They had been given plain `URP/Lit`, which ignores terrain layers. |
 
 ## 3. Scene & Prefab Components (`.unity`, `.prefab`, `.asset`)

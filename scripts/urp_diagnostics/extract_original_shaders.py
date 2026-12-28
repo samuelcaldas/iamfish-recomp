@@ -28,6 +28,7 @@ DATA = Path(os.environ.get("IAMFISH_ORIGINAL_DATA") or ROOT / "original/I Am Fis
 OUTPUT = ROOT / "generated/original_shaders"
 IDENTIFIER = re.compile(rb"[A-Za-z_][A-Za-z0-9_]{2,}")
 D3D11 = 4
+COLOR, HIDDEN, HDR = 0, 1, 16  # serialized property type and flags; the dummies lose both
 
 
 def first(value):
@@ -114,6 +115,8 @@ def main():
             form = tree["m_ParsedForm"]
             coverage[form["m_Name"]] = {
                 "file": path.name, "d3d11": tree["platforms"] == [D3D11],
+                "colors": {p["m_Name"]: "HDR" if p["m_Flags"] & HDR else "Color" for p in form["m_PropInfo"]["m_Props"]
+                           if p["m_Type"] == COLOR and not p["m_Flags"] & HIDDEN},
                 "passes": [p["m_State"]["m_Name"] for s in form["m_SubShaders"][:1] for p in s["m_Passes"]]}
             if form["m_Name"] in args.shader and form["m_Name"] not in found:
                 found.add(form["m_Name"])

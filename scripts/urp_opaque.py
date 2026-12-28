@@ -10,6 +10,7 @@ from urp_exposure import EXPOSURE
 
 SOURCE = Path(__file__).parent / 'urp_shaders'
 NEUTRAL_UV = '(1,1,0,0)'
+TRANSMITTED = 'lit.rgb += TransmittedLight(data, SAMPLE_VERTEX_SH, surface.transmittance, surface.albedo);'
 WHITE = '(1,1,1,1)'
 ZERO = '(0,0,0,0)'
 
@@ -24,21 +25,39 @@ STANDALONE = 'Texture2D_de65cdccc62040f28bf1363eefaf12cd'
 OPACITY, ALPHA = 'Texture2D_EE867E53', 'Texture2D_B5D032B4'
 EDGE_WIDTH, EDGE_COLOUR = 'Vector1_5539ca0c36964186bbff7332efd87b79', 'Color_a7ac5dc1aa5a4414bce65266f7897e7d'
 
+HDR_COLOURS = ('_emissiveColour', EDGE_COLOUR)
+
+PIVOTS = tuple(f'_LodShrinkPivotOffset{index}' for index in range(3))
+RAW_VECTORS = (*PIVOTS, '_Transmittance')
+
+
+def property_kind(name):
+    """Original property type. Unity converts Color to linear on upload, but never Vector.
+
+    AssetRipper writes both as Vector; the types were read from the original shader objects.
+    """
+    if name in HDR_COLOURS:
+        return '[HDR] ', 'Color'
+    return '', 'Vector' if name.endswith('UVs') or name in RAW_VECTORS else 'Color'
+
 
 def read(name):
     return (SOURCE / f'{name}.hlsl').read_text()
 
 
-def opaque_shader(family, samplers, textures, vectors, floats, surface, functions='', vertex='', clip=''):
+def opaque_shader(family, samplers, textures, vectors, floats, surface, functions='', vertex='', clip='', transmission=False):
     """Expand the template. Every scalar property lands in the shared material buffer."""
     properties = [f'{key} ("{key}", 2D) = "{value}" {{}}' for key, value in textures.items()]
-    properties += [f'{key} ("{key}", Vector) = {value}' for key, value in vectors.items()]
+    for key, value in vectors.items():
+        attribute, kind = property_kind(key)
+        properties.append(f'{attribute}{key} ("{key}", {kind}) = {value}')
     properties += [f'{key} ("{key}", Float) = {value}' for key, value in floats.items()]
     sections = {
         'PROPERTIES': '\n'.join(properties),
         'TEXTURES': '\n'.join([f'TEXTURE2D({key});' for key in textures] + [f'SAMPLER(sampler{key});' for key in samplers]),
         'PARAMETERS': '\n'.join([f'float4 {key};' for key in vectors] + [f'float {key};' for key in floats]),
-        'FUNCTIONS': functions, 'VERTEX': vertex, 'CLIP': clip, 'SURFACE': surface}
+        'FUNCTIONS': functions + (read('transmission') if transmission else ''),
+        'TRANSMISSION': TRANSMITTED if transmission else '', 'VERTEX': vertex, 'CLIP': clip, 'SURFACE': surface}
     shader = (SOURCE / 'Opaque.shader.in').read_text().replace('FAMILY', family, 1)
     for key, text in sections.items():
         shader = shader.replace(f'// {key}\n', text.rstrip('\n') + '\n', 1)
@@ -54,7 +73,12 @@ def standard_shader():
 
 
 def cutout_shader():
-    """pbr_standard_opacity and pbr_standard_alpha: same surface, each with its own mask slot."""
+    """pbr_standard_opacity and pbr_standard_alpha: same surface, each with its own mask slot.
+
+    Their emission has no intensity control: a plain colour is emitted at EV 0.
+    """
+    emission = read('standard_emission').replace('ENERGY', 'packed.a').replace('_emissiveColourIntensity', '0')
+    floats = {key: value for key, value in STANDARD_FLOATS.items() if key != '_emissiveColourIntensity'}
     uv = 'ObjectUV(uv0, _UVs, float2(_enableAutoUVOffsetU, _enableAutoUVOffsetV), _autoUVOffsetSpeed, objectOffset)'
     clip = (f'if (_AlphaClip != 0) {{\n    float2 uv = {uv};\n'
             f'    half opacity = SAMPLE_TEXTURE2D({OPACITY}, sampler{OPACITY}, uv).r;\n'
@@ -62,8 +86,7 @@ def cutout_shader():
             '    clip(min(opacity, alpha) - _alphaClip);\n}')
     return opaque_shader(
         'Cutout', ['_baseColour', OPACITY], {**STANDARD_TEXTURES, OPACITY: 'white', ALPHA: 'white'}, STANDARD_VECTORS,
-        {**STANDARD_FLOATS, '_alphaClip': 0.5},
-        read('standard') + read('standard_emission').replace('ENERGY', 'packed.a'), clip=clip)
+        {**floats, '_alphaClip': 0.5}, read('standard') + emission, clip=clip)
 
 
 def dissolve_shader():
@@ -85,7 +108,7 @@ def foliage_shader():
         {'_agt': 'white', '_windMap': 'bump', '_baseColourMaskAlpha': 'white', '_normalMap': 'bump'},
         {'_tintR': '(1,0,0,1)', '_tintG': '(0,1,0,0)', '_tintB': '(0,0,1,0)'}, floats,
         read('foliage_surface'), functions=read('foliage'), vertex=read('foliage_vertex'),
-        clip='clip(SAMPLE_TEXTURE2D(_baseColourMaskAlpha, sampler_baseColourMaskAlpha, uv0).a - 0.5);')
+        clip='clip(SAMPLE_TEXTURE2D(_baseColourMaskAlpha, sampler_baseColourMaskAlpha, uv0).a - 0.5);', transmission=True)
 
 
 def skin_shader():
@@ -107,6 +130,16 @@ def texture_lerp_shader():
         {'_BaseMap': 'white', '_BaseColorMapB': 'white', '_BumpMap': 'bump', '_MetallicGlossMap': 'white',
          '_OcclusionMap': 'white'},
         {'_BaseColor': WHITE}, {'_Smoothness': 0, '_BaseTextureLerp': 0}, read('texture_lerp'))
+
+
+def vegetation_shader():
+    """The four "Instanced Indirect/Lit Translucent" graphs, reading URP slot names."""
+    return opaque_shader(
+        'Vegetation', ['_BaseMap'], {'_BaseMap': 'white', '_BumpMap': 'bump'},
+        {'_BaseColor': WHITE, '_Transmittance': ZERO, **{pivot: ZERO for pivot in PIVOTS}},
+        {'_Smoothness': 0, '_Cutoff': 0.5, '_MultiPivot': 0}, read('vegetation'), vertex=read('vegetation_vertex'),
+        clip='if (_AlphaClip != 0) clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv0).a - _Cutoff);',
+        transmission=True)
 
 
 LAYER_VECTORS = {'UVs': NEUTRAL_UV, 'TintR': '(1,0,0,0)', 'TintG': '(0,1,0,0)', 'TintB': '(0,0,1,0)',
@@ -162,4 +195,4 @@ def layered_shader():
 
 OPAQUE_FAMILIES = {'Standard': standard_shader, 'Cutout': cutout_shader, 'Dissolve': dissolve_shader,
                    'Layered': layered_shader, 'Foliage': foliage_shader, 'Skin': skin_shader,
-                   'TextureLerp': texture_lerp_shader}
+                   'TextureLerp': texture_lerp_shader, 'Vegetation': vegetation_shader}
