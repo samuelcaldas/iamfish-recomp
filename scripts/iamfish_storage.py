@@ -79,16 +79,24 @@ def cli(main):
         return 3
 
 
-def library(project):
-    key = hashlib.sha256(str(project.resolve()).encode()).hexdigest()[:12]
+LINUX_TARGET = "StandaloneLinux64"
+ANDROID_TARGET = "Android"
+
+
+def library(project, target=LINUX_TARGET):
+    """Managed Library per project and build target. Switching targets reimports everything, so each target gets its own."""
+    identity = str(project.resolve())
+    if target != LINUX_TARGET:
+        identity += "#" + target
+    key = hashlib.sha256(identity.encode()).hexdigest()[:12]
     return ROOT / "cache/unity/2020.3.9f1" / key / "Library"
 
 
 EDITOR = Path.home() / "Unity/Hub/Editor/2020.3.9f1/Editor"
 
 
-def preflight(project, cache, context, image, local=False):
-    require(cache == library(project), f"Use the managed Library at {library(project)}")
+def preflight(project, cache, context, image, local=False, target=LINUX_TARGET, support="LinuxStandaloneSupport"):
+    require(cache == library(project, target), f"Use the managed Library at {library(project, target)}")
     check(cache, True, 0 if (cache / "PackageCache").is_dir() else 25 * GIB)
     check(cache.parent / "Temp")
     check(cache.parent / ".Library.initializing")
@@ -97,8 +105,8 @@ def preflight(project, cache, context, image, local=False):
     require(shutil.disk_usage("/").free >= 20 * GIB, "Root disk has less than 20 GiB free")
     if local:
         require(shutil.which("bwrap") and (EDITOR / "Unity").is_file()
-                and (EDITOR / "Data/PlaybackEngines/LinuxStandaloneSupport").is_dir(),
-                "Local Unity 2020.3.9f1 with Linux support and bwrap required")
+                and (EDITOR / "Data/PlaybackEngines" / support).is_dir(),
+                f"Local Unity 2020.3.9f1 with {support} and bwrap required")
         check(ROOT / "tmp/local").mkdir(parents=True, exist_ok=True)
         check(ROOT / "tmp/local/unity_home/.local/share/unity3d/Unity").mkdir(parents=True, exist_ok=True)
         return
@@ -272,12 +280,14 @@ def player_environment():
             "MESA_SHADER_CACHE_DIR": str(cache / "mesa")}
 
 
-def local_prefix(project, overlay, logs, license_file=None, output=None, original=None, temp="local"):
+def local_prefix(project, overlay, logs, license_file=None, output=None, original=None, temp="local", overrides=None):
     """Map local editor inputs to the same paths used by the Unity container.
 
     Editors that may run at the same time need different temp names: Unity's C# compiler
     server listens on a socket in /tmp and would serve another sandbox's project path.
+    `overrides` maps a project folder name (e.g. "ProjectSettings") to a copy that is bound instead.
     """
+    overrides = overrides or {}
     scratch = check(ROOT / "tmp" / temp)
     (scratch / "unity_home/.local/share/unity3d/Unity").mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -308,6 +318,7 @@ def local_prefix(project, overlay, logs, license_file=None, output=None, origina
     if original and original.is_dir():
         cmd += ["--ro-bind", str(original), "/work/original"]
     for name in ("Assets", "Packages", "ProjectSettings", "UserSettings"):
-        if (project / name).is_dir():
-            cmd.extend(["--bind", str(project / name), f"/work/unity_project/{name}"])
+        source = Path(overrides.get(name, project / name))
+        if source.is_dir():
+            cmd.extend(["--bind", str(source), f"/work/unity_project/{name}"])
     return cmd + ["--chdir", "/work/unity_project", "--"]
