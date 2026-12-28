@@ -10,6 +10,7 @@
 - [Visual root causes](specs/hdrp-urp-visual-remediation/root-causes.md): Why the URP image is wrong, how many assets each cause reaches, and the evidence. Read before any visual fix.
 - [Decompilation Scope & Blocker Inventory](sot/decompilation-blockers.md): Empirical Tier 1–3 managed decompilation counts, AssetRipper deferral rationale, and 9-category compilation/portability blockers.
 - [Specifications Index](specs/README.md): Feature and porting specifications (`docs/specs/`).
+- [Android Runtime Readiness](specs/unity-extraction-android/android-runtime-readiness.md): Ranked Android IL2CPP blockers with evidence, the input and save answers, the Switch bridge needs, and open decisions. Read before any Android build or runtime change.
 - [Active 588-blocker implementation plan](plans/enchanted-inventing-falcon-of-e8951f5d-be63-4962-a1de-527c682d1657.md): Current execution plan, evidence gates, and verification order.
 - [ADR 0001: Spec-Driven Development](adr/0001-spec-driven-development.md): Adoption of Spec-Driven Development.
 - [ADR 0002: Unity Project Reconstruction & Android-First Strategy](adr/0002-unity-project-reconstruction-strategy.md): Pivot from `x86_64 -> C` engine lifting to Unity reconstruction + Android ARM64 IL2CPP.

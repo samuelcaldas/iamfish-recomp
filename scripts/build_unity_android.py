@@ -9,6 +9,7 @@ Purpose:
     2. Build (default): runs `scripts/unity_android/IamFishAndroidBuild.cs` headlessly in the bubblewrap
        sandbox. The shared project gets the same changes as the Linux build (URP migration, Editor
        scripts). Android player settings go to a copy of ProjectSettings, so the Linux build is unaffected.
+       The runtime fixes of `scripts/install_android_runtime.py` are applied on every build.
        Output: `<output-root>/<run-id>/IAmFish.apk` and `main.<version>.<package>.obb`. On success,
        `<output-root>/current` points at the run.
 
@@ -65,6 +66,7 @@ from typing import Any
 try:
     import iamfish_storage as storage
     import android_prerequisites as prereq
+    from android_runtime.installer import install_android_runtime
     from build_unity_linux import (
         DEFAULT_ULF_PATH, PreconditionError, UNITY_EDITOR_PATH, discard_compiled_scripts, existing_ancestor,
         handle_unity_lockfile, parse_unity_build_log, prepare_unity_project_overlay,
@@ -73,6 +75,8 @@ try:
 except ModuleNotFoundError:
     from scripts import iamfish_storage as storage
     from scripts import android_prerequisites as prereq
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from android_runtime.installer import install_android_runtime
     from scripts.build_unity_linux import (
         DEFAULT_ULF_PATH, PreconditionError, UNITY_EDITOR_PATH, discard_compiled_scripts, existing_ancestor,
         handle_unity_lockfile, parse_unity_build_log, prepare_unity_project_overlay,
@@ -154,6 +158,15 @@ def install_android_scripts(project: Path) -> None:
     from prepare_unity_project import IAMFISH_URP_SETUP_CS, ensure_cs_with_meta
     ensure_cs_with_meta(project / "Assets/Editor/IamFishUrpSetup.cs", IAMFISH_URP_SETUP_CS)
     ensure_cs_with_meta(project / EDITOR_CS_INSTALL, EDITOR_CS_SOURCE.read_text(encoding="utf-8"))
+
+
+def install_runtime_fixes(project: Path) -> None:
+    """Apply the Android runtime fixes on every build, because prepare_unity_project.py regenerates some of the patched files."""
+    report = install_android_runtime(project, apply=True)
+    if not report["ok"]:
+        failed = [f"{fix['fix_id']}: {fix['status']}" for fix in report["fixes"]
+                  if fix["status"] not in ("installed", "applied", "not_applicable")]
+        raise PreconditionError(f"Android runtime fixes could not be applied: {', '.join(failed)}")
 
 
 def copy_project_settings(project: Path, target: Path) -> Path:
@@ -275,6 +288,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, dict
     settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
     remove_unwritable_script_assembly_cache(cache)
     install_android_scripts(project)
+    install_runtime_fixes(project)
     discard_compiled_scripts(cache)
     require_writable_settings(project)
     return overlay, settings, migration

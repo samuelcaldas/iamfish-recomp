@@ -34,10 +34,13 @@ The port follows a two-phase pipeline inside gitignored `generated/unity_project
 3. Verify `generated/unity-compile-report.json` reports `gate_b_unity_editor.unity_editor_exit_code == 0` and `unity_editor_cs_errors == 0`, and investigate the `3` pre-existing missing `m_Script` GUIDs (`ef4defbfc9a3e4cd4668b6651fa1239d`, `554464af1205ce4d7a0bcaedb22f0356`, `29cbc25e15b0c220b4dfd07439ba9de0`).
 
 ## 4. Phase 2 Execution Plan (Pending Gate B)
+
+Readiness findings, ranked blockers and open decisions: [Android Runtime Readiness](android-runtime-readiness.md). Audit and installer: `scripts/audit_android_runtime.py`, `scripts/install_android_runtime.py`.
+
 1. **Android Build Profile & Native Plugins**:
    - Switch active build target to `Android` (`arm64-v8a`, `IL2CPP`, `.NET 4.x`) in headless Unity Editor build script.
    - Replace/stub `AkSoundEngine` (`IAF.Wwise`) for initial silent boot or bundle Wwise Android `libAkSoundEngine.so` + Android SoundBanks (`UnityWebRequest`/extracted `persistentDataPath`).
-   - Configure Rewired Android input (`AndroidUnityInputHelper`) or touch/gamepad adapter without `Rewired_Windows`.
+   - Configure Rewired Android input or a touch/gamepad adapter without `Rewired_Windows`. The Android helper named in the original `RuntimeInitializeOnLoads.json` lives in `Rewired_Android`, which is not shipped (see [readiness](android-runtime-readiness.md)).
 2. **Rendering & Asset Optimization**:
    - Test HDRP `10.5.0` on Android Vulkan; if unsupported or unperformant on target mobile/Switch GPUs, migrate materials and custom water passes (`Liquid`, `VehicleWaterSurface`, `WaterDepthPrePass`, `TranslucentShadowRenderer`) to **URP** (`ScriptableRenderFeature`).
    - Apply ASTC texture compression and Vorbis audio compression to reduce the ~9.8 GB PC footprint.

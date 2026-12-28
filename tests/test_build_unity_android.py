@@ -343,5 +343,19 @@ class CheckOnlyRunTests(unittest.TestCase):
             self.assertEqual(list(root.iterdir()), [], "check-only must not create storage directories")
 
 
+class RuntimeFixTests(unittest.TestCase):
+    def test_build_stops_when_a_runtime_fix_lost_its_anchor(self) -> None:
+        report = {"ok": False, "fixes": [{"fix_id": "link_xml", "status": "applied"},
+                                         {"fix_id": "rewired_android_platform", "status": "anchor_missing"}]}
+        with mock.patch.object(android, "install_android_runtime", return_value=report) as install:
+            with self.assertRaisesRegex(linux.PreconditionError, "rewired_android_platform: anchor_missing"):
+                android.install_runtime_fixes(Path("project"))
+        install.assert_called_once_with(Path("project"), apply=True)
+
+    def test_every_fix_is_applied_before_the_build(self) -> None:
+        with mock.patch.object(android, "install_android_runtime", return_value={"ok": True, "fixes": []}):
+            android.install_runtime_fixes(Path("project"))
+
+
 if __name__ == "__main__":
     unittest.main()
