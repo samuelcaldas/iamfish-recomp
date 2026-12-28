@@ -667,6 +667,9 @@ def migrate_material(path, assets, reference, changes):
         convert_vegetation(clean_material, lines, source_shader_path)
     if clean_material and target_shader_guid == SHADERS["Tree"]:
         convert_vegetation(clean_material, lines, source_shader_path, TREE_THICKNESS)
+    if target_shader_guid == SHADERS["Layered"]:
+        flags = (_property_scalar(lines, "m_Floats", name) for name in ("_ENABLELYR01", "_ENABLLYR02", "_ENABLELYR03"))
+        _ensure_keyword(lines, "_UPPER_LAYERS_ON", any(flag not in (None, "0", "0.0") for flag in flags))
     _ensure_keyword(lines, "_SURFACE_TYPE_TRANSPARENT", surface in ("1", "1.0"))
     _ensure_keyword(lines, "_ALPHATEST_ON", alpha_clip in ("1", "1.0"))
     _ensure_keyword(lines, "_NORMALMAP", bool(bump_map and _block_has_texture(lines, bump_map)))

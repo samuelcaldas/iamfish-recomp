@@ -133,13 +133,13 @@ class Allowlist(unittest.TestCase):
 
 
 class GeneratedFamilies(unittest.TestCase):
-    def test_only_layered_exceeds_fragment_units_among_generated_families(self):
+    def test_generated_families_fit_the_fragment_units(self):
         over = []
         for name in SHADERS:
             worst, _, _, _ = audit.analyse_shader(name, shader_source(name))
             if worst['fragment']['total'] > rules.LIMITS['fragment_texture_units']:
                 over.append(name)
-        self.assertEqual(over, ['Layered'])
+        self.assertEqual(over, [])
 
     def test_inventory_of_missing_assets_is_empty(self):
         self.assertEqual(inventory.material_counts(Path('/nonexistent/Assets'), {}, {}), {})

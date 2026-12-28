@@ -1,6 +1,6 @@
 # Spec: Nintendo Switch Foundation
 
-- **Status**: `draft`. The user asked on 2026-12-28 to build the foundation; the rest of this spec waits for approval.
+- **Status**: `approved`. On 2026-12-28 the user gave full freedom over the Linux, Android and Switch editions.
 - **Related**: [Plan](plan.md), [ADR 0003](../../adr/0003-cross-platform-bridge-and-urp-egl-strategy.md), [Android runtime readiness](../unity-extraction-android/android-runtime-readiness.md), [GLES3 readiness](../hdrp-urp-visual-remediation/gles3-readiness.md)
 
 ## Goal

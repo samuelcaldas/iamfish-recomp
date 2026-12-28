@@ -19,7 +19,7 @@ URP_INCLUDE = re.compile(r'#include\s+"Packages/com\.unity\.render-pipelines\.un
 URP_BUILTIN_SHADERS = {'UrpLit': 'Shaders/Lit.shader', 'UrpTerrainLit': 'Shaders/Terrain/TerrainLit.shader'}
 # (rule, pattern, severity, guard that clears the finding, file filter, detail)
 CSHARP_RULES = (
-    ('sky_fog_pass_vulkan_only', re.compile(r'GraphicsDeviceType\.Vulkan'), 'hard', None,
+    ('sky_fog_pass_vulkan_only', re.compile(r'GraphicsDeviceType\.Vulkan'), 'hard', re.compile(r'GraphicsDeviceType\.OpenGLES3'),
      re.compile(r'HeightFog'), 'the sky and height-fog pass runs only on Vulkan; the feature is absent on GLES3'),
     ('compute_api', re.compile(r'\bComputeShader\b|\bComputeBuffer\b|\bGraphicsBuffer\b|enableRandomWrite'), 'hard',
      re.compile(r'supportsComputeShaders'), None,

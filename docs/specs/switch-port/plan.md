@@ -1,6 +1,6 @@
 # Plan: Nintendo Switch Foundation
 
-[Spec](spec.md). Three modules are built in parallel and meet only at [`switch/include/iamfish_exports.h`](../../../switch/include/iamfish_exports.h).
+[Spec](spec.md). Three modules are built in parallel and meet only at [`switch/include/iamfish_exports.h`](../../../switch/include/iamfish_exports.h). The loader design, its findings and its open checks are in [loader.md](loader.md).
 
 | Module | Folder | Provides |
 |---|---|---|
@@ -15,3 +15,6 @@
 4. Memory, threads and frame rate on hardware.
 
 Steps 3 and 4 depend on the Android build and on a real console or emulator.
+
+## Sub-docs
+- [Android layer](android-layer.md): evidence from the Unity libraries, start-up sequence, verified and assumed items, risks, and contract requests.

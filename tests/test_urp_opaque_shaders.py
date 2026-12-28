@@ -126,7 +126,7 @@ class UnlitExposureTest(unittest.TestCase):
 
     def test_globals_are_set_before_the_vulkan_only_exit(self):
         source = self.FEATURE.read_text()
-        self.assertLess(source.index('renderer.EnqueuePass(lighting);'), source.index('GraphicsDeviceType.Vulkan ||'))
+        self.assertLess(source.index('renderer.EnqueuePass(lighting);'), source.index('!SupportsEnvironmentPass('))
         self.assertIn('"_IamFishUnlitScale"', source)
 
     def test_billboard_cancels_post_exposure_and_keeps_every_authored_fade(self):
@@ -155,6 +155,14 @@ class RelatedFamiliesTest(unittest.TestCase):
         self.assertLess(source.index('UniversalFragmentPBR(data'), source.index('lit.a = surface.transmittance.x;'))
         self.assertIn('ShadowVertex(Attributes a) { return (DepthVaryings)0; }', source)
         self.assertIn('ColorMask 0', shader_source('StencilOnly'))
+
+    def test_upper_layers_are_compiled_only_when_used(self):
+        source = shader_source('Layered')
+        self.assertIn('#pragma shader_feature_local _UPPER_LAYERS_ON', source)
+        gated = source.split('#if defined(_UPPER_LAYERS_ON)')[1].split('#endif')[0]
+        self.assertIn('LAYER_DETAIL(_lyr03NormalMap, uv, half4(0.5,0.5,1,1))', gated)
+        self.assertNotIn('_lyr00BaseColour, sampler', gated)
+        self.assertNotIn('SAMPLE_TEXTURE2D(_lyr01MGOE', source)
 
     def test_bowl_water_follows_the_simulated_surface(self):
         source = shader_source('BowlWater')

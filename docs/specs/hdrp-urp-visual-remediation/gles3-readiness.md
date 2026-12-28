@@ -20,8 +20,8 @@ Limits are the OpenGL ES 3.0 minimums: 16 fragment texture units, 16 vertex text
 
 | # | Blocker | Count | Severity | Status |
 |---|---|---|---|---|
-| 1 | Layered family: 25 textures in the worst forward program (ungated) | 136 materials, 4 use all three layers | hard | allow-listed; fix below |
-| 2 | Sky and height-fog full-screen pass runs only on Vulkan | `IamFishHeightFogFeature.cs:126` | hard | allow-listed; fix below |
+| 1 | Layered family had 25 textures in one program | 136 materials, 4 use the upper layers | resolved | 10 textures without upper layers, 16 with them on GLES3 |
+| 2 | Sky and height-fog full-screen pass ran only on Vulkan | 1 pass | resolved | runs on GLES3, not yet seen on a device |
 | 3 | C# compute use with no `supportsComputeShaders` check | 23 files | hard | allow-listed; fix below |
 | 4 | Terrain/Lit forward pass: 18 certain (13 splat and control, 5 URP); audit upper bound 22 | 3 materials | hard | allow-listed; fix below |
 | 5 | Vertex texture fetch (legal on 16 units, cost unmeasured) | 9 families | warning | measure on device |
@@ -32,7 +32,7 @@ Limits are the OpenGL ES 3.0 minimums: 16 fragment texture units, 16 vertex text
 | 10 | Lightmap encoding left at default on Android (decodes HDR lightmaps about 2x too bright, assumed) | project setting | high | player-settings change below |
 | 11 | Native `.texture2D` lightmaps in BC6H, BC7 and RGBA formats, which Android GPUs do not sample | 223 files | high | conversion plan below |
 
-Items 1 to 4 block the Android target until a design is built. The allow-list is [`scripts/gles3_allowlist.json`](../../../scripts/gles3_allowlist.json), and the audit fails if an entry stops matching an issue.
+Items 3 and 4 block the Android target until a design is built. The allow-list is [`scripts/gles3_allowlist.json`](../../../scripts/gles3_allowlist.json), and the audit fails if an entry stops matching an issue.
 
 ## Layered
 
@@ -45,12 +45,10 @@ Measured in the material files (136 materials, shader GUID match):
 - 4 materials have all three layer floats set.
 - 132 materials have none set. For these, only layer 0, the noise map and the URP inputs contribute: 4 + 1 + 5 = 10 textures, under 16.
 
-Design (recommended):
+Built:
 
-1. Replace the three float gates with `shader_feature_local` keywords (`_LAYER01_ON` and so on) and wrap each layer's sampling in `#if`. A migration sets the keywords from the float values in each material. The output is the same, since a zero weight never changed it.
-2. The 4 materials with all three layers stay at 25. Options: a Texture2DArray per channel (BaseColour 4, NormalMap 4, MGOE 4, TintMask 4, VBMM 3 = 5 array units; 5 + 1 noise + 5 URP = 11 of 16), or a two-layer variant (4 + 4 + 1 VBMM + 1 noise + 5 URP = 15 of 16). The array option keeps the look but needs the layers to share size and format.
-
-The audit still reports 25 because it is ungated. Extending it to evaluate the keyword variants is not built yet.
+1. The keyword `_UPPER_LAYERS_ON` compiles layers 1 to 3. The migration sets it from the three floats, which are always equal in this project. The other 132 materials look the same as before.
+2. On GLES3 the 4 materials that use the upper layers keep their colour and blend masks, 16 textures in total. Their tint masks are switched off in all four, so nothing is lost there. Metallic, gloss, occlusion and normal maps of the upper layers become neutral constants, which is a visible simplification on those 4 only. Desktop keeps every map.
 
 ## Terrain Lit
 
@@ -64,25 +62,15 @@ The package source is read-only for this work and must not be copied into the re
 
 ## Sky and fog pass
 
-Current GLES3 behaviour, from the source:
+The pass now runs on GLES3 as well as Vulkan. This is checked by tests and by reading the source, not yet on a device.
 
-- `scripts/urp_fog/IamFishHeightFogFeature.cs:126` returns early unless the API is Vulkan (and for stereo). On GLES3 there is no sky and no height fog.
-- `:264` creates the tone-curve lookup table as an ARGBHalf target of size `lutSize * lutSize` by `lutSize`. This is a LUT, not a scene copy, so it needs its own GLES3 path.
-- `:317` creates a temporary target from the camera descriptor, not an explicit format. `:344` copies a texture, guarded at `:138` by `copyTextureSupport`.
-- `scripts/urp_fog/IamFishSky.cs:120` creates an ARGBHalf target with no `SupportsRenderTextureFormat` check. Lines `:121` to `:125` read it back with `Texture2D.ReadPixels`, one face at a time (`FillFace`, line 99), and the sky is rebuilt over frames when the look changes.
-- `scripts/urp_fog/IamFishHeightFog.shader` samples the scene depth, `_SkyCube`, `_SpaceCube` and `unity_SpecCube0`, runs 8 shadow steps in `SunInFog`, and has a tone-curve pass.
+- The temporary target copies the camera format, so it uses only what URP already chose for the device.
+- World positions are rebuilt with OpenGL's clip depth of -1 to 1. The background test still uses the raw depth.
+- Shadow steps inside the fog drop from 8 to 4 on GLES3.
+- The tone curve is skipped when the device cannot render to ARGBHalf, and the image then keeps URP's plain grading.
+- The sky model runs on the CPU. Only authored sky panoramas read a small target back, once per sky change.
 
-Proposed changes (described only; the coordinator owns these files):
-
-1. Remove the Vulkan-only gate. Enable the pass when `SystemInfo.SupportsRenderTextureFormat(ARGBHalf)` is true. If it is false, use a fallback. ARGBHalf is not guaranteed on GLES3 without `EXT_color_buffer_float`. R11G11B10F is not a safe fallback for the same reason. RGB10A2 is color-renderable in ES 3.0 core and keeps an alpha channel. Its precision is unmeasured.
-2. Blend the fog into the camera target in one pass with `Blend One SrcAlpha`, writing transmittance to alpha. This removes the temporary target at `:317` and the copy at `:344`. The tone-curve LUT at `:264` stays, with its own GLES3 format check.
-3. Remove the synchronous readback from the sky. Either generate the cube on the CPU from the sky model in [ADR 0006](../../adr/0006-cpu-sky-and-ambient.md), or use `AsyncGPUReadback` if it is verified on the target. Keep `ReadPixels` for desktop only.
-4. Reduce the shadow steps on GLES3, for example from 8 to 4 behind a keyword.
-5. Keep the raw-depth background test for the reversed-Z case. Use the `lerp(UNITY_NEAR_CLIP_VALUE, 1, raw)` remap only when reconstructing position on GL, not for the background test.
-
-Expected effect: one fewer render target and no scene copy. The tone-curve LUT and the sky readback still need their own GLES3 changes.
-
-The ADR 0005 Particle System fallback is chosen at startup from compute capability. Whether the GLES3 path reaches it has not been checked in code.
+Still open, for speed only: blending the fog straight into the camera target would save one full-screen copy.
 
 ## LensFlare
 
@@ -168,9 +156,7 @@ Not run: Unity Editor, any player build, `check_urp_shaders.py`, `check_probe_im
 ## Changes wanted in files this work does not own
 
 - Player settings (build owner): Android lightmap encoding to full HDR in `ProjectSettings.asset`. Android graphics APIs to OpenGL ES 3 only, with Vulkan removed from the Android list (`m_BuildTargetGraphicsAPIs`, around line 272).
-- Sky and fog (coordinator): `IamFishHeightFogFeature.cs` (Vulkan gate at 126, the LUT at 264, the temporary target at 317, the copy at 344), `IamFishSky.cs` (ARGBHalf at 120, readback at 121 to 125), `IamFishHeightFog.shader` (shadow steps and depth convention).
 - LensFlare (`urp_shaders`): one depth sample in the fragment stage.
-- Layered (project shader family): `shader_feature_local` gating on the three layer enables, a material migration to set the keywords, and the array or two-layer variant for the 4 full-set materials.
 - Terrain (project shader): a Texture2DArray variant with constant masks.
 - Compute C# (23 files): a `supportsComputeShaders` guard with a fallback.
 - Textures: run `prepare_android_textures.py --apply` only after a probe import confirms the format numbers, and only in the build step.

@@ -4,6 +4,7 @@ Formulas come from the original programs recovered by
 scripts/urp_diagnostics/extract_original_shaders.py. Import only: used by
 scripts/urp_conversion.py, which writes the shaders into the Unity project.
 """
+import re
 from pathlib import Path
 
 from urp_exposure import EXPOSURE
@@ -192,9 +193,21 @@ def layered_shader():
             floats.update({f'{prefix}VBMM{key}': 0 for key in BLEND_FLOATS})
             floats.update({enabled: 0, contrast: 1, name + 'Feather': 0, name + 'FloodErode': 0})
         weight = blend_weight(prefix, number) if number else '1'
-        body.append(read('layer').replace('AUTO', auto).replace('LAYER', prefix).replace('WEIGHT', weight))
+        layer = read('layer').replace('AUTO', auto).replace('LAYER', prefix).replace('WEIGHT', weight)
+        body.append(upper_layer(layer, prefix) if number else layer)
+    surface = body[0] + '#if defined(_UPPER_LAYERS_ON)\n' + ''.join(body[1:]) + '#endif\n'
     return opaque_shader('Layered', ['_lyr00BaseColour'], textures, vectors, floats,
-                         ''.join(body) + read('layer_noise'), functions=read('layer_weight'))
+                         surface + read('layer_noise'), functions=read('layer_detail') + read('layer_weight'),
+                         defines='#pragma shader_feature_local _UPPER_LAYERS_ON')
+
+
+def upper_layer(layer, prefix):
+    """Let GLES3 replace the maps that do not fit in its 16 texture units."""
+    neutral = {'TintMask': 'half4(1,0,0,0)', 'MGOE': 'half4(0,0.5,1,0)', 'NormalMap': 'half4(0.5,0.5,1,1)'}
+    for name, constant in neutral.items():
+        layer = re.sub(rf'SAMPLE_TEXTURE2D\({prefix}{name}, sampler_lyr00BaseColour, (\w+)\)',
+                       rf'LAYER_DETAIL({prefix}{name}, \1, {constant})', layer)
+    return layer
 
 
 OBJECT_UV = 'ObjectUV(uv0, _UVs, float2(_enableAutoUVOffsetU, _enableAutoUVOffsetV), _autoUVOffsetSpeed, objectOffset)'

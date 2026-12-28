@@ -113,17 +113,18 @@ namespace IamFish.Rendering
         {
             EnsureDefaults();
             // URP builds one grading table per camera, overlays included.
-            if (material != null && data.cameraData.postProcessEnabled)
+            if (material != null && data.cameraData.postProcessEnabled &&
+                SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf))
             {
                 tone.material = material;
                 renderer.EnqueuePass(tone);
             }
             if (data.cameraData.renderType != CameraRenderType.Base) return;
-            // Shaders read these globals on every graphics API. Only the full-screen pass below is Vulkan-only.
+            // Shaders read these globals even where the full-screen pass below cannot run.
             UpdateSky(ref data);
             if (!disableLighting) renderer.EnqueuePass(lighting);
             if (material == null || data.cameraData.camera.orthographic ||
-                SystemInfo.graphicsDeviceType != GraphicsDeviceType.Vulkan || data.cameraData.camera.stereoEnabled)
+                !SupportsEnvironmentPass(SystemInfo.graphicsDeviceType) || data.cameraData.camera.stereoEnabled)
                 return;
             if (IsEnvironmentPassDisabledForDiagnostics()) return;
             int debugMode = GetEnvironmentDebugMode();
@@ -139,6 +140,11 @@ namespace IamFish.Rendering
             pass.material = material;
             pass.sky = sky;
             renderer.EnqueuePass(pass);
+        }
+
+        private static bool SupportsEnvironmentPass(GraphicsDeviceType device)
+        {
+            return device == GraphicsDeviceType.Vulkan || device == GraphicsDeviceType.OpenGLES3;
         }
 
         private bool IsEnvironmentPassDisabledForDiagnostics()

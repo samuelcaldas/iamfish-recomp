@@ -41,7 +41,11 @@ Shader "Hidden/IAmFish/ExperimentalHeightFog"
             // Part of the fog in front of the surface that the sun reaches.
             float SunInFog(float3 ray, float range, float2 pixel)
             {
+                #if defined(SHADER_API_GLES3)
+                const int steps = 4;
+                #else
                 const int steps = 8;
+                #endif
                 float lit = 0, jitter = InterleavedGradientNoise(pixel, 0);
                 for (int index = 0; index < steps; index++)
                 {
@@ -77,6 +81,10 @@ Shader "Hidden/IAmFish/ExperimentalHeightFog"
                     return half4(depth, depth, depth, 1);
                 half4 scene = SAMPLE_TEXTURE2D_X(_IamFishSceneColor, sampler_IamFishSceneColor, input.uv);
                 float reconstructionDepth = background ? 0.5 : depth;
+                #if !UNITY_REVERSED_Z
+                // OpenGL stores depth as 0..1 but its clip space runs from -1 to 1.
+                reconstructionDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1, reconstructionDepth);
+                #endif
                 float3 world = ComputeWorldSpacePosition(screenUV, reconstructionDepth, UNITY_MATRIX_I_VP);
                 float3 ray = world - _WorldSpaceCameraPos;
                 float rayLength = length(ray);
