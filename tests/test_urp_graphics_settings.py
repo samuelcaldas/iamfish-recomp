@@ -132,7 +132,7 @@ class GraphicsSettingsPatchTests(unittest.TestCase):
             (
                 "Shader/IamFish_water_converted_Arbitrary Water Graph Custom Forward Stencil.shader.meta",
                 "BowlWater",
-                "_AnimatedRefractionNormals",
+                "_WaterHeight",
             ),
             (
                 "Shader/Shader Graphs_Foliage_wind.shader.meta",

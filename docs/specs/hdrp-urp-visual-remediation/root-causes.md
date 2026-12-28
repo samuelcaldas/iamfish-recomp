@@ -147,6 +147,19 @@ These need the realtime water maps, which are not produced yet: `SnapToWaterSurf
 
 Not ported, one material each: `pbr_trickling_water` (wet and liquid layers), `PlanetHDRP` (clouds and city lights).
 
+## Invisible glass and water, 2026-12-28
+
+| Cause | Reach | State |
+|---|---|---|
+| HDRP cameras skip the layer `TransparentFX`, because two custom passes drew it around the water. URP has neither pass, so nothing draws it | 2,232 renderers in 18 of 21 scenes: bowls, bowl water, tank glass, jars, bubbles, foam, splashes | Fixed in code: `scripts/urp_camera_masks.py` adds the layer to every main camera |
+| Clear glass has opacity 0 and shows only through reflections added on top. `URP/Lit` hides them or turns milky | HDRP/Lit and `WaterDepthTestLit` transparents | Fixed in code: family `ClearLit` |
+| `WaterSurfaceCompute.compute` was extracted as empty functions, so the height and normal textures of the water inside vehicles stayed at zero | Every vehicle with water | Fixed in code: `scripts/urp_vehicle_water.py` fills both on the CPU from the C# simulation |
+| The bowl-water shader redrew the scene behind it and ignored the height, normals, extents and tint the script sends | Every vehicle with water | Fixed in code: `BowlWater` follows the original program |
+
+The layer `Human` (544 eye gloss renderers) is also skipped by the cameras, but the original had no pass for it, so it stays hidden.
+
+Two faults of the P4 player, both fixed: the tone pass read a texture Unity never bound, which turned 17 scenes flat grey, and the sky read `RenderSettings` while the editor was exiting, which made a finished build report failure.
+
 ## Player log
 
 - 23 `The referenced script (CutsceneCameraFX) on this Behaviour is missing!` lead to R8.
@@ -160,5 +173,6 @@ Not ported, one material each: `pbr_trickling_water` (wet and liquid layers), `P
 |---|---|
 | `scripts/urp_diagnostics/census_conversion_loss.py` | `generated/conversion-loss.json` |
 | `scripts/urp_diagnostics/census_compiled_out_scripts.py` | `generated/compiled-out-scripts.json` |
+| `scripts/urp_diagnostics/census_hidden_transparents.py` | `generated/hidden-transparents.json` |
 | `scripts/urp_diagnostics/extract_original_shaders.py` | `generated/original_shaders/` |
 | `scripts/urp_diagnostics/exposure_experiment.py` | patched player in `--output` |

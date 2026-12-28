@@ -178,3 +178,28 @@ def restore_main_camera_volume_masks(assets_dir: Path) -> dict[str, object]:
         "unresolved": unresolved,
         "audit": audit,
     }
+
+
+TRANSPARENT_FX = 1 << 1
+_CULLING_BITS_RE = re.compile(r"(?m)(^  m_CullingMask:\n\s+serializedVersion: \d+\n\s+m_Bits: )(\d+)")
+
+
+def draw_transparent_layer(text: str) -> str:
+    """Let every tagged MainCamera draw TransparentFX.
+
+    HDRP cameras left it out because two custom passes drew it around the water. URP has neither pass,
+    so bowls, their water, bottles, bubbles and splashes were never drawn.
+    """
+    components = _main_camera_component_ids(text)
+    blocks = _DOCUMENT_RE.split(text)
+    for index, block in enumerate(blocks):
+        header = re.match(r"--- !u!20 &(-?\d+)", block)
+        if header and header[1] in components:
+            blocks[index] = _CULLING_BITS_RE.sub(lambda m: m[1] + str(int(m[2]) | TRANSPARENT_FX), block, count=1)
+    return "".join(blocks)
+
+
+def show_transparent_layer(assets_dir: Path, changes) -> None:
+    """Apply draw_transparent_layer to every scene."""
+    for path in sorted((assets_dir / "Scenes").rglob("*.unity")):
+        changes.write(path, draw_transparent_layer(path.read_text(encoding="utf-8")))

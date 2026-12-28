@@ -30,7 +30,7 @@ HDR_COLOURS = ('_emissiveColour', '_EmissionColor', EDGE_COLOUR, '_emissive_col'
                'Color_9d07a1f7ee1848e9abee686af108fcee', 'Color_aa3d1a374cb24345b334985c1e57f0e3')
 
 PIVOTS = tuple(f'_LodShrinkPivotOffset{index}' for index in range(3))
-RAW_VECTORS = (*PIVOTS, '_Transmittance', '_uvTilingOffset', 'Distortion_UVXY', '_boundsCenter', '_localBounds', '_EdgeTiling', '_ClipNoisePanning', '_FixedPosition', '_uvs', '_LightDirection', '_trimAGloss', '_trimBGloss', '_trimDGloss',
+RAW_VECTORS = (*PIVOTS, '_FluidExtents', '_FluidBoundsOffset', '_Transmittance', '_uvTilingOffset', 'Distortion_UVXY', '_boundsCenter', '_localBounds', '_EdgeTiling', '_ClipNoisePanning', '_FixedPosition', '_uvs', '_LightDirection', '_trimAGloss', '_trimBGloss', '_trimDGloss',
                '_trimEGloss', '_trimGGloss')
 
 
@@ -215,6 +215,38 @@ def glass_shader():
         related_surface() + read('glass'), defines='#define _ALPHAPREMULTIPLY_ON 1')
 
 
+def without_shadow(shader):
+    """Glass and water must not throw a solid shadow over the fish inside."""
+    return shader.replace('ShadowVertex(Attributes a) { return DepthOf(a, true); }',
+                          'ShadowVertex(Attributes a) { return (DepthVaryings)0; }', 1)
+
+
+def bowl_water_shader():
+    """Water inside vehicles, lit and tinted like the original, with the simulated surface."""
+    wave = ('float2 WaveUV(float3 world) {\n    float3 middle = TransformObjectToWorld(_FluidBoundsOffset.xyz);\n'
+            '    return (world.xz - middle.xz + _FluidExtents.xz) / max(2 * _FluidExtents.xz, 0.0001);\n}\n')
+    shader = opaque_shader(
+        'BowlWater', ['_WaterHeight', '_WaterNormals'], {'_WaterHeight': 'white', '_WaterNormals': 'white'},
+        {'_Color': '(1,0.9685534,0.9685534,0)', '_FluidExtents': ZERO, '_FluidBoundsOffset': ZERO},
+        {'_Smoothness': 1, '_VehicleTop': 0}, read('bowl_water'), functions=wave,
+        vertex=read('bowl_water_vertex'), defines=PREMULTIPLY, compose='lit.a = surface.alpha;')
+    shader = shader.replace('Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite]', 'Blend One OneMinusSrcAlpha ZWrite Off', 1)
+    return without_shadow(shader)
+
+
+def clear_lit_shader():
+    """Transparent HDRP/Lit: glass whose reflections are added on top of the scene."""
+    shader = opaque_shader(
+        'ClearLit', ['_BaseMap'], {'_BaseMap': 'white', '_BumpMap': 'bump', '_MetallicGlossMap': 'white'},
+        {'_BaseColor': WHITE},
+        {'_Metallic': 0, '_Smoothness': 0.5, '_SmoothnessRemapMin': 0, '_SmoothnessRemapMax': 1, '_AORemapMin': 0,
+         '_AORemapMax': 1, '_BumpScale': 1, '_CoatMask': 0, '_EnableBlendModePreserveSpecularLighting': 1},
+        read('clear_lit'), defines=PREMULTIPLY + '\n#pragma shader_feature_local _METALLICSPECGLOSSMAP',
+        compose=read('clear_lit_compose'))
+    shader = shader.replace('float4 _BaseColor;', 'float4 _BaseColor, _BaseMap_ST;', 1)
+    return without_shadow(shader)
+
+
 def masked_translucent_shader():
     return opaque_shader(
         'MaskedTranslucent', ['_baseColour'], STANDARD_TEXTURES, STANDARD_VECTORS,
@@ -373,7 +405,7 @@ def twinkle_shader():
 OPAQUE_FAMILIES = {'Standard': standard_shader, 'Cutout': cutout_shader, 'Dissolve': dissolve_shader,
                    'Layered': layered_shader, 'Foliage': foliage_shader, 'Skin': skin_shader,
                    'TextureLerp': texture_lerp_shader, 'Vegetation': vegetation_shader,
-                   'Glass': glass_shader, 'MaskedTranslucent': masked_translucent_shader, 'Conveyor': conveyor_shader,
+                   'Glass': glass_shader, 'ClearLit': clear_lit_shader, 'BowlWater': bowl_water_shader, 'MaskedTranslucent': masked_translucent_shader, 'Conveyor': conveyor_shader,
                    'Cushion': cushion_shader, 'Gradient': gradient_shader, 'Painted': painted_shader,
                    'UvMask': uv_mask_shader, 'Tree': tree_shader, 'ParticleSoft': soft_particle_shader,
                    'ParticleFoam': foam_particle_shader, 'ParticleSpark': spark_particle_shader,

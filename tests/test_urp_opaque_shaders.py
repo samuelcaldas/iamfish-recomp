@@ -103,12 +103,22 @@ class OpaqueShaderTest(unittest.TestCase):
                               ('Shader Graphs_Tree', 'Tree'), ('Shader Graphs_ss2_uv_mask', 'UvMask'),
                               ('Shader Graphs_ParticleUnlitSoft', 'ParticleUnlit'), ('HDRP_Unlit', 'Unlit'),
                               ('Shader Graphs_pbr_standard_transparent', 'Glass'),
+                              ('arbitrary_water_graph_unlit-stencilonly', 'StencilOnly'),
                               ('Shader Graphs_bridge_pbr_standard_lerp_bc_opacity', 'Painted')):
             guid = 'a' * 32
             reference = {'guid_paths': {guid: f'Shader/{graph}.shader.meta'}}
             source = f'  m_Shader: {{fileID: 4800000, guid: {guid}, type: 3}}\n'
             expected = '69c1f799e772cb6438f56c23efccb782' if family == 'Terrain' else SHADERS[family]
             self.assertEqual(shader_for('Material/x.mat', source, reference), expected)
+
+
+    def test_only_transparent_lit_sources_become_clear(self):
+        guid = 'a' * 32
+        source = f'  m_Shader: {{fileID: 4800000, guid: {guid}, type: 3}}\n    - _SurfaceType: SURFACE\n'
+        for graph in ('HDRP_Lit', 'Shader Graphs_WaterDepthTestLit_MaskMap'):
+            reference = {'guid_paths': {guid: f'Shader/{graph}.shader.meta'}}
+            self.assertEqual(shader_for('Material/x.mat', source.replace('SURFACE', '1'), reference), SHADERS['ClearLit'])
+            self.assertNotEqual(shader_for('Material/x.mat', source.replace('SURFACE', '0'), reference), SHADERS['ClearLit'])
 
 
 class UnlitExposureTest(unittest.TestCase):
@@ -138,6 +148,19 @@ class RelatedFamiliesTest(unittest.TestCase):
         self.assertIn('#define _ALPHAPREMULTIPLY_ON 1', source)
         self.assertIn('Cubemap_4E94A0C2 ("Cubemap_4E94A0C2", Cube)', source)
         self.assertIn('_Surface != 0 ? Vector1_722C94D3 : 1', source)
+
+    def test_clear_glass_keeps_its_opacity_and_adds_reflections(self):
+        """URP opacity grows with metal, which would hide the fish inside a metallic bowl."""
+        source = shader_source('ClearLit')
+        self.assertLess(source.index('UniversalFragmentPBR(data'), source.index('lit.a = surface.transmittance.x;'))
+        self.assertIn('ShadowVertex(Attributes a) { return (DepthVaryings)0; }', source)
+        self.assertIn('ColorMask 0', shader_source('StencilOnly'))
+
+    def test_bowl_water_follows_the_simulated_surface(self):
+        source = shader_source('BowlWater')
+        self.assertIn('Blend One OneMinusSrcAlpha ZWrite Off', source)
+        self.assertIn('clip(middle + (height * 2 - 1) * _FluidExtents.y - i.world.y)', source)
+        self.assertIn('a.position.y = (height + a.position.y) * 2 * _FluidExtents.y', source)
 
     def test_tree_cards_face_the_camera_in_every_pass(self):
         source = shader_source('Tree')

@@ -29,7 +29,9 @@ from urp_exposure import (
     LIGHT_CLIPS, convert_exposure_volume, convert_flare_script, convert_light_clip, convert_light_scripts, emission_scale)
 from urp_pickers import bind_pickers
 from urp_camera_identity import source_masks
+from urp_camera_masks import show_transparent_layer
 import urp_environment
+import urp_vehicle_water
 from urp_vegetation import MULTI_PIVOT, migrate_packages, transmittance
 from urp_tmp import migrate_dynamic_fonts
 from urp_texture_bindings import (
@@ -614,7 +616,7 @@ def migrate_material(path, assets, reference, changes):
     if clean_material and lit:
         restore_properties(
             clean_material, lines, reference, assets, changes, relative,
-            texture_mappings=not custom_target,
+            texture_mappings=not custom_target or target_shader_guid == SHADERS['ClearLit'],
         )
     if target_shader_guid == SHADERS.get('TextureLerp'):
         _copy_custom_texture(lines, '_MetallicGlossMap', '_OcclusionMap')
@@ -872,6 +874,8 @@ def main() -> int:
     upgrader_state = seed_urp_material_upgrade_state(args.project_dir, changes)
     guarded = guard_cs_files(assets_dir, changes)
     cameras = migrate_cameras(assets_dir, reference, changes)
+    show_transparent_layer(assets_dir, changes)
+    urp_vehicle_water.install(assets_dir, changes)
     migrate_light_clips(assets_dir, changes)
     migrate_packages(assets_dir, changes)
     transitions(assets_dir, changes)

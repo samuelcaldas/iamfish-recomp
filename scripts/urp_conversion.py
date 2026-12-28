@@ -191,7 +191,8 @@ SHADERS = {'Standard': '9849da350bd44eb39477174c5328dca4',
            'LaserGlow': '9849da350bd44eb39477174c5328dcd1',
            'Sparkle': '9849da350bd44eb39477174c5328dcd2', 'Trim': '9849da350bd44eb39477174c5328dcd3',
            'Bread': '9849da350bd44eb39477174c5328dcd4', 'Stink': '9849da350bd44eb39477174c5328dcd5',
-           'Atmosphere': '9849da350bd44eb39477174c5328dcd6', 'LensFlare': '9849da350bd44eb39477174c5328dcd7'}
+           'Atmosphere': '9849da350bd44eb39477174c5328dcd6', 'LensFlare': '9849da350bd44eb39477174c5328dcd7',
+           'ClearLit': '9849da350bd44eb39477174c5328dcda', 'StencilOnly': '9849da350bd44eb39477174c5328dcdb'}
 # Source shader files that map to one family whatever the material says.
 FAMILY_SOURCES = {
     'Shader Graphs_pbr_standard_transparent': 'Glass',
@@ -238,7 +239,11 @@ FAMILY_SOURCES = {
     'Shader Graphs_vfx_ocean_sparkle': 'Sparkle',
     'Shader Graphs_trim_house_01': 'Trim', 'Shader Graphs_BreadCollectible_Shader Graph': 'Bread',
     'Shader Graphs_StinkLines_ShaderGraph': 'Stink', 'Shader Graphs_AtmosphereHDRPShader': 'Atmosphere',
-    'HDRenderPipeline_LensFlare (HDRP Premultiplied)': 'LensFlare'}
+    'HDRenderPipeline_LensFlare (HDRP Premultiplied)': 'LensFlare',
+    'arbitrary_water_graph_unlit-stencilonly': 'StencilOnly'}
+# Lit sources whose transparent materials are glass or clear plastic.
+CLEAR_SOURCES = ('HDRP_Lit', 'Shader Graphs_WaterDepthTestLit', 'Shader Graphs_WaterDepthTestLit_MaskMap',
+                 'IamFish_Water_ZeroGeeWater', 'IamFish_Water_ZeroGeeWater_Plane', 'IamFish_Water_ZeroGeeWater_Tube')
 SOURCE = Path(__file__).parent / 'urp_shaders'
 
 
@@ -288,6 +293,8 @@ def shader_for(relative, source, reference):
     family = FAMILY_SOURCES.get(source_path.split('/')[-1].replace('.shader.meta', ''))
     if family:
         return SHADERS[family]
+    if source_path.split('/')[-1].replace('.shader.meta', '') in CLEAR_SOURCES and '_SurfaceType: 1' in source:
+        return SHADERS['ClearLit']
     if source_path.endswith('unlit-billboard.shader.meta'):
         return SHADERS['Billboard']
     if 'Instanced Indirect_Lit Translucent' in source_path:
