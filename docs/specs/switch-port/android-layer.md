@@ -56,13 +56,13 @@ Verified:
 - All 233 JNI slots are bound; GetVersion, FindClass, GetMethodID, NewStringUTF, GetStringUTFChars, RegisterNatives, GetJavaVM, GetEnv, ExceptionCheck tested on the host; an unimplemented slot logs and returns 0.
 - Host C drivers pass with `-Werror` (path mapping, errno and flag translation, stat and dirent layout, log lines, dl routing, `dl_iterate_phdr`, JNI table, RegisterNatives, boot call).
 - devkitA64 (`devkitpro/devkita64`) compiles every layer file with `-Wall -Wextra` and no diagnostics.
-- Every libc, sysbase, libm and libnx reference of the layer resolves in devkitA64's archives. Unresolved after that: the loader and game hooks (below) and zlib.
+- Every libc, sysbase, libm and libnx reference of the layer resolves in devkitA64's archives.
 
 Assumed, not verified on a device:
 - Bionic `_SC_PAGESIZE` is 40 (the value libunity passes); bionic `FILE` is 152 bytes; `pthread` and `sem` layouts only need the first bytes.
 - Thread attach and detach names match `switch/source/loader/thread_block.h` (on `fix/urp-588`); the weak declarations in `android_hooks.h` follow that header.
 - `ANativeWindow_fromSurface` returns the game's `iamfish_native_window()`.
-- Nothing has run on a console or emulator. No `.nro` has been linked yet (the layer is not merged with the loader).
+- Nothing has run on a console or emulator. The layer links with the loader in one `.nro` with no undefined symbols.
 
 ## Risks
 - Float and double returns: stubs return integer 0. `ASensor_getResolution` returns a float and is therefore unreliable (sensors are absent anyway).
@@ -70,16 +70,13 @@ Assumed, not verified on a device:
 - `futex` is a polling sleep, not a real wait queue. Expect latency under contention.
 - Newlib `strerror` and `perror` messages are newlib's, not bionic's.
 - Stat nanosecond fields are zero; directory entry types are unknown.
-- Zlib link: `-lz` (devkitPro portlib) must be added to the loader Makefile.
 - Static buffers in `readdir`, `dlopen` handle names and the looper token are not thread-safe.
 - The StreamingAssets read path uses Java `AssetManager` (`getAssets`), which is served only as an object; `open` and `list` are not served. Game files must be on the SD card under the mapped folders.
 
 ## Requests for other modules
 - Contract (`switch/include/iamfish_exports.h`): add a function, for example `int iamfish_android_start_player(void)`, that the game module or loader calls after `libunity` is loaded to run `UnityPlayer.initJni`. Without it nothing calls `initJni`.
-- Loader Makefile: link `-lz` (portlib zlib), and keep `source/android` in `SOURCE_DIRS` (already there).
 - Loader: call `iamfish_thread_attach` on the main thread (already documented in `thread_block.h`).
 - Game module: provide `iamfish_native_window()` and the EGL names.
-- Merge: `fix/urp-588` contains the loader; this layer has not been merged into `switch-android`, as the work was limited to its own branch.
 
 ## Threads and memory
 - Each thread finds its record through a thread-local pointer. The main thread and threads made by other modules get a record of their own.
