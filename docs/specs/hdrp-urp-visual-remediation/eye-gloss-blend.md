@@ -9,3 +9,7 @@
 For these two identified materials only, when their transparent and normal-alpha properties match, change URP `_SrcBlend` from 1 to 5, retaining `_DstBlend=10`, the default `_Blend=0`, `_ZWrite=0`, and authored color and texture data. The original HDRP effect preserves specular light at zero alpha; ordinary URP alpha blending cannot reproduce that reflection at zero alpha, so this is an interim approximation. Recovering eye highlights requires a compatible URP eye material and visual calibration. Unknown or changed blend modes must be reported without mutation.
 
 The migration must be reproducible and idempotent. A strict audit must check both identified assets and fail if the shader, transparent surface, blend factors, or depth write do not match. Rebuild and compare menu and gameplay eye close-ups before treating this issue as visually fixed.
+
+## Correction 2026-12-28
+
+The "glass spheres" had a second and dominant cause: the fog pass rebound color without depth, so the lenses were drawn through the fish. Captures with the pass disabled hide them correctly with the same materials. Commit `ddfbdee` restores depth, with a regression test in `tests/test_urp_height_fog.py`. See R3 in [root causes](root-causes.md).

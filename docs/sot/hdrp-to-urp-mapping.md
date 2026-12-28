@@ -42,3 +42,7 @@ This document describes automated conversion and remaining visual work; it is **
 |---|---|---|
 | `UnityEngine.Rendering.HighDefinition` | `#if UNITY_PIPELINE_HDRP` | Guarded in `GraphicsService`, `WaterMaps`, `WaterForcesService`, `VehicularWaterArbitrary`, `PCGraphicsSettings`, etc. |
 | `HDAdditionalCameraData`, `WaterGlobals`, `TranslucentShadowManager`, `FrameSettings*`, `HDCamera`, `DensityVolume` | `Assets/Scripts/Assembly-CSharp/UrpHdrpCompatStubs.cs` (`#if !UNITY_PIPELINE_HDRP`) | Preserves required signatures with zero Roslyn errors; the stub manager does not implement translucent shadows. `TranslucentShadowRenderer` is separately retained as a no-op URP component until its renderer feature is ported. |
+
+## Proposed unit conversion
+
+[ADR 0004](../adr/0004-reference-exposure.md) proposes replacing the provisional light mapping and neutral exposure above. The code does not implement it yet.

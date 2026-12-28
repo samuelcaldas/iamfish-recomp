@@ -8,6 +8,30 @@
 - **Related Mapping**: [HDRP → URP Mapping & Porting Status](../../sot/hdrp-to-urp-mapping.md)
 - **Related Strategy**: [ADR 0003: URP/EGL Migration](../../adr/0003-cross-platform-bridge-and-urp-egl-strategy.md)
 
+## Amendment 2026-12-28 (draft, awaiting user approval)
+
+The unit of work becomes the root cause, not the audit ID. Evidence and reach: [root causes](root-causes.md). Exposure rule: [ADR 0004](../../adr/0004-reference-exposure.md). On conflict, this section replaces sections 3 to 6.
+
+**Requirements**
+1. Lights, baked GI, reflection probes, sky, fog and emission share the reference exposure of ADR 0004, including values written by scripts and animation clips.
+2. Every material is assigned to a shader family with a known original program. No material falls back to URP/Lit without a recorded reason.
+3. Every opaque or cutout family supports lightmaps, light probes, shadow casting and depth.
+4. Transparents are tested against scene depth after every custom pass.
+5. No visual game script is compiled out while a scene still uses it.
+6. Custom shaders and passes have a GLES3 path or a recorded fallback for Android and Switch.
+
+**Acceptance**
+- `census_conversion_loss.py` reports every light within 1% of the ADR 0004 value and median exposed GI below 2 in each scene.
+- Zero textured materials that sample nothing, zero placeholder shaders with consumers, zero compiled-out scripts with consumers, apart from a listed and justified exception.
+- Paired captures of all 21 scenes from a completed build, at the same camera as the original for at least one view per scene, reviewed by the user.
+- The 588 records are closed as a consequence and remain a secondary ledger.
+
+**Edge cases**: volumes with compensation 0 or not overridden (`Exposure_18`, `_32`, `_48`, `_49`, `_58`); scenes without baked GI; assets shared by several scenes; repeated conversion must not scale twice.
+
+**Out of scope**: `HumanPathGraph` errors, new art, and performance tuning beyond choosing formats that fit the targets.
+
+**Replaced rules**: "exposure assets stay neutral" and "do not apply a global light-intensity multiplier".
+
 ## 2026-12-14 Repair Pass
 
 - `GameSettingsOptions` now accepts null and empty option arrays, clamps the selected index, hides unsupported rows, and guards button and label references. Preparation repairs older already-marked generated files instead of skipping them. The runtime smoke checks all six supported dropdown lists and exercises null, empty, singleton, and multi-value navigation.
