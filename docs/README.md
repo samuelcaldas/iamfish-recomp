@@ -11,6 +11,7 @@
 - [GLES3 readiness for Android](specs/hdrp-urp-visual-remediation/gles3-readiness.md): OpenGL ES 3.0 blockers with counts, the sky and fog and over-limit shader designs, texture formats and memory per scene class.
 - [Decompilation Scope & Blocker Inventory](sot/decompilation-blockers.md): Empirical Tier 1–3 managed decompilation counts, AssetRipper deferral rationale, and 9-category compilation/portability blockers.
 - [Specifications Index](specs/README.md): Feature and porting specifications (`docs/specs/`).
+- [Nintendo Switch Foundation](specs/switch-port/spec.md) and [Plan](specs/switch-port/plan.md): Read before any change under `switch/`.
 - [Android Runtime Readiness](specs/unity-extraction-android/android-runtime-readiness.md): Ranked Android IL2CPP blockers with evidence, the input and save answers, the Switch bridge needs, and open decisions. Read before any Android build or runtime change.
 - [Active 588-blocker implementation plan](plans/enchanted-inventing-falcon-of-e8951f5d-be63-4962-a1de-527c682d1657.md): Current execution plan, evidence gates, and verification order.
 - [ADR 0001: Spec-Driven Development](adr/0001-spec-driven-development.md): Adoption of Spec-Driven Development.

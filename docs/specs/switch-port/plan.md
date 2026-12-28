@@ -1,0 +1,17 @@
+# Plan: Nintendo Switch Foundation
+
+[Spec](spec.md). Three modules are built in parallel and meet only at [`switch/include/iamfish_exports.h`](../../../switch/include/iamfish_exports.h).
+
+| Module | Folder | Provides |
+|---|---|---|
+| Loader | `switch/source/loader/`, `switch/source/main.c`, `switch/Makefile` | ELF mapping, relocation, symbol lookup, thread pointer setup, start-up, log, `.nro` build |
+| Android layer | `switch/source/android/` | libc, pthread, liblog, libandroid, libdl and JNI as `libunity.so` expects them |
+| Game services | `switch/source/game/`, `scripts/switch_runtime/` | EGL and GLES, input, audio, saves, the C# side of `iamfish_switch_bridge`, data layout for the SD card |
+
+## Order
+1. Foundation: the three modules, with host tests and a symbol gate.
+2. Joint link: `libunity.so` resolved with zero missing symbols.
+3. First boot with the libraries of the first Android build, menu and one level.
+4. Memory, threads and frame rate on hardware.
+
+Steps 3 and 4 depend on the Android build and on a real console or emulator.
