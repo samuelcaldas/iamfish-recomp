@@ -45,4 +45,4 @@ This document describes automated conversion and remaining visual work; it is **
 
 ## Approved unit conversion
 
-[ADR 0004](../adr/0004-reference-exposure.md) replaces the provisional light mapping and neutral exposure above. `scripts/urp_exposure.py` implements it for lights, exposure volumes and the three light scripts. Baked GI, reflection probes, sky, emission and light animation clips are not converted yet.
+[ADR 0004](../adr/0004-reference-exposure.md) replaces the provisional light mapping and neutral exposure above. `scripts/urp_exposure.py` implements it for lights, exposure volumes and the three light scripts. `scripts/urp_baked_lighting.py` converts light probes and lightmaps, keeping BC6H lightmaps in BC6H (Android needs another format, still to be chosen). Emission is converted in the materials and in the standard and layered shaders. Reflection probes, sky and light animation clips are not converted yet.

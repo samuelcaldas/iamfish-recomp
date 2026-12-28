@@ -26,6 +26,11 @@ def light_intensity(source):
     return _number(float(source) * EXPOSURE / math.pi)
 
 
+def emission_scale(exposure_weight):
+    """Return the factor for an HDRP emissive color; weight 0 means HDRP ignores exposure."""
+    return 1 + (EXPOSURE - 1) * exposure_weight
+
+
 def post_exposure(fixed_exposure, compensation):
     """Return the EV offset of a volume from the reference exposure."""
     return REFERENCE_EV - (fixed_exposure - compensation)

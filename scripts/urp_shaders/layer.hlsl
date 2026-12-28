@@ -12,5 +12,5 @@
     metallic = lerp(metallic, packed.r * LAYERMetallicStrength, weight);
     smoothness = lerp(smoothness, lerp(LAYERGlossMin, LAYERGlossMax, packed.g), weight);
     occlusion = lerp(occlusion, packed.b, weight);
-    emission = lerp(emission, packed.a * LAYEREmissionColour.rgb * LAYEREmissiveColourIntensity * LAYEREnableEmission, weight);
+    emission = lerp(emission, packed.a * LAYEREmissionColour.rgb * (LAYEREmissiveColourIntensity * REFERENCE_EXPOSURE) * LAYEREnableEmission, weight);
 }

@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from urp_exposure import (EXPOSURE, LIGHT_SCRIPTS, convert_exposure_volume, convert_light_scripts,
                           light_intensity, light_scripts, post_exposure)
 from audit_urp_migration import audit_exposure_migration, URP_COLOR_ADJUSTMENTS_SCRIPT_GUID
+from migrate_hdrp_to_urp import convert_emission
+from urp_conversion import dissolve_shader, layered_shader, standard_shader
 from urp_reference import scene_data
 
 DISTANCE = next(guid for guid, rule in LIGHT_SCRIPTS.items() if rule['unit'] == 'authored')
@@ -98,6 +100,20 @@ class ExposureTests(unittest.TestCase):
     def test_candela_script_needs_no_unit_ratio(self):
         text = SCENE.replace(DISTANCE, FLASH).replace('_maxIntensity: 9000000', '_fullIntensity: 750')
         self.assertEqual(light_scripts(text), {'4': {'_fullIntensity': 750.0}})
+
+    def test_emission_follows_the_exposure_weight(self):
+        material = ('Material:\n  m_ShaderKeywords: \n  m_SavedProperties:\n    m_Floats:\n'
+                    '    - _EmissiveExposureWeight: {}\n    m_Colors:\n    - _EmissiveColor: {{r: {}, g: 0, b: 0, a: 1}}\n')
+        for weight, red, expected in ((1, 4096, 4096 * EXPOSURE), (0, 70, 70), (1, 0, 0)):
+            target = '  m_ShaderKeywords: _EMISSION\n  m_SavedProperties:\n    m_Colors:\n    - _EmissionColor: {r: 9, g: 9, b: 9, a: 1}'.splitlines()
+            convert_emission(material.format(weight, red), target)
+            self.assertIn(f'r: {expected:.6g},', target[3])
+            self.assertEqual('_EMISSION' in target[0], red > 0)
+
+    def test_shaders_expand_the_reference_exposure(self):
+        for shader in (standard_shader(), layered_shader(), dissolve_shader()):
+            self.assertNotIn('REFERENCE_EXPOSURE', shader)
+            self.assertIn(format(EXPOSURE, '.8g'), shader)
 
     def test_missing_target_component_is_reported(self):
         self.assertTrue(convert_light_scripts('%YAML 1.1\n', light_scripts(SCENE))[1])

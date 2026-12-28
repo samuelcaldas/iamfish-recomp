@@ -25,7 +25,7 @@ from urp_io import Changes, configure_manifest, write_changed, HDRP, VERSION
 from urp_conversion import LIT, RULE_VERSION, convert_cameras, transitions, resolve_texture
 from urp_conversion import LIGHTING, SHADERS, shader_for, install_shaders
 import urp_reference
-from urp_exposure import convert_exposure_volume, convert_light_scripts
+from urp_exposure import convert_exposure_volume, convert_light_scripts, emission_scale
 from urp_pickers import bind_pickers
 from urp_camera_identity import source_masks
 import urp_environment
@@ -522,6 +522,24 @@ def restore_properties(source, lines, reference, assets, changes, relative, text
             lines[first:last] = block
 
 
+COLOR_CHANNELS = re.compile(r"\b([rgb]): ([-+0-9.eE]+)")
+
+
+def convert_emission(source, lines):
+    """Write the exposed HDRP emissive color and enable emission only where it is visible."""
+    original = source.splitlines()
+    colors = _properties(original, "m_Colors")
+    target = _properties(lines, "m_Colors").get("_EmissionColor")
+    if "_EmissiveColor" not in colors or not target:
+        return
+    weight = _property_scalar(original, "m_Floats", "_EmissiveExposureWeight")
+    scale = emission_scale(float(weight) if weight is not None else 1.0)
+    value = original[colors["_EmissiveColor"][0]].partition(":")[2]
+    scaled = COLOR_CHANNELS.sub(lambda match: f"{match[1]}: {float(match[2]) * scale:.6g}", value)
+    lines[target[0]] = lines[target[0]].partition(":")[0] + ":" + scaled
+    _ensure_keyword(lines, "_EMISSION", any(float(match[1]) > 0 for match in COLOR_CHANNELS.findall(scaled)))
+
+
 def migrate_material(path, assets, reference, changes):
     original = path.read_text()
     relative = str(path.relative_to(assets))
@@ -680,6 +698,8 @@ def migrate_material(path, assets, reference, changes):
             _ensure_keyword(lines, keyword, prop in textures and _block_has_texture(lines, textures[prop]))
         if "_EmissionMap" in textures and _block_has_texture(lines, textures["_EmissionMap"]):
             _ensure_keyword(lines, "_EMISSION", True)
+    if clean_material and lit:
+        convert_emission(clean_material, lines)
     _ensure_keyword(lines, "_SURFACE_TYPE_TRANSPARENT", surface in ("1", "1.0"))
     _ensure_keyword(lines, "_ALPHATEST_ON", alpha_clip in ("1", "1.0"))
     _ensure_keyword(lines, "_NORMALMAP", bool(bump_map and _block_has_texture(lines, bump_map)))

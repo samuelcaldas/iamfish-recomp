@@ -2,7 +2,7 @@
 import json
 import re
 from pathlib import Path
-from urp_exposure import light_intensity
+from urp_exposure import EXPOSURE, light_intensity
 from urp_reference import GUID, MASK, OWNER, SCRIPT
 from urp_camera_masks import URP_CAMERA_DATA_GUID
 
@@ -198,7 +198,12 @@ def layered_shader():
     template = (SOURCE / 'Layered.shader.in').read_text()
     for key, lines in sections.items():
         template = template.replace('// ' + key, '\n'.join(lines))
-    return template
+    return with_exposure(template)
+
+
+def with_exposure(shader):
+    """Expand the ADR 0004 multiplier used by emission."""
+    return shader.replace('REFERENCE_EXPOSURE', format(EXPOSURE, '.8g'))
 
 
 def install_shaders(assets, changes):
@@ -263,7 +268,7 @@ def standard_shader():
     template = template.replace('// PROPERTIES', '\n'.join(properties))
     template = template.replace('// PARAMETERS', '\n'.join(parameters))
     template = template.replace('// TEXTURES', '\n'.join(f'TEXTURE2D({key});' for key in textures))
-    return template.replace('// LAYERS', (SOURCE / 'standard.hlsl').read_text())
+    return with_exposure(template.replace('// LAYERS', (SOURCE / 'standard.hlsl').read_text()))
 
 
 def dissolve_shader():

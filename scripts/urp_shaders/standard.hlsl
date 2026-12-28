@@ -12,5 +12,7 @@ occlusion = saturate(1 - (1 - lerp(packed.b, packed.g, _enableIfMODGIsUsed)) * _
 normalTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_normalMap, sampler_baseColour, uv), _normalMapStrength);
 half3 standalone = SAMPLE_TEXTURE2D(Texture2D_de65cdccc62040f28bf1363eefaf12cd, sampler_baseColour, uv).rgb;
 half3 energy = lerp(packed.aaa * (1 - _enableIfMODGIsUsed), standalone, _enableIfStandAloneIsUsed);
-emission = energy * (_enableEmission * _emissiveColourIntensity * _emissiveColour.rgb
-                   + _enableAlbedoEmission * _albedoEmissionIntensity * albedo);
+// Original graph: intensity is EV100, converted to nits as 2^(EV - 3); albedo emission replaces the color.
+half3 emissiveColour = _enableAlbedoEmission != 0 ? albedo : _emissiveColour.rgb;
+float emissiveEV = _enableAlbedoEmission != 0 ? _albedoEmissionIntensity : _emissiveColourIntensity;
+emission = _enableEmission != 0 ? energy * emissiveColour * (exp2(emissiveEV - 3) * REFERENCE_EXPOSURE) : 0;
