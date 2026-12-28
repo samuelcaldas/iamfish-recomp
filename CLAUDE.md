@@ -26,6 +26,7 @@ Unity `2020.3.9f1` project reconstruction and cross-platform port of *I Am Fish*
 - Desktop validation build & run: `python3 tools/build_desktop.py`
 - Android build: `python3 tools/build_android.py`
 - Switch `.nro` build: `python3 tools/build_switch.py`
+- Android runtime audit (read-only, writes `generated/android-runtime-audit.json`): `.venv/bin/python scripts/audit_android_runtime.py [--project PATH]`. Fixes (link.xml, Wwise opt-in guard, Rewired Android platform, StreamingAssets guard, AOT hints): `.venv/bin/python scripts/install_android_runtime.py [--check|--apply]`, run `--apply` after `prepare_unity_project.py` on every build. Readiness: [Android Runtime Readiness](docs/specs/unity-extraction-android/android-runtime-readiness.md).
 
 ## Quality Gates
 All changes must pass the automated gates documented in [Quality Gates](docs/sot/quality-gates.md) before advancing targets (**Linux → Android → Nintendo Switch**). Every new subsystem, migration pass, or bug fix must add or enrich an automated Quality Gate (static audit, compile check, or runtime/UI test) to prevent regressions:
