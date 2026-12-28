@@ -65,9 +65,9 @@ namespace IamFish.Rendering
             scene = activeScene;
         }
 
+        /// <summary>Also runs while the editor or player shuts down, when touching RenderSettings is a fatal error.</summary>
         public void Release()
         {
-            if (RenderSettings.customReflection == cube) RenderSettings.customReflection = null;
             CoreUtils.Destroy(cube);
             cube = null;
         }

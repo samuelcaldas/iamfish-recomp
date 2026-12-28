@@ -161,6 +161,12 @@ class FogInstallerTests(unittest.TestCase):
         self.assertIn('IamFishSkyModel.SunTransmittance', source)
         self.assertEqual(source.count('return ReferenceExposure * Intensity('), 2)
 
+    def test_sky_release_never_touches_render_settings(self):
+        """Unity destroys RenderSettings before the pipeline on exit; reading it there aborts the process."""
+        source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishSky.cs').read_text()
+        body = source.split('public void Release()')[1].split('private void Begin')[0]
+        self.assertNotIn('RenderSettings.', body)
+
     def test_tone_curve_runs_on_an_hdr_table_for_every_camera(self):
         root = Path(__file__).resolve().parents[1]
         source = (root / 'scripts/urp_fog/IamFishHeightFogFeature.cs').read_text()
