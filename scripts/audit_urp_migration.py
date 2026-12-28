@@ -37,9 +37,7 @@ from urp_camera_masks import audit_main_camera_volume_masks
 from urp_reachability import HIGH_PRIORITY_SCENES, serialized_scene_reachability
 from audit_urp_eye_gloss import audit as audit_eye_gloss
 from audit_urp_menu_vegetation import audit as audit_menu_vegetation
-import urp_reference
 from urp_exposure import convert_exposure_volume
-from urp_texture_bindings import source_shader_asset
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_DIR = ROOT / "generated" / "unity_project"
@@ -557,7 +555,7 @@ def scan_unbound_material_textures(assets_dir: Path) -> list[dict]:
             for row in _unbound_texture_materials(sorted(rg_files(assets_dir, "*.mat")), assets_dir)]
 
 
-def scan_texture_consumers(assets, shader_index, reference=None):
+def scan_texture_consumers(assets, shader_index):
     """Only count bindings with known shader support and enabled variants."""
     from urp_texture_bindings import missing_slots, supported_slots
 
@@ -575,10 +573,7 @@ def scan_texture_consumers(assets, shader_index, reference=None):
         guid = shader[1].lower()
         supported = supported_slots(assets.parent, shader_index, guid, text)
         relative = str(path.relative_to(assets))
-        missing = missing_slots(
-            guid, lines, populated, supported,
-            source_shader_asset(relative, reference),
-        )
+        missing = missing_slots(guid, lines, populated, supported)
         if missing:
             issues.append({"file": relative, "unverified": missing})
     return issues
@@ -1082,8 +1077,6 @@ def main() -> int:
     parser.add_argument("--strict", action="store_true", help="Exit 1 if HDRP blockers remain")
     parser.add_argument("--player-dir", type=Path, default=ROOT / "generated/builds/linux")
     parser.add_argument("--player-log", type=Path, default=ROOT / "generated/logs/linux_player_smoke.log")
-    parser.add_argument("--reference", type=Path, default=urp_reference.DEFAULT,
-                        help="independent source reference for source-specific texture semantics")
     args = parser.parse_args()
 
     assets_dir = args.project_dir / "Assets"
@@ -1119,13 +1112,7 @@ def main() -> int:
     player["storage_manifest"] = iamfish_storage.identity(args.player_dir)
     environment = audit_environment_feature(assets_dir, features)
     renderer_feature_count = len(features)
-    reference = None
-    if args.reference.is_file():
-        try:
-            reference = urp_reference.load(args.reference)
-        except (OSError, KeyError, ValueError, json.JSONDecodeError) as exc:
-            print(f"source reference unavailable; source-specific texture aliases stay open: {exc}", file=sys.stderr)
-    consumers = scan_texture_consumers(assets_dir, shader_asset_index, reference)
+    consumers = scan_texture_consumers(assets_dir, shader_asset_index)
     baseline_result = baseline_evidence(
         unbound_materials,
         volume_profiles["unsupported_hdrp_components"],

@@ -34,7 +34,7 @@ Shader "IAmFish/FAMILY"
             };
             struct Varyings {
                 float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 world : TEXCOORD1;
-                float objectOffset : TEXCOORD2; half4 color : COLOR;
+                float objectOffset : TEXCOORD2; half3 normal : TEXCOORD3; half4 color : COLOR;
             };
             // SOFT
             Varyings vert(Attributes a) {
@@ -44,6 +44,7 @@ Shader "IAmFish/FAMILY"
                 o.world = TransformObjectToWorld(a.position);
                 o.pos = TransformWorldToHClip(o.world);
                 o.uv = a.uv;
+                o.normal = TransformObjectToWorldNormal(a.normal);
                 o.objectOffset = dot(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), 1);
                 o.color = a.color;
                 return o;

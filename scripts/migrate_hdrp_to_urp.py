@@ -33,7 +33,7 @@ import urp_environment
 from urp_vegetation import MULTI_PIVOT, migrate_packages, transmittance
 from urp_tmp import migrate_dynamic_fonts
 from urp_texture_bindings import (
-    CUSTOM_TEXTURE_TARGETS, SOURCE_TEXTURE_TARGETS, sampled_properties, source_shader_asset,
+    CUSTOM_TEXTURE_TARGETS, sampled_properties, source_shader_asset,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -572,11 +572,6 @@ def migrate_material(path, assets, reference, changes):
             if (_block_has_texture(lines, tex_props[source]) and _block_has_texture(lines, tex_props[target])
                     and _texture_reference(lines, tex_props[source]) == _texture_reference(lines, tex_props[target])):
                 _remove_property(lines, "m_TexEnvs", target)
-
-    if not custom_target:
-        for source, target in SOURCE_TEXTURE_TARGETS.get(source_shader_path, {}).items():
-            if _copy_custom_texture(lines, source, target):
-                explicit_texture_bindings[source] = target
 
     # A previous migration pass used a too-broad one-texture heuristic. Remove
     # those generated copies when the source field names a normal, occlusion,

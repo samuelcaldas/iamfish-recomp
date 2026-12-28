@@ -164,7 +164,60 @@ def blinds_shader():
         {'_globalDarkening': 0.5, '_glassGloss': 1, '_blindsMaxDescent': 0.8, '_blindsOffsetSpeed': 0.1, 'Vector1_435F6109': 1})
 
 
+def trim_shader():
+    """Seven trims by row; the program adds trim E twice and trims C and F have a single gloss."""
+    colours = {f'_trim{trim}Colour0{n}': WHITE for trim in 'ABCDEG' for n in range(1, 5)}
+    glosses = {f'_trim{trim}Gloss': '(1,1,1,1)' for trim in 'ABDEG'}
+    floats = {'_globalMetallicStrength': 0, '_trimCGloss': 1, '_trimFGloss': 1}
+    floats.update({f'_trim{trim}{name}': 1 for trim in 'ABCDEFG' for name in ('NormalStrength', 'AOIntensity')})
+    chain = ''
+    for trim, limit in reversed((('A', 0.0625), ('B', 0.125), ('C', 0.25), ('D', 0.375), ('E', 0.5625), ('F', 0.75))):
+        paint = ' + '.join(f'_trim{trim}Colour0{n}.rgb * cell.{axis}' for n, axis in enumerate('xyzw', 1))
+        gloss = f'dot(_trim{trim}Gloss, cell)'
+        if trim == 'C':
+            paint = 'lerp(lerp(lerp(_trimCColour01.rgb, _trimCColour02.rgb, i.color.r), _trimCColour03.rgb, i.color.g), _trimCColour04.rgb, i.color.b)'
+        if trim == 'F':
+            paint = '_trimFColour.rgb'
+        if trim in 'CF':
+            gloss = f'_trim{trim}Gloss'
+        if trim == 'E':
+            paint, gloss = f'2 * ({paint})', f'2 * {gloss}'
+        chain += (f'if (row <= {limit}) {{ paint = {paint}; gloss = {gloss}; bump = _trim{trim}NormalStrength; '
+                  f'shade = _trim{trim}AOIntensity; }}\n')
+    return opaque_shader('Trim', ['_baseColourMap'], {'_baseColourMap': 'white', '_mgoMap': 'white', '_normalMap': 'bump'},
+                         {**colours, '_trimFColour': WHITE, **glosses}, floats, read('trim').replace('// TRIMS\n', chain))
+
+
+def bread_shader():
+    crust, bumps = 'Texture2D_7f49436ac46542be995c35a789bd803f', 'Texture2D_ce499e3d047c4fc38bc6dcf1beecdd6e'
+    colour = 'Color_3bb7fadb9a6640729ef9d38cc1f57b3f'
+    floats = {f'Vector1_{name}': 0 for name in ('8ba9a60d6e7f4b28889fb05869a1bbaf', '4252f6a524af4109a3f1250ed4591861',
+                                              '792ba9e405a14937a32d5c379d47c0ec')}
+    return opaque_shader('Bread', [crust], {crust: 'white', bumps: 'bump'}, {colour: WHITE}, floats,
+                         filled('bread', CRUST=crust, BUMPS=bumps, COLOUR=colour), vertex=read('bread_vertex'))
+
+
+def stink_shader():
+    names = {'WARPTILING': 'Vector2_f2994cc84dfd40aaa6a49065267007c1', 'WARPPANNING': 'Vector2_d0918da20e184b10a558e03df88bce7a',
+             'TILING': 'Vector2_fd72a95580574cdd9a3dee948e223353', 'PANNING': 'Vector2_530e50cf005e4808a8b136e96178ceec',
+             'REMAP': 'Vector2_e3614decfaf04808a3d62a66853ae263'}
+    smoke, colour = 'Texture2D_fc8252af3d79458cbdafdc0f40de5cf8', 'Color_44ba0ca6e12b49049fd9545282c431d8'
+    warping, softness = 'Vector1_25857ca78a9f48d5908b48079068fe64', 'Vector1_20320469b72e4ef48c433e29ca903a4d'
+    return opaque_shader('Stink', [smoke], {smoke: 'white'}, {colour: ZERO, **{name: IDENTITY for name in names.values()}},
+                         {warping: 0, softness: 0},
+                         filled('stink', **names, SMOKE=smoke, COLOUR=colour, WARPING=warping, SOFTNESS=softness),
+                         template='Unlit', soft=read('soft') + read('atlas'))
+
+
+def atmosphere_shader():
+    return opaque_shader('Atmosphere', [], {}, {'_LightDirection': '(-0.47,0.57,0.6,0)', 'Color_B055460E': '(0,35.63922,47.93726,1)'},
+                         {'Vector1_A857B7B9': 1, 'Vector1_C8E704C5': 18, 'Boolean_ACB3B4BD': 1, 'Vector1_95F3B240': 5,
+                          'Vector1_AF3075F1': 2}, read('atmosphere'), template='Unlit')
+
+
 PROP_FAMILIES = {'JetSpray': spray_shader, 'Mist': mist_shader, 'Stomach': stomach_shader, 'Atlas': atlas_shader,
                  'Bottles': bottle_shader, 'Neon': neon_shader, 'Hedge': hedge_shader, 'Web': web_shader,
-                 'Suction': suction_shader, 'Curtains': curtains_shader, 'Blinds': blinds_shader}
-GLOW_FAMILIES = {'Laser': laser_shader, 'LaserGlow': laser_glow_shader, 'Sparkle': sparkle_shader}
+                 'Suction': suction_shader, 'Curtains': curtains_shader, 'Blinds': blinds_shader, 'Trim': trim_shader,
+                 'Bread': bread_shader}
+GLOW_FAMILIES = {'Laser': laser_shader, 'LaserGlow': laser_glow_shader, 'Sparkle': sparkle_shader, 'Stink': stink_shader,
+                 'Atmosphere': atmosphere_shader}

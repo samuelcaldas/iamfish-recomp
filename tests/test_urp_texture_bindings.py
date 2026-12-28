@@ -161,9 +161,9 @@ class TextureBindings(unittest.TestCase):
             with self.subTest(graph=graph):
                 reference, result = self.migrate_graph(graph, *slots)
                 self.assertIn(SHADERS[family], result)
-                self.assertEqual(audit.scan_texture_consumers(self.assets, audit.collect_shader_asset_index(self.root), reference), [])
+                self.assertEqual(audit.scan_texture_consumers(self.assets, audit.collect_shader_asset_index(self.root)), [])
 
-    def test_bread_collectible_diffuse_and_normal_bind_to_lit_slots(self):
+    def test_bread_collectible_keeps_its_original_texture_slots(self):
         diffuse = 'Texture2D_7f49436ac46542be995c35a789bd803f'
         normal = 'Texture2D_ce499e3d047c4fc38bc6dcf1beecdd6e'
         self.write_material(diffuse, normal, guid=SHADER)
@@ -185,13 +185,10 @@ class TextureBindings(unittest.TestCase):
         migration.migrate_material(self.material, self.assets, reference, changes)
         result = self.material.read_text()
 
-        self.assertIn(f'_BaseMap:\n        m_Texture: {{fileID: 2800000, guid: {TEXTURE}, type: 3}}', result)
-        self.assertIn(f'_BumpMap:\n        m_Texture: {{fileID: 2800000, guid: {NORMAL_TEXTURE}, type: 3}}', result)
-        keywords = next(line for line in result.splitlines() if line.startswith('  m_ShaderKeywords:'))
-        self.assertIn('_NORMALMAP', keywords)
-        self.assertIn(f'{diffuse}:', result)
-        self.assertIn(f'{normal}:', result)
-        self.assertEqual(audit.scan_texture_consumers(self.assets, self.index, reference), [])
+        self.assertIn(f"guid: {SHADERS['Bread']}", result)
+        self.assertIn(f'{diffuse}:\n        m_Texture: {{fileID: 2800000, guid: {TEXTURE}, type: 3}}', result)
+        self.assertIn(f'{normal}:\n        m_Texture: {{fileID: 2800000, guid: {NORMAL_TEXTURE}, type: 3}}', result)
+        self.assertEqual(audit.scan_texture_consumers(self.assets, audit.collect_shader_asset_index(self.root)), [])
         self.assertIsNone(migration.migrate_material(self.material, self.assets, reference, changes))
 
     def test_colour_dropped_by_unity_is_restored_once_from_the_source(self):

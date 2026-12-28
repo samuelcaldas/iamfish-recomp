@@ -8,15 +8,6 @@ CUSTOM_TEXTURE_TARGETS = {
     'Texture2D_8ED1370B': '_BaseMap', '_baseColour': '_BaseMap',
     '_normalMap': '_BumpMap', '_Normal': '_BumpMap', '_occlusionMap': '_OcclusionMap',
 }
-SOURCE_TEXTURE_TARGETS = {
-    # The collectible graph explicitly labels these independent inputs as
-    # Diffuse and Normal. Keep both source values while binding them to the
-    # URP/Lit slots that actually sample them.
-    'Shader/Shader Graphs_BreadCollectible_Shader Graph.shader.meta': {
-        'Texture2D_7f49436ac46542be995c35a789bd803f': '_BaseMap',
-        'Texture2D_ce499e3d047c4fc38bc6dcf1beecdd6e': '_BumpMap',
-    },
-}
 SERIALIZED_ALIASES = {
     LIT: {**CUSTOM_TEXTURE_TARGETS, '_baseColourMap': '_BaseMap',
           '_UnlitColorMap': '_BaseMap', '_baseColourMaskAlpha': '_BaseMap'},
@@ -76,11 +67,10 @@ def _texture_block(lines, bounds) -> list[str]:
     return [line.strip() for line in lines[start + 1:end] if line.strip()]
 
 
-def missing_slots(guid, lines, populated, supported, source_shader_path=None) -> list[str]:
+def missing_slots(guid, lines, populated, supported) -> list[str]:
     """Two slots sharing a texture are aliases only for an explicit matching Lit copy."""
     missing = populated.keys() - supported
-    aliases = dict(SERIALIZED_ALIASES.get(guid, {}))
-    aliases.update(SOURCE_TEXTURE_TARGETS.get(source_shader_path, {}))
+    aliases = SERIALIZED_ALIASES.get(guid, {})
     for source, target in aliases.items():
         if source not in missing or target not in supported or target not in populated:
             continue
