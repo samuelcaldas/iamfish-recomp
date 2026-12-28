@@ -1,0 +1,185 @@
+// Editor-side Android player build for I Am Fish (ARM64, IL2CPP, OpenGL ES 3, development).
+//
+// Installed into Assets/Editor by scripts/build_unity_android.py and run headlessly with:
+//   -buildTarget Android -executeMethod IamFishAndroidBuild.BuildAndroidPlayer
+//     -iamfishAndroidOutput /work/build_out/IAmFish.apk [-iamfishBuildScenes all|0,2,...]
+//
+// Only core UnityEditor APIs are used, so this file also compiles in the Linux build.
+// The wrapper runs against a copy of ProjectSettings, so the settings below never reach the Linux build.
+// Log lines use the [IamFishAndroidBuild] tag, which parse_unity_build_log reads.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+public static class IamFishAndroidBuild
+{
+    private const string OutputPath = "/work/build_out/IAmFish.apk";
+    private const string PackageId = "com.example.iamfishport";
+    private const string Tag = "[IamFishAndroidBuild]";
+
+    public static void BuildAndroidPlayer()
+    {
+        try
+        {
+            Run();
+        }
+        catch (Exception ex)
+        {
+            Debug.LogError($"{Tag} Unhandled build exception: {ex}");
+            EditorApplication.Exit(1);
+        }
+    }
+
+    private static void Run()
+    {
+        string output = ReadArgument("-iamfishAndroidOutput");
+        if (output != OutputPath)
+        {
+            throw new InvalidOperationException("Use the managed Android build wrapper.");
+        }
+        if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
+        {
+            throw new InvalidOperationException("Start Unity with -buildTarget Android.");
+        }
+        string[] scenes = SelectScenes(ReadArgument("-iamfishBuildScenes"));
+        if (scenes.Length == 0)
+        {
+            Debug.LogError($"{Tag} No enabled scenes in EditorBuildSettings.scenes.");
+            EditorApplication.Exit(1);
+            return;
+        }
+
+        IamFishUrpSetup.ConfigureUrp();
+        ConfigureSdkTools();
+        ConfigurePlayer();
+
+        Debug.Log($"{Tag} Building Android ARM64 IL2CPP -> {output} (scenes={scenes.Length}, development=True)");
+        var options = new BuildPlayerOptions
+        {
+            scenes = scenes,
+            locationPathName = output,
+            target = BuildTarget.Android,
+            targetGroup = BuildTargetGroup.Android,
+            options = BuildOptions.Development,
+            extraScriptingDefines = new[] { "DISABLESTEAMWORKS" }
+        };
+
+        BuildReport report = BuildPipeline.BuildPlayer(options);
+        BuildSummary summary = report.summary;
+        Debug.Log($"{Tag} BuildSummary result={summary.result} totalErrors={summary.totalErrors} totalWarnings={summary.totalWarnings} totalSize={summary.totalSize} outputPath={summary.outputPath}");
+        LogStepMessages(report, summary.result);
+        EditorApplication.Exit(summary.result == BuildResult.Succeeded ? 0 : 1);
+    }
+
+    private static string ReadArgument(string name)
+    {
+        string[] args = Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i] == name)
+            {
+                return args[i + 1];
+            }
+        }
+        return null;
+    }
+
+    private static string[] SelectScenes(string filter)
+    {
+        var enabled = new List<string>();
+        foreach (EditorBuildSettingsScene scene in EditorBuildSettings.scenes)
+        {
+            if (scene != null && scene.enabled && !string.IsNullOrEmpty(scene.path))
+            {
+                enabled.Add(scene.path);
+            }
+        }
+        if (string.IsNullOrWhiteSpace(filter) || string.Equals(filter.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+        {
+            return enabled.ToArray();
+        }
+        var selected = new List<string>();
+        foreach (string token in filter.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (int.TryParse(token.Trim(), out int index) && index >= 0 && index < enabled.Count)
+            {
+                selected.Add(enabled[index]);
+            }
+        }
+        return selected.ToArray();
+    }
+
+    // The SDK, NDK and JDK are the copies bundled with this editor. Paths come from the editor
+    // itself, so they stay valid inside the sandbox where the editor is mounted at /opt/unity/Editor.
+    private static void ConfigureSdkTools()
+    {
+        string player = Path.Combine(EditorApplication.applicationContentsPath, "PlaybackEngines", "AndroidPlayer");
+        string sdk = Path.Combine(player, "SDK");
+        string ndk = Path.Combine(player, "NDK");
+        string jdk = Path.Combine(player, "OpenJDK");
+        foreach (string folder in new[] { sdk, ndk, jdk })
+        {
+            if (!Directory.Exists(folder))
+            {
+                throw new DirectoryNotFoundException($"Bundled Android tool folder is missing: {folder}");
+            }
+        }
+        EditorPrefs.SetString("AndroidSdkRoot", sdk);
+        EditorPrefs.SetString("AndroidNdkRootR19", ndk);
+        EditorPrefs.SetString("JdkPath", jdk);
+        EditorPrefs.SetBool("JdkUseEmbedded", true);
+    }
+
+    private static void ConfigurePlayer()
+    {
+        PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
+        PlayerSettings.SetApiCompatibilityLevel(BuildTargetGroup.Android, ApiCompatibilityLevel.NET_4_6);
+        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+        PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+        PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
+        PlayerSettings.colorSpace = ColorSpace.Linear;
+        PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
+        PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, PackageId);
+        PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel24;
+        PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel30;
+        PlayerSettings.Android.useAPKExpansionFiles = true;
+        EditorUserBuildSettings.androidBuildSystem = AndroidBuildSystem.Gradle;
+        EditorUserBuildSettings.androidBuildSubtarget = MobileTextureSubtarget.ASTC;
+        EditorUserBuildSettings.development = true;
+    }
+
+    private static void LogStepMessages(BuildReport report, BuildResult result)
+    {
+        if (report.steps == null)
+        {
+            return;
+        }
+        foreach (BuildStep step in report.steps)
+        {
+            if (step.messages == null)
+            {
+                continue;
+            }
+            foreach (BuildStepMessage message in step.messages)
+            {
+                bool failed = message.type == LogType.Error || message.type == LogType.Exception || message.type == LogType.Assert;
+                if (!failed)
+                {
+                    continue;
+                }
+                if (result == BuildResult.Succeeded)
+                {
+                    Debug.LogWarning($"{Tag} BuildStepDiagnostic step={step.name} type={message.type}: {message.content}");
+                }
+                else
+                {
+                    Debug.LogError($"{Tag} BuildStepError step={step.name} type={message.type}: {message.content}");
+                }
+            }
+        }
+    }
+}
