@@ -12,6 +12,7 @@ Example: .venv/bin/python scripts/urp_baked_lighting.py
 """
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -28,6 +29,8 @@ RGBA_HALF_BYTES = 8
 COEFFICIENT = re.compile(r'(?m)^(  (?:- |  )sh\[ ?\d+\]: )(\S+)$')
 PAYLOAD = re.compile(r'(?m)^(  _typelessdata: )([0-9a-f]*)$')
 
+NAME = re.compile(r'(?m)^  m_Name:.*$')
+NUMBER = re.compile(r'-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?')
 
 def scale_probes(text):
     return COEFFICIENT.sub(lambda match: match[1] + format(float(match[2]) * EXPOSURE, '.7g'), text)
@@ -80,6 +83,17 @@ def scale_lightmap(text):
     return text[:match.start(2)] + scaled.hex() + text[match.end(2):], error
 
 
+def same_values(first, second):
+    """Compare two assets by value: Unity rewrites small numbers without an exponent and fills in the name."""
+    if first == second:
+        return True
+    left, right = (re.split(r'[\s,{}\[\]]+', NAME.sub('', text)) for text in (first, second))
+    if len(left) != len(right):
+        return False
+    return all(a == b or (NUMBER.fullmatch(a) and NUMBER.fullmatch(b) and math.isclose(float(a), float(b), rel_tol=1e-5, abs_tol=1e-12))
+               for a, b in zip(left, right))
+
+
 def convert(clean, project, changes):
     report = {'probe_sets': 0, 'lightmaps': 0, 'max_encoding_error': 0.0, 'missing': []}
     sources = [(path, 'probe_sets') for path in sorted(clean.rglob('LightProbes*.asset'))]
@@ -91,7 +105,10 @@ def convert(clean, project, changes):
             continue
         text = path.read_text()
         converted, error = scale_lightmap(text) if kind == 'lightmaps' else (scale_probes(text), 0.0)
-        changes.write(target, converted)
+        if kind == 'probe_sets' and same_values(converted, target.read_text()):
+            changes.preserved.append(str(target.relative_to(project)))
+        else:
+            changes.write(target, converted)
         report[kind] += 1
         report['max_encoding_error'] = max(report['max_encoding_error'], error)
     return report

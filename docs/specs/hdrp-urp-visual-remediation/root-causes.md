@@ -107,6 +107,21 @@ Not visual approval. The dark and unchanged scenes point to R4 (no lightmap in c
 - Lens flares were loose quads. `HDRPLensFlare.cs` stores the light position in the mesh UVs and leaves placement to the vertex stage, which `URP/Lit` does not have. `extract_original_shaders.py --passes ForwardUnlit` recovers the program. Flares marked `MultiplyByLightColor` also read `Light.intensity`, which ADR 0004 scales down, so the migration multiplies the authored value back in that script.
 - Hedge cutout does not use texture alpha: the original depth program mixes utility red and blue by vertex colour and cuts at 0.5.
 
+## Result of P2 in a real build, 2026-12-28
+
+The player passes the smoke test: 20 of 20 scenes, 0 exceptions. The build itself is marked `FAILED` because the billboard shader did not compile, so that player has no light cards.
+
+| Change against P1 | Scenes |
+|---|---|
+| Surfaces and baked light now visible | Puffer_3, Flying_1, Flying_3 (black pixels 85% to 21%), SpaceShuttle |
+| Textures back, clipped white gone or reduced | Puffer_2, Piranha_2, GameIntro (39% to 11%), Aquarium |
+| Sky or exterior still white (R10) | Gold_1, Gold_2, Piranha_1, Puffer_1 |
+| Still dark | Flying_2, Piranha_3 |
+
+- The shader gate had passed that billboard error: the editor's message API returned nothing after a bundle build. It now also reads the editor log and compiles every `shader_feature` variant.
+- The 11 probe sets that `urp_baked_lighting.py --check` kept listing only differed in number format. The check now compares values.
+- **R9 fixed.** The original probes are half-float and hold up to 63,488 nits; the export clipped them to 8 bits. All 108 were matched to their originals by content.
+
 ### Families left for P5
 
 These need the realtime water maps, which are not produced yet: `SnapToWaterSurface` (2), `WaterDepthTestLit` (2) and its `MaskMap` variant (1), `ParticleLitWaterClip` (1), `ZeroGeeWater` (3), `unlit-stencilonly` (2), `StencilWriteShader` (1), `SSWaterLightAbsorption` (1) and `aquatic-plant-simple` (2, sway only). Until then they keep the `URP/Lit` conversion.

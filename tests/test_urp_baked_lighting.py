@@ -74,6 +74,11 @@ class BakedLightingTests(unittest.TestCase):
             self.assertIn(f'sh[ 0]: {1000 * EXPOSURE:.7g}', (project / 'LightProbes.asset').read_text())
             self.assertIn(f'sh[26]: {-20 * EXPOSURE:.7g}', (project / 'LightProbes.asset').read_text())
 
+    def test_unity_number_format_is_not_a_change(self):
+        from urp_baked_lighting import same_values
+        self.assertTrue(same_values('  m_Name: (Clone)\n a: -2.5E-08\n b: {}\n', '  m_Name: Probes\n a: -0.000000025\n b: []\n'))
+        self.assertFalse(same_values(' a: 1\n', ' a: 2\n'))
+
 
 if __name__ == '__main__':
     unittest.main()

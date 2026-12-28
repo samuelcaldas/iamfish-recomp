@@ -9,7 +9,7 @@ Args:    --clean DIR (untouched export) --project DIR --original DIR (IAmFish_Da
          --check (report only; exit 1 when something would change)
 Env:     none
 Output:  Cubemap/*.exr and scenes in --project; generated/reflection-probe-report.json
-Needs:   UnityPy and numpy (in .venv). The output derives from game data: never commit it.
+Needs:   UnityPy, numpy, Pillow and imagecodecs (in .venv). The output derives from game data: never commit it.
 Run it after scripts/migrate_hdrp_to_urp.py, never while a player build runs.
 Example: .venv/bin/python scripts/urp_reflection_probes.py --check
 """
@@ -19,19 +19,22 @@ import re
 import struct
 import sys
 import zlib
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from urp_exposure import EXPOSURE
 from urp_io import Changes
 
 ROOT = Path(__file__).resolve().parents[1]
 CUBEMAPS = 'Cubemap'
-HALF_RGBA = 17
+HALF_RGBA, BC6H = 17, 24
 HALF_MAX = 65504.0
 ROWS_PER_BLOCK = 16
 CUSTOM_MODE = 2
+CLIPPED_TOLERANCE = 4
 META_CHANGES = {'sRGBTexture': 0, 'cubemapConvolution': 1, 'seamlessCubemap': 1}
 DOCUMENT = re.compile(r'(?ms)^--- !u!(\d+) &(-?\d+)[^\n]*\n(.*?)(?=^--- !u!|\Z)')
 BAKED = re.compile(r'm_BakedTexture: \{fileID: 8900000, guid: (\w{32})')
@@ -83,6 +86,34 @@ def _raw_pixels(cubemap, folder):
         return source.read(stream.size)
 
 
+def _faces(cubemap, folder):
+    """Decode the first mip of all six faces, or None for formats that no probe uses."""
+    size, layout, data = cubemap.m_Width, int(cubemap.m_TextureFormat), _raw_pixels(cubemap, folder)
+    if layout == HALF_RGBA:
+        return np.frombuffer(data, '<f2').reshape(6 * size, size, 4)[..., :3]
+    if layout != BC6H:
+        return None
+    from urp_bc6h import BLOCK_BYTES, decode
+    stride, first = len(data) // 6, (size // 4) ** 2 * BLOCK_BYTES
+    return np.concatenate([decode(data[face * stride:face * stride + first], size, size) for face in range(6)])
+
+
+def matches(pixels, clipped):
+    """Tell whether the exported 8-bit image is a clipped copy of these pixels."""
+    if pixels is None or pixels.shape != clipped.shape:
+        return False
+    return float(np.abs(np.clip(pixels, 0, 1) * 255 - clipped).mean()) < CLIPPED_TOLERANCE
+
+
+def find_original(name, clipped, scene_index, load):
+    """Look in the scene's own file first, then in the files loaded before it."""
+    for index in range(scene_index, -1, -1):
+        pixels = load(index).get(name)
+        if matches(pixels, clipped):
+            return pixels
+    return None
+
+
 def original_probes(folder, scene_index):
     """Return {name: strip of six faces} for the scene's own asset file."""
     import UnityPy
@@ -92,11 +123,9 @@ def original_probes(folder, scene_index):
         if item.type.name != 'Cubemap':
             continue
         cubemap = item.read()
-        if int(cubemap.m_TextureFormat) != HALF_RGBA:
-            continue
-        size = cubemap.m_Width
-        faces = np.frombuffer(_raw_pixels(cubemap, folder), '<f2').reshape(6 * size, size, 4)
-        result[cubemap.m_Name] = faces[..., :3].astype(np.float32)
+        faces = _faces(cubemap, folder)
+        if faces is not None:
+            result[cubemap.m_Name] = faces.astype(np.float32)
     return result
 
 
@@ -170,18 +199,19 @@ def convert(clean, project, original, changes):
     stems = {re.search(r'guid: (\w+)', path.read_text())[1]: path.name[:-len('.png.meta')]
              for path in (source / CUBEMAPS).glob('*.png.meta')}
     scenes = re.findall(r'path: (Assets/.*\.unity)', (clean / 'ProjectSettings/EditorBuildSettings.asset').read_text())
+    load = lru_cache(maxsize=None)(lambda index: original_probes(original, index))
     rows = []
     for index, scene in enumerate(scenes):
         probes = scene_probes((clean / scene).read_text(errors='replace'))
         if not probes:
             continue
-        cubemaps = original_probes(original, index)
         for key, (guid, multiplier, _) in probes.items():
             stem = stems[guid]
-            pixels = cubemaps.get(re.sub(r'_\d+$', '', stem))
+            clipped = np.asarray(Image.open(source / CUBEMAPS / f'{stem}.png').convert('RGB'), np.float32)
+            pixels = find_original(re.sub(r'_\d+$', '', stem), clipped, index, load)
             row = {'scene': Path(scene).stem, 'probe': key, 'texture': stem, 'multiplier': multiplier}
             if pixels is None:
-                changes.pending.append(f"{row['scene']}: {stem} is not in sharedassets{index}")
+                changes.pending.append(f"{row['scene']}: {stem} has no matching original up to sharedassets{index}")
                 continue
             _replace_texture(assets, source, stem, pixels, changes)
             rows.append({**row, 'mean_nits': round(float(pixels.mean()), 2), 'max_nits': round(float(pixels.max()), 2)})
