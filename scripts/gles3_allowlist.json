@@ -1,0 +1,29 @@
+{
+  "description": "Hard GLES3 issues that are known and have a design. Each entry must match an issue; an entry that matches nothing fails the audit. Remove an entry when its fix lands.",
+  "entries": [
+    {
+      "rule": "fragment_texture_units",
+      "family": "Layered",
+      "reason": "25 textures in the forward pass against 16 units: 20 layer textures and 5 URP inputs. Fix designed, not built.",
+      "plan": "docs/specs/hdrp-urp-visual-remediation/gles3-readiness.md#layered"
+    },
+    {
+      "rule": "fragment_texture_units",
+      "family": "UrpTerrainLit",
+      "reason": "Terrain/Lit samples 13 splat textures plus URP inputs; at least 18 units in the forward pass. Fix designed, not built.",
+      "plan": "docs/specs/hdrp-urp-visual-remediation/gles3-readiness.md#terrain-lit"
+    },
+    {
+      "rule": "sky_fog_pass_vulkan_only",
+      "family": "csharp",
+      "reason": "The sky and height-fog full-screen pass is skipped on every API except Vulkan, so GLES3 has no sky or fog pass.",
+      "plan": "docs/specs/hdrp-urp-visual-remediation/gles3-readiness.md#sky-and-fog-pass"
+    },
+    {
+      "rule": "compute_api",
+      "family": "csharp",
+      "reason": "23 files reference ComputeShader, ComputeBuffer or GraphicsBuffer with no supportsComputeShaders check. Each must be shown off the GLES3 path or gated.",
+      "plan": "docs/specs/hdrp-urp-visual-remediation/gles3-readiness.md#compute-use-in-c"
+    }
+  ]
+}
