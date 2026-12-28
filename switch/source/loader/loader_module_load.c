@@ -162,16 +162,18 @@ static LoaderStatus map_library(const ElfReader *reader, const ElfFile *file, co
     return copy_segments(reader, file, module, map->write_base);
 }
 
-/* Relocations, the permission change, the instruction cache and the initializer list. */
+/* Relocations, the initializer list, the permission change and the instruction cache. */
 static LoaderStatus finish_library(const ElfReader *reader, const ElfFile *file, const LoaderMemBackend *mem,
                                    LoaderModule *module, LoaderImageMap *map) {
     LoaderStatus status = apply_all(reader, file, module, map->write_base, &module->dynamic);
     if (status == LOADER_OK) {
-        status = mem->commit(map, &module->layout);
+        status = collect_init(module, &module->dynamic, map->write_base);
+    }
+    if (status == LOADER_OK) {
+        status = mem->commit(map, &module->layout); /* the write view is gone after this */
     }
     if (status == LOADER_OK) {
         mem->flush_icache(map->runtime_base, module->layout.size);
-        status = collect_init(module, &module->dynamic, map->write_base);
     }
     return status;
 }

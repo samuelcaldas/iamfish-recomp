@@ -1,8 +1,8 @@
 /*
- * Library memory on Horizon. Executable pages cannot be made with svcSetMemoryPermission (it refuses
- * X), so each span is a CodeMemory object (svc 0x4B/0x4C, firmware 4.0.0+): the object is written
- * through an owner alias (RW) and mapped again as a slave with the span's final permission (RX or RW).
- * Both views are contiguous, so the write view and the runtime view keep the library's layout.
+ * Library memory on Horizon. The image is written into page-aligned heap memory, then moved to the code
+ * region with svcMapProcessCodeMemory, the call that also loads .nro files, on our own process handle.
+ * Each span gets its final permission afterwards. CodeMemory objects do not fit here: the kernel maps
+ * their slave view as R or RX only, and libraries need writable data next to their code.
  */
 #include <malloc.h>
 #include <string.h>
@@ -12,86 +12,50 @@
 #include "iamfish_exports.h"
 #include "loader_mem_backend.h"
 
-#define HORIZON_PAGE LOADER_PAGE_SIZE
+#define SVC_SET_PROCESS_MEMORY_PERMISSION 0x73
+#define SVC_MAP_PROCESS_CODE_MEMORY 0x77
 
-typedef struct {
-    Handle handle[ELF_MAX_PHNUM];
-    size_t object_count;
-    VirtmemReservation *runtime_reservation;
-    VirtmemReservation *owner_reservation;
-} HorizonMapState;
-
-static LoaderStatus find_reserved_range(size_t size, void **address, VirtmemReservation **reservation) {
-    virtmemLock();
-    *address = virtmemFindCodeMemory(size, 0);
-    if (*address != NULL) {
-        *reservation = virtmemAddReservation(*address, size);
-    }
-    virtmemUnlock();
-    return (*address != NULL && *reservation != NULL) ? LOADER_OK : LOADER_ERR_MEMORY_MAP;
+static bool can_map_code(void) {
+    return envGetOwnProcessHandle() != INVALID_HANDLE && envIsSyscallHinted(SVC_SET_PROCESS_MEMORY_PERMISSION) &&
+           envIsSyscallHinted(SVC_MAP_PROCESS_CODE_MEMORY);
 }
 
-static LoaderStatus find_owner_range(size_t size, void **address, VirtmemReservation **reservation) {
+static VirtmemReservation *reserve_runtime_range(size_t size, void **address) {
+    VirtmemReservation *reservation = NULL;
     virtmemLock();
-    *address = virtmemFindAslr(size, 0);
+    *address = virtmemFindCodeMemory(size, LOADER_PAGE_SIZE);
     if (*address != NULL) {
-        *reservation = virtmemAddReservation(*address, size);
+        reservation = virtmemAddReservation(*address, size);
     }
     virtmemUnlock();
-    return (*address != NULL && *reservation != NULL) ? LOADER_OK : LOADER_ERR_MEMORY_MAP;
+    return reservation;
 }
 
-static LoaderStatus create_object(const ImageSpan *span, Handle *handle, uint8_t *owner_at) {
-    size_t size = (size_t)(span->end - span->start);
-    void *source = memalign(HORIZON_PAGE, size);
+static void release_runtime_range(VirtmemReservation *reservation) {
+    virtmemLock();
+    virtmemRemoveReservation(reservation);
+    virtmemUnlock();
+}
+
+/* The heap copy stays allocated for good: the kernel keeps it as the backing of the mapped image. */
+static LoaderStatus horizon_reserve(LoaderImageMap *map, const ImageLayout *layout) {
+    void *runtime = NULL;
+    uint8_t *source;
+    if (!can_map_code()) {
+        iamfish_log("this homebrew launcher does not allow mapping code");
+        return LOADER_ERR_MEMORY_MAP;
+    }
+    source = memalign(LOADER_PAGE_SIZE, layout->size);
     if (source == NULL) {
         return LOADER_ERR_NO_MEMORY;
     }
-    memset(source, 0, size);
-    if (R_FAILED(svcCreateCodeMemory(handle, source, size))) {
+    memset(source, 0, layout->size);
+    map->handle = reserve_runtime_range(layout->size, &runtime);
+    if (map->handle == NULL) {
+        free(source);
         return LOADER_ERR_MEMORY_MAP;
     }
-    if (R_FAILED(svcControlCodeMemory(*handle, CodeMapOperation_MapOwner, owner_at, size, Perm_Rw))) {
-        return LOADER_ERR_MEMORY_MAP;
-    }
-    return LOADER_OK;
-}
-
-static LoaderStatus create_objects(HorizonMapState *state, const ImageLayout *layout, uint8_t *owner) {
-    for (size_t i = 0; i < layout->span_count; i++) {
-        const ImageSpan *span = &layout->spans[i];
-        uint8_t *at = owner + (span->start - layout->min_vaddr);
-        LoaderStatus status = create_object(span, &state->handle[i], at);
-        if (status != LOADER_OK) {
-            return status;
-        }
-        state->object_count = i + 1;
-    }
-    return LOADER_OK;
-}
-
-/* Reserves the runtime range and the writable owner range, then creates one object per span. */
-static LoaderStatus horizon_reserve(LoaderImageMap *map, const ImageLayout *layout) {
-    void *runtime = NULL;
-    void *owner = NULL;
-    HorizonMapState *state = calloc(1, sizeof *state);
-    LoaderStatus status;
-    if (state == NULL) {
-        return LOADER_ERR_NO_MEMORY;
-    }
-    status = find_reserved_range(layout->size, &runtime, &state->runtime_reservation);
-    if (status == LOADER_OK) {
-        status = find_owner_range(layout->size, &owner, &state->owner_reservation);
-    }
-    if (status == LOADER_OK) {
-        status = create_objects(state, layout, owner);
-    }
-    if (status != LOADER_OK) {
-        free(state);
-        return status;
-    }
-    map->handle = state;
-    map->write_base = owner;
+    map->write_base = source;
     map->runtime_base = (uint64_t)(uintptr_t)runtime;
     map->size = layout->size;
     return LOADER_OK;
@@ -104,22 +68,31 @@ static Permission span_permission(ImagePerm perm) {
     return (perm & IMAGE_PERM_WRITE) ? Perm_Rw : Perm_R;
 }
 
-static LoaderStatus horizon_commit(LoaderImageMap *map, const ImageLayout *layout) {
-    HorizonMapState *state = map->handle;
-    LoaderStatus status = LOADER_OK;
-    for (size_t i = 0; i < layout->span_count && status == LOADER_OK; i++) {
-        const ImageSpan *span = &layout->spans[i];
-        uint64_t at = map->runtime_base + (span->start - layout->min_vaddr);
-        uint64_t size = span->end - span->start;
-        if (R_FAILED(svcControlCodeMemory(state->handle[i], CodeMapOperation_MapSlave, (void *)(uintptr_t)at,
-                                          size, span_permission(span->perm)))) {
-            iamfish_log("code memory slave mapping refused at 0x%llx (%llu bytes)", (unsigned long long)at,
-                        (unsigned long long)size);
-            status = LOADER_ERR_MEMORY_MAP;
-        }
+static LoaderStatus protect_span(const LoaderImageMap *map, const ImageLayout *layout, const ImageSpan *span) {
+    uint64_t at = map->runtime_base + (span->start - layout->min_vaddr);
+    Result result = svcSetProcessMemoryPermission(envGetOwnProcessHandle(), at, span->end - span->start,
+                                                  span_permission(span->perm));
+    if (R_SUCCEEDED(result)) {
+        return LOADER_OK;
     }
-    free(state);
+    iamfish_log("permission refused at 0x%llx: 0x%x", (unsigned long long)at, result);
+    return LOADER_ERR_MEMORY_MAP;
+}
+
+static LoaderStatus horizon_commit(LoaderImageMap *map, const ImageLayout *layout) {
+    LoaderStatus status = LOADER_OK;
+    Result result = svcMapProcessCodeMemory(envGetOwnProcessHandle(), map->runtime_base,
+                                            (uint64_t)(uintptr_t)map->write_base, map->size);
+    release_runtime_range(map->handle);
     map->handle = NULL;
+    if (R_FAILED(result)) {
+        iamfish_log("code mapping refused at 0x%llx: 0x%x", (unsigned long long)map->runtime_base, result);
+        return LOADER_ERR_MEMORY_MAP;
+    }
+    map->write_base = NULL; /* the kernel took the heap view away */
+    for (size_t i = 0; i < layout->span_count && status == LOADER_OK; i++) {
+        status = protect_span(map, layout, &layout->spans[i]);
+    }
     return status;
 }
 

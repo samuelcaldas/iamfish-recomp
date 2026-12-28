@@ -15,7 +15,7 @@ typedef struct {
 typedef struct {
     /* Allocates the image with a writable view. The contents are zero. */
     LoaderStatus (*reserve)(LoaderImageMap *map, const ImageLayout *layout);
-    /* Gives every span its final permission. The write view must not be used for code after this. */
+    /* Gives every span its final permission. The write view is invalid after this. */
     LoaderStatus (*commit)(LoaderImageMap *map, const ImageLayout *layout);
     /* Makes the instruction cache see the code written through the write view. */
     void (*flush_icache)(uint64_t address, uint64_t size);

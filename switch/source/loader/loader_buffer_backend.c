@@ -30,8 +30,8 @@ int loader_buffer_last_view(const uint8_t **view, uint64_t *size) {
 }
 
 static LoaderStatus buffer_commit(LoaderImageMap *map, const ImageLayout *layout) {
-    (void)map;
     (void)layout;
+    map->write_base = NULL; /* as on Horizon, so a late use of the write view fails in host tests */
     return LOADER_OK;
 }
 

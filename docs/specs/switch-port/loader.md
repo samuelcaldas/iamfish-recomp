@@ -6,9 +6,9 @@
 ## What the loader does
 1. Reads the library from the SD card in place (no whole-file buffer): header, program headers, dynamic table, symbol and hash tables.
 2. Validates: ELF64, little endian, AArch64, shared object, segments inside the file, no writable and executable page, no `PT_TLS`, no packed Android relocations.
-3. Reserves one contiguous image. Each page span gets a CodeMemory object: written through a writable owner alias, mapped with its final permission (R+X for code, RW for data).
-4. Applies relocations through the write view, with runtime addresses computed from the load bias.
-5. Flushes the instruction cache, reads `DT_INIT` and `DT_INIT_ARRAY`, then runs them.
+3. Reserves one contiguous image. The image is written in heap memory, moved to the code region, and each span then gets its final permission (R+X for code, RW for data).
+4. Applies relocations and reads `DT_INIT` and `DT_INIT_ARRAY` through the heap view, before the move takes that view away.
+5. Flushes the instruction cache, then runs the initializers.
 6. Calls `JNI_OnLoad(vm, NULL)` when the library exports it and the Android layer provides a VM.
 
 Start-up order (`loader_startup.c`): `iamfish_android_init`, `iamfish_game_init`, then for each library in order: load, initializers, `JNI_OnLoad`. This is the same order as Unity's `NativeLoader` in `libmain.so`, which calls `dlopen` and then `JNI_OnLoad` for each library.
@@ -40,9 +40,9 @@ Read in place from the local editor, never copied. Numbers from `scripts/switch/
 - Every thread that runs library code must call attach first. The Android layer's pthread wrapper does this. The main thread is attached in `main.c`.
 
 ## Memory on Horizon
-- `svcSetMemoryPermission` refuses `Perm_X`. `svcMapProcessCodeMemory` needs another process handle, so the loader cannot use it on itself (libnx header: "used when loading NROs").
-- The loader uses CodeMemory (`svcCreateCodeMemory`, `svcControlCodeMemory`, firmware 4.0.0 and later). Owner mapping is RW, slave mapping is RX for code and RW for data. The two views are contiguous, so the relocation view and the runtime view keep the library's layout.
-- There is no RW to RX transition, because the permissions are set when each span is mapped.
+- `svcMapProcessCodeMemory` moves the image from the heap to the code region, using `envGetOwnProcessHandle()`. It is the same call that loads `.nro` files. `svcSetProcessMemoryPermission` then sets RX, RW or R per span.
+- CodeMemory objects (`svcCreateCodeMemory`) were tried first and dropped: as far as we know the kernel maps their slave view as R or RX only, so writable data would be refused.
+- The heap copy is never freed, because it backs the mapped image.
 
 ## Verified, assumed, missing
 **Verified (executed on the host):**
@@ -55,10 +55,9 @@ Read in place from the local editor, never copied. Numbers from `scripts/switch/
 - `horizon_backend.c`, `horizon_stubs.c`, `thread_block.c` on AArch64, and the full `.nro` (`tools/build_switch.py`, no warnings). The stub table exists in the linked ELF.
 
 **Assumed (to check first on a console or an emulator):**
-- CodeMemory accepts slave mappings with RW for data spans, and the slave addresses inside the reservation are allowed.
+- The homebrew launcher grants the process handle and both calls. The loader checks this and reports it.
 - Horizon leaves `TPIDR_EL0` zero for the main thread and keeps it per thread across switches (the thread context stores it).
-- The libnx default heap is large enough for the code memory source pages (about 38 MB for the Development `libunity.so` image, before `libil2cpp.so`). Not tuned.
-- Firmware 4.0.0 or later is available, so the CodeMemory calls are permitted for homebrew.
+- The libnx default heap is large enough for the image copies (about 38 MB for the Development `libunity.so` image, before `libil2cpp.so`). Not tuned.
 
 **Missing:**
 - Running any library code: the Android layer, the game module and `libil2cpp.so` are not built yet.
