@@ -381,6 +381,13 @@ def prepare_unity_library_cache(
     }
 
 
+def install_editor_scripts(project: Path) -> None:
+    """Refresh every editor script that the build runs, so the project never builds with an older version."""
+    from prepare_unity_project import IAMFISH_LINUX_BUILD_CS, IAMFISH_URP_SETUP_CS, ensure_cs_with_meta
+    ensure_cs_with_meta(project / "Assets/Editor/IamFishLinuxBuild.cs", IAMFISH_LINUX_BUILD_CS)
+    ensure_cs_with_meta(project / "Assets/Editor/IamFishUrpSetup.cs", IAMFISH_URP_SETUP_CS)
+
+
 def prepare_unity_project_overlay(
     resolved_project: Path, library_cache_dir: Path
 ) -> Path:
@@ -1819,8 +1826,7 @@ def main(argv: list[str] | None = None) -> int:
         if run_build:
             cache = resolve_library_cache_dir(resolved_project, args.library_cache_dir)
             storage.preflight(resolved_project, cache, args.docker_context, args.image, args.local_editor)
-            from prepare_unity_project import IAMFISH_LINUX_BUILD_CS, ensure_cs_with_meta
-            ensure_cs_with_meta(resolved_project / "Assets/Editor/IamFishLinuxBuild.cs", IAMFISH_LINUX_BUILD_CS)
+            install_editor_scripts(resolved_project)
             storage.start(resolved_output, build_mode)
             passed = False
             try:

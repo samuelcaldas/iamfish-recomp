@@ -26,15 +26,17 @@ Shader "Hidden/IAmFish/ExperimentalHeightFog"
             // The small cube already holds the sky in scene units; only the authored panorama needs more detail.
             float3 SkyColor(float3 ray, float mip)
             {
-                if (_Mode.x == 0) return GlossyEnvironmentReflection(ray, 0.5, 1);
-                return SAMPLE_TEXTURECUBE_LOD(_SkyCube, sampler_SkyCube, ray, mip).rgb;
+                float3 color = SAMPLE_TEXTURECUBE_LOD(_SkyCube, sampler_SkyCube, ray, mip).rgb;
+                if (_Mode.x == 0) color = GlossyEnvironmentReflection(ray, 0.5, 1);
+                return color;
             }
             float3 Background(float3 ray)
             {
-                if (_Mode.x != 1) return SkyColor(ray, 0);
+                float3 color = SkyColor(ray, 0);
                 float c = cos(_Rotation), s = sin(_Rotation);
                 ray.xz = mul(float2x2(c, -s, s, c), ray.xz);
-                return SAMPLE_TEXTURECUBE_LOD(_SpaceCube, sampler_SpaceCube, ray, 0).rgb * _SkyGain;
+                if (_Mode.x == 1) color = SAMPLE_TEXTURECUBE_LOD(_SpaceCube, sampler_SpaceCube, ray, 0).rgb * _SkyGain;
+                return color;
             }
             // Part of the fog in front of the surface that the sun reaches.
             float SunInFog(float3 ray, float range, float2 pixel)

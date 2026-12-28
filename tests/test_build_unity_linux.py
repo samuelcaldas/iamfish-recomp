@@ -976,5 +976,18 @@ class TestLiveLinuxBuildAndSmokeArtifacts(unittest.TestCase):
         self.assertEqual(smoke_eval["status"], "PASSED", msg=str(smoke_eval))
 
 
+class TestEditorScripts(unittest.TestCase):
+    def test_build_replaces_stale_editor_scripts(self) -> None:
+        with mock.patch.object(sys, "path", [str(REPO_ROOT / "scripts"), *sys.path]):
+            import build_unity_linux
+            with tempfile.TemporaryDirectory() as directory:
+                editor = Path(directory) / "Assets/Editor"
+                editor.mkdir(parents=True)
+                (editor / "IamFishUrpSetup.cs").write_text("// older version")
+                build_unity_linux.install_editor_scripts(Path(directory))
+                self.assertIn("ColorGradingMode.HighDynamicRange", (editor / "IamFishUrpSetup.cs").read_text())
+                self.assertTrue((editor / "IamFishLinuxBuild.cs").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
