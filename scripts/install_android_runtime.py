@@ -9,7 +9,8 @@ platform detection, Newtonsoft AOT hints, Android plugin `.meta` files.
 
 Args:
   --project PATH  Unity project root (default: <repo>/generated/unity_project).
-  --apply         Write the fixes (default is --check).
+  --check         Only read the project (default).
+  --apply         Write the fixes.
   --output PATH   JSON report (default: <repo>/generated/android-runtime-install.json).
 Env: none.
 Output: JSON report at --output; its path is printed last.
@@ -33,7 +34,9 @@ from android_runtime.installer import exit_code, install_android_runtime  # noqa
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Check or apply the Android runtime fixes.")
     parser.add_argument("--project", type=Path, default=REPO / "generated" / "unity_project")
-    parser.add_argument("--apply", action="store_true", help="write the fixes (default: check only)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="only read the project (default)")
+    mode.add_argument("--apply", action="store_true", help="write the fixes")
     parser.add_argument("--output", type=Path, default=REPO / "generated" / "android-runtime-install.json")
     return parser.parse_args(argv)
 

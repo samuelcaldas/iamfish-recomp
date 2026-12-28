@@ -39,6 +39,14 @@ class InstallerTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_documented_check_flag_runs_read_only(self):
+        before = snapshot(self.root)
+        run = subprocess.run([sys.executable, str(REPO / 'scripts/install_android_runtime.py'), '--check',
+                              '--project', str(self.root), '--output', str(Path(self._tmp.name) / 'out.json')],
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual(snapshot(self.root), before)
+
     def test_check_is_read_only_and_reports_pending(self):
         before = snapshot(self.root)
         report = install_android_runtime(self.root, apply=False)
