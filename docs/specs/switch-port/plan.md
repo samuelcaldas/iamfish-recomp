@@ -15,3 +15,6 @@
 4. Memory, threads and frame rate on hardware.
 
 Steps 3 and 4 depend on the Android build and on a real console or emulator.
+
+## Sub-docs
+- [Android layer](android-layer.md): evidence from the Unity libraries, start-up sequence, verified and assumed items, risks, and contract requests.
