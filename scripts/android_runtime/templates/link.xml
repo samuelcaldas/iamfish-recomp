@@ -1,0 +1,16 @@
+<!-- [iamfish-android-runtime] Managed stripping preserves for the IL2CPP Android build.
+     Whole assemblies are kept on purpose for the first build: they hold types that are
+     built by name (Type.GetType), by reflection (Newtonsoft, Rewired) or by serialized
+     component names (Wwise triggers). Narrow these once the audit shows no reflection left.
+     Regenerate with: .venv/bin/python scripts/install_android_runtime.py --apply -->
+<linker>
+  <assembly fullname="Assembly-CSharp" preserve="all" />
+  <assembly fullname="IAF.Wwise" preserve="all" />
+  <assembly fullname="IAF.Plugins" preserve="all" />
+  <assembly fullname="IAF.Scripts.Utils" preserve="all" />
+  <assembly fullname="IAF.Scripts.Utils.SDFr" ignoreIfMissing="1" preserve="all" />
+  <assembly fullname="Rewired_Core" preserve="all" />
+  <assembly fullname="Bossa" preserve="all" />
+  <assembly fullname="AwesomeTechnologies.VegetationStudioPro.Runtime" ignoreIfMissing="1" preserve="all" />
+  <assembly fullname="ZFTrack" ignoreIfMissing="1" preserve="all" />
+</linker>
