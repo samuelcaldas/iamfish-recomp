@@ -42,6 +42,7 @@ static const IamFishExport GAME_EXPORTS[] = {
     { "iamfish_save_read", (const void *)iamfish_save_read },
     { "iamfish_save_write", (const void *)iamfish_save_write },
     { "iamfish_save_exists", (const void *)iamfish_save_exists },
+    { "iamfish_save_remove", (const void *)iamfish_save_remove },
 };
 
 IamFishExportTable iamfish_game_exports(void) {

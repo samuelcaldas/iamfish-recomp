@@ -22,3 +22,7 @@ int32_t iamfish_save_write(const char *name, const void *data, size_t length) {
 int32_t iamfish_save_exists(const char *name) {
     return game_save_exists(game_save_stdio_fs(), IAMFISH_DATA_ROOT, name);
 }
+
+int32_t iamfish_save_remove(const char *name) {
+    return game_save_remove(game_save_stdio_fs(), IAMFISH_DATA_ROOT, name) == 0 ? 0 : -1;
+}

@@ -35,6 +35,7 @@ long game_save_load(const GameSaveFs *fs, const char *root, const char *name, vo
 
 /* Returns 1 when a save (or a recoverable backup) exists, 0 otherwise, -1 for an invalid name. */
 int game_save_exists(const GameSaveFs *fs, const char *root, const char *name);
+int game_save_remove(const GameSaveFs *fs, const char *root, const char *name);
 
 /* The stdio implementation used on the host and on Horizon (sdmc: is mounted as a stdio device). */
 const GameSaveFs *game_save_stdio_fs(void);

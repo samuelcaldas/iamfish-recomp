@@ -73,5 +73,6 @@ int iamfish_pad_rumble(int32_t player, float amp_low, float amp_high);
 int32_t iamfish_save_read(const char *name, void *buffer, size_t capacity);
 int32_t iamfish_save_write(const char *name, const void *data, size_t length);
 int32_t iamfish_save_exists(const char *name);
+int32_t iamfish_save_remove(const char *name);
 
 #endif /* IAMFISH_GAME_BRIDGE_H */

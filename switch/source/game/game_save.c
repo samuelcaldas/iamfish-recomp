@@ -131,6 +131,28 @@ long game_save_load(const GameSaveFs *fs, const char *root, const char *name, vo
     return fs->read_file(paths.final_path, buffer, capacity);
 }
 
+static int remove_if_present(const GameSaveFs *fs, const char *path) {
+    if (!fs->file_exists(path)) {
+        return 0;
+    }
+    return fs->remove_file(path) == 0 ? 0 : -1;
+}
+
+/* Deletes the save and any leftovers of an interrupted commit. Missing files are not an error. */
+int game_save_remove(const GameSaveFs *fs, const char *root, const char *name) {
+    SavePaths paths;
+    if (fs == NULL || resolve_paths(root, name, &paths) != 0) {
+        return -1;
+    }
+    if (remove_if_present(fs, paths.final_path) != 0) {
+        return -1;
+    }
+    if (remove_if_present(fs, paths.backup_path) != 0) {
+        return -1;
+    }
+    return remove_if_present(fs, paths.temp_path);
+}
+
 int game_save_exists(const GameSaveFs *fs, const char *root, const char *name) {
     SavePaths paths;
     if (fs == NULL || resolve_paths(root, name, &paths) != 0) {

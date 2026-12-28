@@ -385,6 +385,19 @@ static void test_save_stale_backup_is_replaced(void) {
     CHECK(!mem_exists("root/saves/s.sav.bak"));
 }
 
+static void test_save_remove_clears_all_copies(void) {
+    reset_mem();
+    CHECK(game_save_commit(&MEM_FS, "root", "r.sav", "data", 4) == 0);
+    CHECK(mem_rename("root/saves/r.sav", "root/saves/r.sav.bak") == 0);
+    CHECK(game_save_exists(&MEM_FS, "root", "r.sav") == 1);
+    CHECK(game_save_remove(&MEM_FS, "root", "r.sav") == 0);
+    CHECK(game_save_exists(&MEM_FS, "root", "r.sav") == 0);
+    CHECK(!mem_exists("root/saves/r.sav.bak"));
+    CHECK(game_save_remove(&MEM_FS, "root", "r.sav") == 0);
+    CHECK(game_save_remove(&MEM_FS, "root", "../escape.sav") == -1);
+    CHECK(game_save_remove(NULL, "root", "r.sav") == -1);
+}
+
 static void test_save_real_filesystem(void) {
     char root[] = "/tmp/iamfish_game_host_XXXXXX";
     char buffer[32];
@@ -425,6 +438,7 @@ int main(void) {
     test_save_round_trip_and_recovery();
     test_save_failed_publish_restores_old_save();
     test_save_stale_backup_is_replaced();
+    test_save_remove_clears_all_copies();
     test_save_real_filesystem();
     test_abi_names_reject_traversal();
     printf("game host checks: %d, failures: %d\n", g_checks, g_failures);
