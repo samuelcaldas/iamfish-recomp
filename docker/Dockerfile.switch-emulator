@@ -6,7 +6,7 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive TZ=America/Sao_Paulo LC_ALL=C.UTF-8
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl tar xvfb imagemagick xdotool procps tzdata \
+    ca-certificates curl tar xvfb imagemagick xdotool procps tzdata gdb-multiarch \
     libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libvulkan1 mesa-vulkan-drivers \
     libsdl2-2.0-0 libx11-6 libxcursor1 libxi6 libxrandr2 libxext6 libice6 libsm6 \
     libfontconfig1 libicu74 libssl3 \

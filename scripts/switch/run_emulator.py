@@ -19,7 +19,10 @@ Environment:
     IAMFISH_DOCKER_CONTEXT   default docker-dev
 
 Output:
-    outputs/switch_emulator/<timestamp>/{emulator.log,iamfish.log,shot_<s>.png,report.json}
+    outputs/switch_emulator/<timestamp>/{emulator.log,iamfish.log,shot_<s>.png,report.json}, plus crash.txt with
+    function names after a crash,
+    trace.txt with who asked for something that failed,
+    or threads.txt with where every thread was at the end
     Exit 0 when the game wrote its log and the emulator reported no crash, 1 otherwise, 2 on bad input.
 """
 from __future__ import annotations
@@ -35,12 +38,17 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "switch"))
+
+import symbolize  # noqa: E402
+
 RUNTIME = Path.home() / "source/iamfish-runtime/switch"
 IMAGE = "iamfish-switch-emulator:latest"
 GAME_LOG = Path("switch/iamfish/iamfish.log")
 GPU = Path("/dev/dri/renderD128")
+THREAD_SCRIPT = ROOT / "scripts/switch/dump_threads.py"
 CRASH = re.compile(r"Unhandled exception|Guest stack trace|Invalid memory access|InvalidMemoryRegion"
-                   r"|Undefined instruction|Break\(|Aborted|Segmentation fault", re.IGNORECASE)
+                   r"|Undefined instruction|Break\(|Break hit|Aborted|Segmentation fault", re.IGNORECASE)
 
 
 def crash_lines(text: str) -> list[str]:
@@ -50,7 +58,7 @@ def crash_lines(text: str) -> list[str]:
 
 def container_script(seconds: int, shots: list[int], debug: bool) -> str:
     """Shell run inside the container: virtual screen, emulator, timed screenshots, stop."""
-    flags = "--enable-debug-logs true" if debug else ""
+    flags = "--enable-gdb-stub" + (" --enable-debug-logs" if debug else "")
     lines = [
         "Xvfb :7 -screen 0 1280x720x24 >/dev/null 2>&1 &",
         "export DISPLAY=:7; sleep 2; cd /tmp",
@@ -63,6 +71,8 @@ def container_script(seconds: int, shots: list[int], debug: bool) -> str:
         lines.append(f"import -window root /out/shot_{moment}.png || true")
     lines.append(f"sleep $(({seconds} - elapsed))")
     lines.append("kill -0 $game 2>/dev/null && echo alive >/out/alive")
+    lines.append('[ -e /out/alive ] && timeout 60 gdb-multiarch -batch -ex "set architecture aarch64" '
+                 '-ex "target remote :55555" -x /app/dump_threads.py >/out/threads.raw 2>&1')
     lines.append("kill $game 2>/dev/null; sleep 2; kill -9 $game 2>/dev/null; true")
     return "\n".join(lines)
 
@@ -72,7 +82,8 @@ def docker_command(nro: Path, sd_root: Path, out: Path, script: str) -> list[str
     command = ["docker", "--context", context, "run", "--rm", "--init", "--network", "none", "--shm-size", "8g",
                "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/data", "-e", "XDG_RUNTIME_DIR=/tmp",
                "-v", f"{RUNTIME / 'emulator'}:/data", "-v", f"{sd_root}:/data/sdcard",
-               "-v", f"{nro}:/app/game.nro:ro", "-v", f"{out}:/out"]
+               "-v", f"{nro}:/app/game.nro:ro", "-v", f"{out}:/out",
+               "-v", f"{THREAD_SCRIPT}:/app/dump_threads.py:ro"]
     if GPU.exists():
         command += ["--device", str(GPU), "--group-add", str(GPU.stat().st_gid)]
     return [*command, IMAGE, "bash", "-c", script]
@@ -109,7 +120,18 @@ def main() -> int:
 
     game_text = read_text(game_log)
     (out / "iamfish.log").write_text(game_text, encoding="utf-8")
-    crashes = crash_lines(read_text(out / "emulator.log"))
+    emulator_text = read_text(out / "emulator.log")
+    crashes = crash_lines(emulator_text)
+    if crashes:
+        names = symbolize.symbolize(game_text, emulator_text)
+        (out / "crash.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
+    if "trace: 0x" in game_text:
+        traced = "\n".join(line for line in game_text.splitlines() if " trace: " in line)
+        named = symbolize.name_threads(game_text, emulator_text, traced)
+        (out / "trace.txt").write_text(named, encoding="utf-8")
+    if (out / "threads.raw").exists():
+        named = symbolize.name_threads(game_text, emulator_text, read_text(out / "threads.raw"))
+        (out / "threads.txt").write_text(named, encoding="utf-8")
     report = {"nro": str(args.nro), "alive_at_end": (out / "alive").exists(),
               "game_log_lines": len(game_text.splitlines()), "crashes": crashes[:20]}
     report["passed"] = bool(game_text) and not crashes and report["alive_at_end"]

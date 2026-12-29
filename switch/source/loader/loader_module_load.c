@@ -64,6 +64,9 @@ static LoaderStatus apply_all(const ElfReader *reader, const ElfFile *file, Load
         log_relocation_failure(module, status, &ctx);
         return status;
     }
+    /* scripts/switch/symbolize.py reads this line to name crash addresses. */
+    iamfish_log("%s: bias 0x%llx size 0x%llx", module->name, (unsigned long long)module->bias,
+                (unsigned long long)module->layout.size);
     iamfish_log("%s: relocations R_AARCH64_RELATIVE=%zu ABS64=%zu GLOB_DAT=%zu JUMP_SLOT=%zu RELR=%zu",
                 module->name, ctx.relative, ctx.abs64, ctx.glob_dat, ctx.jump_slot, ctx.relr);
     return LOADER_OK;
