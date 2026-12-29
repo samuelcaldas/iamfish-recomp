@@ -84,6 +84,16 @@ static void inject_event(jobject event)
     call_player("nativeInjectEvent", "(Landroid/view/InputEvent;)Z", &argument, 1);
 }
 
+/* The first presses only, enough to tell a controller problem from one inside the game. */
+static void log_presses(const IamFishAndroidPad *previous, const IamFishAndroidPad *current)
+{
+    static int left = 20;
+    if (left > 0 && previous->pressed_keycodes_mask != current->pressed_keycodes_mask) {
+        iamfish_log("pad: Android keys 0x%x", (unsigned)current->pressed_keycodes_mask);
+        left--;
+    }
+}
+
 static void send_pad(void)
 {
     static IamFishAndroidPad previous;
@@ -96,6 +106,7 @@ static void send_pad(void)
     game_pad_android_convert(&state, &current);
     clock_gettime(CLOCK_MONOTONIC, &now);
     android_input_send_changes(&previous, &current, (jlong)now.tv_sec * 1000 + now.tv_nsec / 1000000, inject_event);
+    log_presses(&previous, &current);
     previous = current;
 }
 

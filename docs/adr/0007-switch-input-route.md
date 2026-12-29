@@ -1,6 +1,6 @@
 # ADR 0007: Switch input route
 
-- Status: Accepted on 2026-12-28. The bridge is built (`android_java_input.c`) and tested on the host. Input inside the running game is not verified yet.
+- Status: Accepted on 2026-12-28. The bridge is built (`android_java_input.c`) and tested on the host. In the emulator (2026-12-29) the pad opens the save screen and a new game from the main menu.
 - Date: 2026-12-28
 - Context: [Game services](../specs/switch-port/game-services.md#input), [ADR 0003](0003-cross-platform-bridge-and-urp-egl-strategy.md)
 

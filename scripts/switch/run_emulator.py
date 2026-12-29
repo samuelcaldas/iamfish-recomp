@@ -52,6 +52,7 @@ ARGUMENTS = Path("switch/iamfish/arguments.txt")
 GAME_LOG = Path("switch/iamfish/iamfish.log")
 GPU = Path("/dev/dri/renderD128")
 KEY_HOLD_SECONDS = 0.5
+FOCUS = "xdotool search --onlyvisible --name Ryujinx windowfocus >>/out/keys.log 2>&1; xdotool getwindowfocus getwindowname >>/out/keys.log 2>&1"
 KEY_ITEM = re.compile(r"(\d+(?:\.\d+)?):([A-Za-z0-9_]+)(?::(\d+(?:\.\d+)?))?")
 THREAD_SCRIPT = ROOT / "scripts/switch/dump_threads.py"
 CRASH = re.compile(r"Unhandled exception|Guest stack trace|Invalid memory access|InvalidMemoryRegion"
@@ -59,7 +60,8 @@ CRASH = re.compile(r"Unhandled exception|Guest stack trace|Invalid memory access
 
 
 def crash_lines(text: str) -> list[str]:
-    """Emulator log lines that mean the guest or the emulator died."""
+    """Emulator log lines that mean the guest or the emulator died. The thread dump at the end reads bad addresses."""
+    text = text.partition("GDB client connected")[0]
     return [line for line in text.splitlines() if CRASH.search(line)]
 
 
@@ -76,7 +78,7 @@ def key_events(text: str) -> list[tuple[float, str]]:
             raise ValueError(f"bad key item: {item}")
         moment, key, hold = float(match[1]), match[2], float(match[3] or KEY_HOLD_SECONDS)
         # Without a window manager nothing has the focus until asked.
-        events.append((moment, f"xdotool search --onlyvisible --name Ryujinx windowfocus; xdotool keydown {key}"))
+        events.append((moment, f"{FOCUS}; xdotool keydown {key}"))
         events.append((moment + hold, f"xdotool keyup {key}"))
     return events
 

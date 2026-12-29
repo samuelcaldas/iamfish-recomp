@@ -1,7 +1,7 @@
 /* Pure conversion from the logical pad to Android keycodes and axes. */
 #include "game_pad_android.h"
 
-/* KeyEvent keycodes. Face buttons follow position: Switch B is the south button, which Android calls A. */
+/* KeyEvent keycodes. Face buttons follow the letter: the game shows the letters of an Xbox pad, so its "A" must be A here. */
 enum {
     KEYCODE_DPAD_UP = 19,
     KEYCODE_DPAD_DOWN = 20,
@@ -33,8 +33,8 @@ static const struct {
     uint32_t logical;
     int slot;
 } KEY_TABLE[] = {
-    { IAMFISH_PAD_B, 0 }, /* south, Android A */
-    { IAMFISH_PAD_A, 1 }, /* east, Android B */
+    { IAMFISH_PAD_A, 0 },
+    { IAMFISH_PAD_B, 1 },
     { IAMFISH_PAD_X, 2 },
     { IAMFISH_PAD_Y, 3 },
     { IAMFISH_PAD_L, 4 },

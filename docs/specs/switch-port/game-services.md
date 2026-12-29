@@ -44,7 +44,7 @@ Each of these facts must be checked with the GL log on a real console or in an e
 
 - **ABI.** `iamfish_pad_read(player, IamFishPadState*)` and `iamfish_pad_rumble(player, low, high)` are exported. The logical button bits are `IAMFISH_PAD_*` in `game_bridge.h`. `game_pad_layout.c` maps libnx raw bits to them. `_Static_assert`s in `game_pad_nx.c` check every raw bit against libnx.
 - **Layouts.** Pro controller, Joy-Con pair, and single Joy-Con held vertically or sideways. Sideways layouts rotate the face and D-pad rings by a quarter turn. This is an assumption, to be checked on hardware.
-- **Android route.** `game_pad_android.c` converts the same state into Android keycodes and axes, the form Unity's Android input path reads. This is the route chosen in [ADR 0007](../../adr/0007-switch-input-route.md). Keycode constants come from the Android SDK values and are not checked against an NDK header.
+- **Android route.** `game_pad_android.c` converts the same state into Android keycodes and axes, the form Unity's Android input path reads. This is the route chosen in [ADR 0007](../../adr/0007-switch-input-route.md). Face buttons go by letter, because the game shows the letters of an Xbox pad: A confirms. Player 1 also reads the Joy-Cons attached to the console, which Horizon reports as a separate pad. Keycode constants come from the Android SDK values and are not checked against an NDK header.
 - **C# side.** `IamFishSwitchPadState` mirrors the C struct. `IamFishSwitchPadSnapshot` and `IamFishSwitchStick` map it to button tests and -1..1 axes with a 0.15 deadzone. These are pure and tested. Nothing connects them to Rewired, because the ADR route does not use them. They stay available for a native-path fallback.
 
 ## Audio
@@ -103,7 +103,7 @@ The host test builds with plain gcc and again with ASan and UBSan. The C# test s
 
 **Assumed, to check on hardware:** the GL limits and extension list (derived from source, see above); the sideways pad layouts; the Android keycode values; `IAMFISH_SWITCH_SHIM` being defined by the Switch build (nothing sets it yet).
 
-**Missing:** the audout pump and OpenSL subset; the Wwise study; the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console; the pad inside the game.
+**Missing:** the audout pump and OpenSL subset; the Wwise study; the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console; swimming with the sticks in a level.
 
 ## Contract requests
 

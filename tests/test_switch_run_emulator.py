@@ -21,6 +21,10 @@ class RunEmulatorTest(unittest.TestCase):
         self.assertIn("shot_10.png", script)
         self.assertNotIn("shot_55.png", script)
 
+    def test_the_thread_dump_is_not_a_crash(self):
+        self.assertEqual(run_emulator.crash_lines("GDB client connected\nInvalid memory access at 0x3C2F"), [])
+        self.assertEqual(len(run_emulator.crash_lines("Invalid memory access at 0x1\nGDB client connected")), 1)
+
     def test_keys_are_pressed_and_released_in_order(self):
         script = run_emulator.container_script(30, run_emulator.key_events("5:Z,7:Down:2"), False)
         self.assertLess(script.index("until_second 5.0; "), script.index("until_second 5.5; xdotool keyup Z"))

@@ -14,7 +14,7 @@ static IamFishPadLayout layout_for_style(u32 style) {
     if (style & HidNpadStyleTag_NpadFullKey) {
         return IAMFISH_PAD_LAYOUT_PRO;
     }
-    if (style & HidNpadStyleTag_NpadJoyDual) {
+    if (style & (HidNpadStyleTag_NpadJoyDual | HidNpadStyleTag_NpadHandheld)) {
         return IAMFISH_PAD_LAYOUT_JOYCON_PAIR;
     }
     if (style & HidNpadStyleTag_NpadJoyLeft) {
@@ -89,8 +89,11 @@ static int pad_rumble(int32_t player, float amp_low, float amp_high) {
 }
 
 void game_pad_nx_install(void) {
+    padConfigureInput(IAMFISH_PAD_MAX_PLAYERS, HidNpadStyleSet_NpadStandard); /* without it no button is reported */
     for (int i = 0; i < IAMFISH_PAD_MAX_PLAYERS; i++) {
-        padInitializeWithMask(&g_pads[i], 1ull << i);
+        /* Joy-Cons attached to the console are a separate pad, which plays as player 1. */
+        u64 handheld = i == 0 ? 1ull << HidNpadIdType_Handheld : 0;
+        padInitializeWithMask(&g_pads[i], (1ull << i) | handheld);
     }
     game_pad_abi_install(pad_source, pad_rumble);
 }

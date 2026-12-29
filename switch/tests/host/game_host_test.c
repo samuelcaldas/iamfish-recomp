@@ -163,12 +163,12 @@ static void test_android_convert(void) {
     IamFishAndroidPad a;
     memset(&s, 0, sizeof(s));
     s.connected = 1;
-    s.buttons = IAMFISH_PAD_B | IAMFISH_PAD_UP | IAMFISH_PAD_ZL;
+    s.buttons = IAMFISH_PAD_A | IAMFISH_PAD_UP | IAMFISH_PAD_ZL;
     s.left_x = 32767;
     s.left_y = 32767;
     s.right_y = -16384;
     game_pad_android_convert(&s, &a);
-    /* B is keycode A (slot 0), UP is DPAD_UP (slot 12), ZL is also keycode L2 (slot 6). */
+    /* A is keycode A (slot 0), UP is DPAD_UP (slot 12), ZL is also keycode L2 (slot 6). */
     CHECK(a.pressed_keycodes_mask == ((1u << 0) | (1u << 6) | (1u << 12)));
     CHECK(IAMFISH_ANDROID_KEY_SLOTS_CODES[0] == 96);
     CHECK(IAMFISH_ANDROID_KEY_SLOTS_CODES[12] == 19);
