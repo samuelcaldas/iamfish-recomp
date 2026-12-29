@@ -11,7 +11,7 @@ The original sounds, played at the right moments, on Linux, Android and Switch, 
 
 ## Evidence
 From `scripts/wwise/census_banks.py` and the decompiled game:
-- 22 banks of version 135, with 916 events, 1,380 sounds, 148 random or sequence containers, 7 switch containers, 3 layers, 34 music playlists and 182 attenuations. Every sound is Wwise Vorbis.
+- 22 banks of version 135, with 713 different events and 883 different sounds (916 and 1,380 when the copies in several banks count). Every sound is Wwise Vorbis.
 - 88% of the event actions stop, play or set a state: 734 play, 267 stop, 67 set state. The rest pause, resume, set volume or pitch.
 - The game posts events by name, sets parameters (RTPC) and states, and loads banks. It never asks for a callback or a play position.
 
@@ -25,7 +25,7 @@ From `scripts/wwise/census_banks.py` and the decompiled game:
 7. On Switch, sound leaves through `audout`, fed by Unity's own mixer.
 
 ## Acceptance
-- Each of the 916 events leads to decodable sound or to a valid other action, or is on the list of unsupported ones with a reason.
+- Each of the 713 events leads to decodable sound or to a valid other action, or is on the list of unsupported ones with a reason. Two are on it: `IceCube_Impacts` and `Roll_Glass_Default_OldPitched`, whose data the original game does not have either.
 - The length of every converted file equals the length in the header of its source.
 - In a run of the main menu and `Gold_1_Master`, the recorded output is not silent, and the log has no error of the player.
 
