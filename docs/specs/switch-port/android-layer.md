@@ -139,6 +139,10 @@ With `gpuSkinning` on, Unity bends characters in a compute shader. The Switch em
 
 The game allows 0.33 s of physics per frame, which is 20 steps. On a slow device each slow frame asks for 20 steps in the next one, and the frame rate stays at the bottom. The Android package allows 0.05 s, which is 3 steps (`limit_physics_steps` in `scripts/build_unity_android.py`). Below 20 frames per second the game now runs in slow motion. Measured on the emulator on 2026-12-29 in the opening scene of Gold_1: from 3 to 4 frames per second before, to 6 to 8 after. The other time is spread over the whole of Unity's drawing and scripts, with no single cause. A console was not measured.
 
+## The name of the controller
+
+Rewired chooses a button map by the name of the controller. The layer first said "Microsoft X-Box 360 pad". On Android such a pad sends its Back button as the BACK key, so Rewired waited for that key and `-` did nothing in the game. Sending BACK is no solution: the game's keyboard map reads the same key as pause and as B. The layer now says "Razer Serval". Its map in `ControllerDataFiles` has the same sticks, triggers and buttons, and takes this button from `BUTTON_SELECT`. `tests/test_switch_controller_name.py` compares both maps when the project is extracted.
+
 ## The controller lists its axes
 
-Unity ignores each axis that `InputDevice.getMotionRanges` does not list. The layer lists both sticks, both triggers and the directional cross (`android_java_input.c`). Tested in the emulator on 2026-12-29: the left stick moves the fish, A opens a menu entry and B closes it. The right stick, X, Y and the triggers were not tested in play.
+Unity ignores each axis that `InputDevice.getMotionRanges` does not list. The layer lists both sticks, both triggers and the directional cross (`android_java_input.c`). Tested in the emulator on 2026-12-29 with `-iamfish-player-probe`: the game receives both sticks, A, B, X, Y, L, R, ZL, ZR and `+`. The right stick turns the camera, ZR and ZL choose the control mode in the pause menu.

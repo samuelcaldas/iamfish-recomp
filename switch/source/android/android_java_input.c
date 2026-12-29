@@ -6,9 +6,11 @@
 #include "android_java.h"
 
 #define DEVICE_ID 1
-#define DEVICE_NAME "Microsoft X-Box 360 pad" /* a name Rewired maps by position */
-#define DEVICE_VENDOR 0x045e
-#define DEVICE_PRODUCT 0x028e
+/* Rewired picks the button map by this name. An Xbox 360 pad sends its Back button as the BACK key, which the game's
+ * keyboard map also reads as pause and B. The map of this pad is the same, but takes Back from BUTTON_SELECT. */
+#define DEVICE_NAME "Razer Serval"
+#define DEVICE_VENDOR 0x1532
+#define DEVICE_PRODUCT 0x0900
 #define SOURCE_GAMEPAD 0x00000401
 #define SOURCE_JOYSTICK 0x01000010
 #define ACTION_DOWN 0
