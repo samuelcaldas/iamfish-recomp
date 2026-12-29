@@ -21,6 +21,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from urp_effect_placeholders import hide_effect_stubs
 from urp_io import Changes, configure_manifest, write_changed, HDRP, VERSION
 from urp_conversion import LIT, RULE_VERSION, convert_cameras, transitions, resolve_texture
 from urp_conversion import LIGHTING, SHADERS, TERRAIN_LIT, shader_for, shader_source, install_shaders
@@ -924,6 +925,7 @@ def main() -> int:
     bind_pickers(assets_dir, changes)
     migrate_dynamic_fonts(assets_dir, changes)
     install_shaders(assets_dir, changes)
+    hide_effect_stubs(assets_dir, changes)
     environment_files = urp_environment.install(assets_dir, changes, reference=reference)
     volume_migration = migrate_volume_overrides(assets_dir, changes)
     materials = sorted(material_files(assets_dir))

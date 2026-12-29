@@ -11,7 +11,7 @@ HDRP builds this sky with compute shaders and 3D tables. The main target is Nint
 
 ## Decision
 1. `IamFishSkyModel` computes the sky on the CPU: single scattering in a spherical atmosphere plus Hillaire's isotropic multiple scattering. Each sky marches 1,008 rays into a table. Light, tints and gain are applied on lookup.
-2. `IamFishSky` fills one 64-pixel half-float cubemap from it. That cubemap is the background, the fallback reflection and the fog color, and its spherical harmonics are the ambient light. A scene's first sky is built at once; later changes are spread over frames.
+2. `IamFishSky` fills one 64-pixel half-float cubemap from it. That cubemap is the background, the fallback reflection and the fog color, and its spherical harmonics are the ambient light. A scene's first sky is built at once; later changes are spread over frames. Where Unity decodes reflections with a factor other than 1 (mobile targets), the reflection uses a copy divided by that factor.
 3. `IamFishHeightFogFeature` updates the sky on every graphics API. One camera drives it: a game camera with post-processing and no target texture.
 4. The main light is multiplied by the transmittance of the atmosphere before opaques are drawn. The original lit programs read the same constants.
 5. HDRI and gradient skies and the constant fog color are multiplied by `E`. The physical sky already gets `E` from the light. HDRP sent sky and fog colors as typed, so they are not converted from gamma.

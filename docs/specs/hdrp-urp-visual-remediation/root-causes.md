@@ -13,7 +13,7 @@
 | R4 | Custom shaders have no `LIGHTMAP_ON` path | about 9,477 of 13,748 lightmapped material slots | Confirmed in source |
 | R5 | Handwritten shaders differ from the originals: tint alpha ignored, linear emission instead of `exp2(x - 3)`, unlit cutout, no foliage shadows | 827 `pbr_standard` materials (176 lose a visible tint, 49 emissive), plus cutout, foliage and dissolve | Confirmed against original bytecode |
 | R6 | Shader families never ported and sent to URP/Lit | 789 billboard-light materials; 135 textured materials without `_BaseMap` | Confirmed by census |
-| R7 | VFX Graph shaders are placeholders | 41 shaders, 985 `VisualEffect` components, 17 scenes | Confirmed by census |
+| R7 | VFX Graph shaders are placeholders | 41 shaders, 985 `VisualEffect` components, 17 scenes | Confirmed by census; on Android they painted white triangles, see [Android-only defects](#android-only-defects-2026-12-29) |
 | R8 | Game scripts compiled out by `#if UNITY_PIPELINE_HDRP` | 23 `CutsceneCameraFX` (7 scenes: focus, exposure, vignette), 17 `TranslucentShadowManager`; liquid and water custom passes | Confirmed by player log and census |
 | R9 | Reflection probes exported as 8-bit PNG | 63 of 111 are the same pure white image | Confirmed by hash |
 | R10 | Sky gain, fog color, missing sky ambient, ACES in place of the authored curve | All scenes; 8 have no baked GI to hide it | Partly confirmed |
@@ -160,6 +160,15 @@ Not ported, one material each: `pbr_trickling_water` (wet and liquid layers), `P
 The layer `Human` (544 eye gloss renderers) is also skipped by the cameras, but the original had no pass for it, so it stays hidden.
 
 Two faults of the P4 player, both fixed: the tone pass read a texture Unity never bound, which turned 17 scenes flat grey, and the sky read `RenderSettings` while the editor was exiting, which made a finished build report failure.
+
+## Android-only defects, 2026-12-29
+
+| Cause | Reach | State |
+|---|---|---|
+| The exported VFX Graph shaders are stubs that paint white. Vulkan collapses their empty vertices, but OpenGL ES reads undefined positions. Hiding `vfx_BreadSparkle` alone removes the white triangles of the intro | 41 shaders, 985 components, 17 scenes | Fixed in code: `scripts/urp_effect_placeholders.py` makes them draw nothing until each fallback exists (ADR 0005) |
+| Unity multiplies the default reflection by a decode factor on mobile targets, and the sky cubemap is already in full range. Suspected cause of the white bubbles | Every surface outside a reflection probe | `IamFishSky` gives reflections a copy divided by the factor and logs it (`reflection decode scale`); to be confirmed on the next build |
+
+Ruled out by test: 16-bit lighting math, the aquarium glass, the water surface, and the fog, lighting and sky passes.
 
 ## Player log
 
