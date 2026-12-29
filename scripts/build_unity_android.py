@@ -177,6 +177,16 @@ def apply_texture_plan(project: Path) -> None:
         raise PreconditionError("the Android texture plan could not be applied")
 
 
+def convert_lightmaps(project: Path) -> Path:
+    """Copies of the lightmaps in formats the GPU reads. The converter needs the packages of .venv."""
+    target = storage.check(storage.ROOT / "cache/android-lightmaps")
+    command = [str(ROOT / ".venv/bin/python"), str(ROOT / "scripts/convert_android_lightmaps.py"),
+               "--assets", str(project / "Assets"), "--output", str(target)]
+    if subprocess.run(command, check=False).returncode != 0:
+        raise PreconditionError("the lightmaps could not be converted")
+    return target
+
+
 def install_sound(project: Path) -> None:
     """Sound player and converted sounds. Runs after the runtime fixes, which write the Wwise stub."""
     import install_game_audio
@@ -301,8 +311,8 @@ def require_writable_settings(project: Path) -> None:
         raise PreconditionError(f"Generated URP settings are not writable in the local editor: {settings}")
 
 
-def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, dict[str, Any]]:
-    """Shared-project steps (same as Linux) plus the Android-only ProjectSettings copy. Returns (overlay, settings copy, migration)."""
+def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path, dict[str, Any]]:
+    """Shared-project steps (same as Linux) plus the Android-only copies. Returns (overlay, settings, lightmaps, migration)."""
     cache = storage.library(project, storage.ANDROID_TARGET)
     storage.preflight(project, cache, "local-editor", EDITOR_IMAGE, True, storage.ANDROID_TARGET, "AndroidPlayer")
     handle_unity_lockfile(project, "local-editor", EDITOR_IMAGE, cache)
@@ -317,22 +327,23 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, dict
     apply_texture_plan(project)
     install_sound(project)
     install_effects(project)
+    lightmaps = convert_lightmaps(project)
     settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
     discard_compiled_scripts(cache)
     require_writable_settings(project)
-    return overlay, settings, migration
+    return overlay, settings, lightmaps, migration
 
 
 def run_build(args: argparse.Namespace, project: Path) -> dict[str, Any]:
     """Prepare the managed Library and project copy, run the editor, verify the artifacts, publish on success."""
     license_file = resolve_license(args)
-    overlay, settings, migration = prepare_project(project, license_file)
+    overlay, settings, lightmaps, migration = prepare_project(project, license_file)
     run_id = uuid.uuid4().hex
     output = storage.check(args.output_root / run_id)
     output.mkdir(parents=True, exist_ok=True)
     BUILD_LOG_PATH.unlink(missing_ok=True)
     command = storage.local_prefix(project, overlay, LOGS_DIR, license_file, output, temp="android",
-                                   overrides={"ProjectSettings": settings}) + unity_flags(args.scenes)
+                                   overrides={"ProjectSettings": settings}, asset_copies=lightmaps) + unity_flags(args.scenes)
     print(f"[build_unity_android] Building Android ARM64 IL2CPP in {output} (run={run_id})")
     started = time.monotonic()
     code, timed_out = run_editor(command, args.build_timeout)

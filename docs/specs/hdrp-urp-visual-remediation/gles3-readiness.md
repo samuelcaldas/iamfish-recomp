@@ -107,7 +107,7 @@ Native `.texture2D` files (no importer, 223), all under `Scenes/Game/Levels`:
 - dir (`_comp_dir`, 109): 70 BC7 and 39 RGBA32. Planned as ASTC 4x4 (1 byte per texel), since directional data is sensitive to banding.
 - shadowmask (`_comp_shadowmask`, 5, ARGB4444). Planned as ASTC 4x4.
 
-Directional lightmaps are in use, so `unity_LightmapInd` stays in the URP input count. Shadowmasks are in use too, so `unity_ShadowMask` stays. No converter exists yet. `scripts/urp_bc6h.py` decodes BC6H and can be reused.
+Directional lightmaps are in use, so `unity_LightmapInd` stays in the URP input count. Shadowmasks are in use too, so `unity_ShadowMask` stays. `scripts/convert_android_lightmaps.py` writes the converted copies, and the Android build shows them to Unity in place of the originals. The shared project keeps the desktop formats. No player has been built with them yet.
 
 ## Memory per scene class
 
@@ -122,7 +122,7 @@ Method. Bytes per texture are width times height times bytes per texel, times 4/
 
 Natives total 3.71 GB baseline and 1.55 GB planned. The largest level folders are Flying_3 (natives 1.28 GB baseline, 0.53 GB planned) and Piranha_3 (0.81 and 0.34).
 
-Peak scene including its natives: Flying_3_Master at 0.98 GB planned and 3.24 GB baseline. Piranha_3_Master is close (0.94 and 3.09 GB). The planned figures include converted lightmaps, and that converter does not exist yet. What the builds apply today is the importer part alone, so the peaks are about 1.73 GB (Flying_3) and 1.41 GB (Piranha_3).
+Peak scene including its natives: Flying_3_Master at 0.98 GB planned and 3.24 GB baseline. Piranha_3_Master is close (0.94 and 3.09 GB). The planned figures include converted lightmaps, which builds apply from 2026-12-29 on. Builds before that had the importer part alone, with peaks of about 1.73 GB (Flying_3) and 1.41 GB (Piranha_3).
 
 Against the Switch budget of about 3.2 GB for the whole game: the baseline peak for one scene is the whole budget, so the plan is needed. Today's peak leaves about 1.5 GB, and the planned one 2.2 GB, for meshes, buffers and everything else on that scene. Scene totals are not summed across the game, because scenes stream; whole-game totals are not computed. Switch samples ASTC on Tegra X1, but its formats and budget are measured separately, so these numbers are an estimate for Android only.
 

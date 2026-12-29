@@ -280,12 +280,13 @@ def player_environment():
             "MESA_SHADER_CACHE_DIR": str(cache / "mesa")}
 
 
-def local_prefix(project, overlay, logs, license_file=None, output=None, original=None, temp="local", overrides=None):
+def local_prefix(project, overlay, logs, license_file=None, output=None, original=None, temp="local", overrides=None, asset_copies=None):
     """Map local editor inputs to the same paths used by the Unity container.
 
     Editors that may run at the same time need different temp names: Unity's C# compiler
     server listens on a socket in /tmp and would serve another sandbox's project path.
     `overrides` maps a project folder name (e.g. "ProjectSettings") to a copy that is bound instead.
+    `asset_copies` is a folder with changed copies of single files of Assets, shown in place of the originals.
     """
     overrides = overrides or {}
     scratch = check(ROOT / "tmp" / temp)
@@ -327,4 +328,8 @@ def local_prefix(project, overlay, logs, license_file=None, output=None, origina
         source = Path(overrides.get(name, project / name))
         if source.is_dir():
             cmd.extend(["--bind", str(source), f"/work/unity_project/{name}"])
+    for copy in sorted(path for path in Path(asset_copies).rglob("*") if path.is_file()) if asset_copies else ():
+        name = copy.relative_to(asset_copies)
+        if (project / "Assets" / name).is_file():
+            cmd += ["--bind", str(copy), f"/work/unity_project/Assets/{name}"]
     return cmd + ["--chdir", "/work/unity_project", "--"]
