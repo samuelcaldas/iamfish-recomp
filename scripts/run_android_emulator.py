@@ -14,6 +14,7 @@ Usage:
 Arguments:
     --build DIR      folder with IAmFish.apk and IAmFish.main.obb (default: runtime builds/android/current)
     --shots LIST     seconds after launch at which a screenshot is taken
+    --press LIST     seconds after launch at which the controller's A button is pressed
     --skip-install   run the version already installed
     --scenes LIST    open these scenes directly with the game's smoke runner, which quits at the end. Frames
                      are saved all the time, since each scene stays only a few seconds.
@@ -93,10 +94,13 @@ def alive() -> bool:
     return bool(adb("shell", "pidof", PACKAGE, check=False).strip())
 
 
-def timed_shots(output: Path, shots: list[int]) -> None:
+def timed_shots(output: Path, shots: list[int], presses: list[int]) -> None:
     started = time.monotonic()
-    for second in shots:
+    for second, press in sorted([(shot, False) for shot in shots] + [(press, True) for press in presses]):
         time.sleep(max(0.0, second - (time.monotonic() - started)))
+        if press:
+            adb("shell", "input", "gamepad", "keyevent", "KEYCODE_BUTTON_A")
+            continue
         (output / f"shot_{second}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
 
 
@@ -110,7 +114,7 @@ def frames_until_exit(output: Path, limit: int = 600) -> None:
         time.sleep(0.4)
 
 
-def run(output: Path, shots: list[int], scenes: str) -> bool:
+def run(output: Path, shots: list[int], scenes: str, presses: list[int]) -> bool:
     """Launch the game and take the screenshots. Returns whether it ended as expected."""
     extra = f" -e unity '-iamfish-smoke-test -iamfish-smoke-scenes={scenes}'" if scenes else ""
     adb("shell", "am", "force-stop", PACKAGE)
@@ -123,7 +127,7 @@ def run(output: Path, shots: list[int], scenes: str) -> bool:
             if scenes:
                 frames_until_exit(output)
                 return "[SmokeTest] SUMMARY" in (output / "logcat.txt").read_text(errors="replace")
-            timed_shots(output, shots)
+            timed_shots(output, shots, presses)
             return alive()
         finally:
             logger.terminate()
@@ -149,6 +153,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the Android build on the local emulator.")
     parser.add_argument("--build", type=Path, default=DEFAULT_BUILD)
     parser.add_argument("--shots", default="30,60,120")
+    parser.add_argument("--press", default="")
     parser.add_argument("--skip-install", action="store_true")
     parser.add_argument("--scenes", default="")
     return parser.parse_args(argv)
@@ -162,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     start_emulator(output)
     if not args.skip_install:
         install(args.build)
-    finished = run(output, shots, args.scenes)
+    finished = run(output, shots, args.scenes, [int(value) for value in args.press.split(",") if value])
     report = summarize((output / "logcat.txt").read_text(errors="replace"), finished)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=1)[:4000])
