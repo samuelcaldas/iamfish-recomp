@@ -4,7 +4,9 @@
  * wrapper only adds the fake handling and the thread bookkeeping that GetCurrentSurface needs.
  */
 #include "game_egl.h"
+#include <GLES3/gl3.h>
 #include "game_egl_wrap.h"
+#include "game_gl_names.h"
 #include "game_bridge.h"
 #include "game_display.h"
 #include "game_memory_log.h"
@@ -178,6 +180,17 @@ EGLBoolean iamfish_egl_swap_buffers(EGLDisplay dpy, EGLSurface surface) {
     return ok;
 }
 
+static const GLubyte *get_string_i(GLenum name, GLuint index) {
+    typedef const GLubyte *(*GetStringiFn)(GLenum, GLuint);
+    static GetStringiFn driver_function = NULL;
+    const GLubyte *text;
+    if (driver_function == NULL) {
+        driver_function = (GetStringiFn)eglGetProcAddress("glGetStringi");
+    }
+    text = driver_function != NULL ? driver_function(name, index) : NULL;
+    return name == GL_EXTENSIONS ? (const GLubyte *)game_gl_name_for_unity((const char *)text) : text;
+}
+
 /* Names whose wrapper must be returned, so that a lookup through eglGetProcAddress sees the same behaviour. */
 static const struct {
     const char *name;
@@ -191,6 +204,7 @@ static const struct {
     { "eglQuerySurface", (__eglMustCastToProperFunctionPointerType)iamfish_egl_query_surface },
     { "eglGetCurrentSurface", (__eglMustCastToProperFunctionPointerType)iamfish_egl_get_current_surface },
     { "eglSwapBuffers", (__eglMustCastToProperFunctionPointerType)iamfish_egl_swap_buffers },
+    { "glGetStringi", (__eglMustCastToProperFunctionPointerType)get_string_i },
 };
 
 __eglMustCastToProperFunctionPointerType iamfish_egl_get_proc_address(const char *name) {

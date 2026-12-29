@@ -15,6 +15,7 @@ HOST_TEST = SWITCH / "tests" / "host" / "game_host_test.c"
 PURE_SOURCES = [
     "game_display.c",
     "game_egl.c",
+    "game_gl_names.c",
     "game_pad_abi.c",
     "game_pad_android.c",
     "game_pad_layout.c",

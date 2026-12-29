@@ -56,3 +56,7 @@ The emulator gives the game 3274 MiB, as full mode does. The partial Android bui
 - Repeat in applet mode.
 
 Until these readings exist, the verdict above is an estimate.
+
+## Lightmaps in BC6H and BC7
+
+The project stores lightmaps in BC6H and BC7. Phones do not read these formats, so Unity expands them there. The Switch GPU reads them, and `switch-mesa` offers `GL_EXT_texture_compression_bptc`, but Unity only looks for the desktop name. `game_gl_names.c` gives it that name, so no converter is needed on Switch. Android phones still need one.

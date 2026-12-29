@@ -13,6 +13,7 @@
 #include "game_bridge.h"
 #include "game_display.h"
 #include "game_egl.h"
+#include "game_gl_names.h"
 #include "game_pad_abi.h"
 #include "game_pad_android.h"
 #include "game_pad_layout.h"
@@ -378,7 +379,14 @@ static void test_abi_names_reject_traversal(void) {
     CHECK(iamfish_save_exists("../x") == -1);
 }
 
+static void test_gl_names(void) {
+    CHECK(strcmp(game_gl_name_for_unity("GL_EXT_texture_compression_bptc"), "GL_ARB_texture_compression_bptc") == 0);
+    CHECK(strcmp(game_gl_name_for_unity("GL_EXT_float_blend"), "GL_EXT_float_blend") == 0);
+    CHECK(game_gl_name_for_unity(NULL) == NULL);
+}
+
 int main(void) {
+    test_gl_names();
     test_display();
     test_egl_state();
     test_egl_binding_moves_between_threads();

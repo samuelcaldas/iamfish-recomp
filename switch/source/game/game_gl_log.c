@@ -23,7 +23,7 @@ static void log_integer(GetIntegervFn get_integer, const char *label, GLenum nam
 static void log_extension_flags(GetStringFn get_string) {
     const char *extensions = (const char *)get_string(GL_EXTENSIONS);
     static const char *const FLAGS[] = {
-        "GL_KHR_texture_compression_astc_ldr", "GL_EXT_color_buffer_float", "GL_EXT_float_blend",
+        "GL_KHR_texture_compression_astc_ldr", "GL_EXT_texture_compression_bptc", "GL_EXT_color_buffer_float", "GL_EXT_float_blend",
         "GL_OES_texture_float_linear", "GL_ARB_compute_shader", "GL_ARB_shader_atomic_counters",
     };
     if (extensions == NULL) {
