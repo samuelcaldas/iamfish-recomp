@@ -3180,7 +3180,9 @@ namespace IAmFish.Core.Bootstrap
 \t\t\tstring rpName = GraphicsSettings.currentRenderPipeline != null ? GraphicsSettings.currentRenderPipeline.GetType().Name : "None";
 \t\t\tDebug.Log($"[SmokeTest] GRAPHICS deviceType={SystemInfo.graphicsDeviceType} deviceName={SystemInfo.graphicsDeviceName} vendor={SystemInfo.graphicsDeviceVendor} version={SystemInfo.graphicsDeviceVersion} rp={rpName}");
 
-\t\t\tbool graphicsOk = SystemInfo.graphicsDeviceType == GraphicsDeviceType.Vulkan
+\t\t\tGraphicsDeviceType expectedDevice = Application.platform == RuntimePlatform.Android
+\t\t\t\t? GraphicsDeviceType.OpenGLES3 : GraphicsDeviceType.Vulkan;
+\t\t\tbool graphicsOk = SystemInfo.graphicsDeviceType == expectedDevice
 \t\t\t\t&& !string.IsNullOrEmpty(SystemInfo.graphicsDeviceName)
 \t\t\t\t&& SystemInfo.graphicsDeviceName.IndexOf("llvmpipe", StringComparison.OrdinalIgnoreCase) < 0
 \t\t\t\t&& SystemInfo.graphicsDeviceName.IndexOf("null", StringComparison.OrdinalIgnoreCase) < 0
@@ -3300,6 +3302,7 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t}
 
 \t\t\tint exitCode = passed ? 0 : 1;
+\t\t\tyield return new WaitForSecondsRealtime(ReadHoldSeconds());
 \t\t\tApplication.Quit(exitCode);
 \t\t\tyield return null;
 \t\t}
@@ -3608,6 +3611,22 @@ namespace IAmFish.Core.Bootstrap
 \t\t{
 \t\t\tstring path = SceneUtility.GetScenePathByBuildIndex(buildIndex);
 \t\t\treturn string.IsNullOrEmpty(path) ? $"index_{buildIndex}" : Path.GetFileNameWithoutExtension(path);
+\t\t}
+
+\t\tprivate const string HoldArgument = "-iamfish-smoke-hold=";
+
+\t\t// Seconds to keep the last scene open before the player quits, so that an emulator can photograph it.
+\t\tprivate static float ReadHoldSeconds()
+\t\t{
+\t\t\tforeach (string argument in Environment.GetCommandLineArgs())
+\t\t\t{
+\t\t\t\tif (argument.StartsWith(HoldArgument, StringComparison.Ordinal)
+\t\t\t\t\t&& float.TryParse(argument.Substring(HoldArgument.Length), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float seconds))
+\t\t\t\t{
+\t\t\t\t\treturn seconds;
+\t\t\t\t}
+\t\t\t}
+\t\t\treturn 0f;
 \t\t}
 
 \t\tprivate static List<int> ResolveRequestedScenes(string spec, int totalScenes)

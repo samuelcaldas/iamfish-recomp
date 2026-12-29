@@ -16,8 +16,7 @@ Arguments:
     --shots LIST     seconds after launch at which a screenshot is taken
     --skip-install   run the version already installed
     --scenes LIST    open these scenes directly with the game's smoke runner, which quits at the end. Frames
-                     are saved all the time, since each scene stays only a few seconds. The smoke summary
-                     reports graphicsOk=False on Android because it expects Vulkan.
+                     are saved all the time, since each scene stays only a few seconds.
 
 Environment:
     ANDROID_SDK_ROOT  default ~/Android/Sdk (holds emulator/ and the AVD named `iamfish`)

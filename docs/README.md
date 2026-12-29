@@ -15,6 +15,7 @@
 - [Android layer for the Switch port](specs/switch-port/android-layer.md): Read before changing `switch/source/android/` or the Android symbol gate.
 - [Switch game services](specs/switch-port/game-services.md): Read before changing `switch/source/game/`, the Switch C# runtime, its installer or the data packager (window, EGL, pad, saves, audio status, packaging).
 - [Game audio](specs/game-audio/spec.md), [Plan](specs/game-audio/plan.md): Read before changing sound, the Wwise stub or the bank converter.
+- [Particle fallback for effects](specs/effects-fallback/spec.md), [Plan](specs/effects-fallback/plan.md): Read before changing checkpoints, dust, rain, sparks or any other particle effect.
 - [Switch memory budget](specs/switch-port/memory-budget.md): Read before judging whether a scene fits full or applet mode on the Switch.
 - [Android Runtime Readiness](specs/unity-extraction-android/android-runtime-readiness.md): Ranked Android IL2CPP blockers with evidence, the input and save answers, the Switch bridge needs, and open decisions. Read before any Android build or runtime change.
 - [Active 588-blocker implementation plan](plans/enchanted-inventing-falcon-of-e8951f5d-be63-4962-a1de-527c682d1657.md): Current execution plan, evidence gates, and verification order.
