@@ -9,8 +9,10 @@ typedef struct {
     size_t method_count;
     const android_served_field *fields;
     size_t field_count;
+    const char *class_name; /* the only class with these members, or NULL for any */
 } android_java_domain;
 
+extern const android_java_domain ANDROID_JAVA_AUDIO;
 extern const android_java_domain ANDROID_JAVA_DISPLAY;
 extern const android_java_domain ANDROID_JAVA_FILES;
 extern const android_java_domain ANDROID_JAVA_INPUT;

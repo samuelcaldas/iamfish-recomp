@@ -97,6 +97,7 @@ int android_jni_list_add(jobject list, jobject item);
 const char *android_jni_object_class(jobject object);
 const char *android_jni_object_text(jobject object);
 jclass android_jni_find_class(const char *name);
+jobject android_jni_new_direct_buffer(void *address, jlong size); /* java.nio.ByteBuffer over the caller's memory */
 void android_jni_pin_object(jobject object); /* never freed */
 void android_jni_retain(jobject object);
 void android_jni_release(jobject object);
@@ -111,7 +112,8 @@ jobject android_jni_pop_frame(jobject result);
 void android_jni_throw(const char *class_name, const char *message);
 
 /* Served members, looked up by name and signature. */
-const android_served_method *android_jni_find_method(const char *name, const char *signature);
+/* class_name is NULL when only the member is known. */
+const android_served_method *android_jni_find_method(const char *class_name, const char *name, const char *signature);
 const android_served_field *android_jni_find_field(const char *name, const char *signature);
 
 /* Argument parsing for the variadic Call<Type>Method functions. Returns the arg count. */

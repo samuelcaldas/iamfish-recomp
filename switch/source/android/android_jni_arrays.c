@@ -156,6 +156,37 @@ PRIMITIVE_ARRAY(Double, "D")
     bind(JNI_IDX_Get##NAME##ArrayRegion, (void *)get_region);                       \
     bind(JNI_IDX_Set##NAME##ArrayRegion, (void *)set_region)
 
+/* java.nio.ByteBuffer over native memory: the object holds the address and the size. */
+typedef struct {
+    void *address;
+    jlong size;
+} direct_buffer;
+
+jobject android_jni_new_direct_buffer(void *address, jlong size)
+{
+    direct_buffer content = {address, size};
+    jobject buffer = android_jni_new_object("java/nio/ByteBuffer", NULL);
+    android_jni_set_data(buffer, &content, sizeof content);
+    return buffer;
+}
+
+static direct_buffer content_of(jobject buffer)
+{
+    static const direct_buffer NONE = {NULL, -1};
+    size_t size = 0;
+    const direct_buffer *content = android_jni_object_data(buffer, &size);
+    return content != NULL && size == sizeof *content ? *content : NONE;
+}
+
+static jobject new_direct_buffer(JNIEnv *env, void *address, jlong size)
+{
+    (void)env;
+    return android_jni_local(android_jni_new_direct_buffer(address, size));
+}
+
+static void *get_direct_address(JNIEnv *env, jobject buffer) { (void)env; return content_of(buffer).address; }
+static jlong get_direct_capacity(JNIEnv *env, jobject buffer) { (void)env; return content_of(buffer).size; }
+
 void android_jni_bind_arrays(android_jni_bind_fn bind)
 {
     BIND_PRIMITIVE(Boolean);
@@ -172,4 +203,7 @@ void android_jni_bind_arrays(android_jni_bind_fn bind)
     bind(JNI_IDX_SetObjectArrayElement, (void *)set_object_element);
     bind(JNI_IDX_GetPrimitiveArrayCritical, (void *)get_elements);
     bind(JNI_IDX_ReleasePrimitiveArrayCritical, (void *)release_elements);
+    bind(JNI_IDX_NewDirectByteBuffer, (void *)new_direct_buffer);
+    bind(JNI_IDX_GetDirectBufferAddress, (void *)get_direct_address);
+    bind(JNI_IDX_GetDirectBufferCapacity, (void *)get_direct_capacity);
 }

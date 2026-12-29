@@ -9,6 +9,7 @@
 #include "android_random.h"
 #include "android_system_files.h"
 #include "android_trace.h"
+#include "android_audio_out.h"
 #include "android_vsync.h"
 #include "game_bridge.h"
 #include "iamfish_exports.h"
@@ -47,6 +48,25 @@ void android_trace_callers(const char *reason)
 }
 
 void android_vsync_wait(void)
+{
+}
+
+/* A speaker that counts. Reading heard_samples tells the tests what arrived. */
+volatile int heard_blocks = 0;
+volatile int heard_last = 0;
+
+int android_audio_open(int rate, size_t frames)
+{
+    return rate == 48000 && frames == 256 ? 0 : -1;
+}
+
+void android_audio_write(const int16_t *samples, size_t frames)
+{
+    heard_last = samples[frames * ANDROID_AUDIO_CHANNELS - 1];
+    heard_blocks++;
+}
+
+void android_audio_close(void)
 {
 }
 

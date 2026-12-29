@@ -174,9 +174,9 @@ static void log_unserved(const char *kind, const char *name, const char *signatu
                                                          : "jni: method is not served, GetMethodID returns NULL");
 }
 
-static jmethodID lookup_method(const char *name, const char *signature)
+static jmethodID lookup_method(const char *class_name, const char *name, const char *signature)
 {
-    const android_served_method *served = android_jni_find_method(name, signature);
+    const android_served_method *served = android_jni_find_method(class_name, name, signature);
     if (served == NULL) {
         log_unserved("method", name, signature);
     }
@@ -186,8 +186,7 @@ static jmethodID lookup_method(const char *name, const char *signature)
 static jmethodID get_method_id(JNIEnv *env, jclass clazz, const char *name, const char *signature)
 {
     (void)env;
-    (void)clazz;
-    return lookup_method(name, signature);
+    return lookup_method(android_jni_object_text(clazz), name, signature);
 }
 
 static jmethodID get_static_method_id(JNIEnv *env, jclass clazz, const char *name, const char *signature)

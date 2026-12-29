@@ -212,4 +212,4 @@ static const android_served_method METHODS[] = {
     {"findLibrary", "(Ljava/lang/String;)Ljava/lang/String;", 0, find_library},
 };
 
-const android_java_domain ANDROID_JAVA_LANGUAGE = {METHODS, ANDROID_COUNT(METHODS), NULL, 0};
+const android_java_domain ANDROID_JAVA_LANGUAGE = {METHODS, ANDROID_COUNT(METHODS), NULL, 0, NULL};

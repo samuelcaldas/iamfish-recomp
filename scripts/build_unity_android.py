@@ -177,6 +177,15 @@ def apply_texture_plan(project: Path) -> None:
         raise PreconditionError("the Android texture plan could not be applied")
 
 
+def install_sound(project: Path) -> None:
+    """Sound player and converted sounds. Runs after the runtime fixes, which write the Wwise stub."""
+    import install_game_audio
+    try:
+        install_game_audio.install_for_build(project)
+    except install_game_audio.InstallError as error:
+        raise PreconditionError(f"the game sound could not be installed: {error}") from error
+
+
 def copy_project_settings(project: Path, target: Path) -> Path:
     """Copy ProjectSettings for this build only, so Android settings never reach the shared project."""
     storage.check(target)
@@ -293,11 +302,12 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, dict
         raise PreconditionError(f"URP prebuild migration failed: {migration.get('error')}")
     cache.mkdir(parents=True, exist_ok=True)
     overlay = prepare_unity_project_overlay(project, cache)
-    settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
     remove_unwritable_script_assembly_cache(cache)
     install_android_scripts(project)
     install_runtime_fixes(project)
     apply_texture_plan(project)
+    install_sound(project)
+    settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
     discard_compiled_scripts(cache)
     require_writable_settings(project)
     return overlay, settings, migration

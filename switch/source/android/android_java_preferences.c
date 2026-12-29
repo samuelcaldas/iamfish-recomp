@@ -225,4 +225,4 @@ static const android_served_method METHODS[] = {
     {"entrySet", "()Ljava/util/Set;", 0, entry_set},
 };
 
-const android_java_domain ANDROID_JAVA_PREFERENCES = {METHODS, ANDROID_COUNT(METHODS), NULL, 0};
+const android_java_domain ANDROID_JAVA_PREFERENCES = {METHODS, ANDROID_COUNT(METHODS), NULL, 0, NULL};

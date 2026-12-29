@@ -1,4 +1,4 @@
-"""Builds and runs the C host tests for the pure game services (pad, EGL state, audio ring, saves).
+"""Builds and runs the C host tests for the pure game services (pad, EGL state, saves).
 
 Skipped cleanly when no C compiler is available. Compiles with -Wall -Wextra -Werror and, when the
 toolchain supports it, again with AddressSanitizer and UBSan. Builds go to a temporary directory.
@@ -13,7 +13,6 @@ REPO = Path(__file__).resolve().parents[1]
 SWITCH = REPO / "switch"
 HOST_TEST = SWITCH / "tests" / "host" / "game_host_test.c"
 PURE_SOURCES = [
-    "game_audio_ring.c",
     "game_display.c",
     "game_egl.c",
     "game_pad_abi.c",

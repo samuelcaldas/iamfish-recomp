@@ -39,7 +39,7 @@ static volatile jlong frame_time = 0;
 
 static jmethodID method(const char *name, const char *signature)
 {
-    const android_served_method *found = android_jni_find_method(name, signature);
+    const android_served_method *found = android_jni_find_method(NULL, name, signature);
     CHECK(found != NULL);
     return (jmethodID)found;
 }
@@ -268,6 +268,53 @@ static void test_message_queue(void)
     android_java_call_back(proxy, &(android_callback){"java/lang/Runnable", "run", "()V"}, NULL); /* would fail on target */
 }
 
+#define DEVICE "org/fmod/FMODAudioDevice"
+extern volatile int heard_blocks;
+extern volatile int heard_last;
+
+static jint fake_get_info(JNIEnv *env, jobject device, jint what)
+{
+    static const jint ANSWERS[] = {48000, 256, 4, 1};
+    (void)env;
+    (void)device;
+    return ANSWERS[what];
+}
+
+static jint fake_process(JNIEnv *env, jobject device, jobject buffer)
+{
+    typedef int16_t *(*address_fn)(JNIEnv *, jobject);
+    address_fn address = (address_fn)((void *const *)*env)[230]; /* GetDirectBufferAddress */
+    (void)device;
+    address(env, buffer)[256 * 2 - 1] = 77;
+    return 0;
+}
+
+static jmethodID device_method(const char *name, const char *signature)
+{
+    const android_served_method *found = android_jni_find_method(DEVICE, name, signature);
+    CHECK(found != NULL);
+    return (jmethodID)found;
+}
+
+static void test_audio_device(void)
+{
+    JNIEnv *env = android_jni_env();
+    JNINativeMethod natives[] = {{"fmodGetInfo", "(I)I", (void *)fake_get_info}, {"fmodProcess", "(Ljava/nio/ByteBuffer;)I", (void *)fake_process}};
+    jobject device = android_jni_NewObject(env, android_jni_find_class(DEVICE), device_method("<init>", "()V"));
+    CHECK(device_method("start", "()V") != method("start", "()V")); /* HandlerThread has a start of its own */
+    android_jni_CallVoidMethod(env, device, device_method("start", "()V")); /* no natives yet: no crash */
+    CHECK(!android_jni_CallBooleanMethod(env, device, device_method("isRunning", "()Z")));
+    android_jni_register(DEVICE, natives, 2);
+    android_jni_CallVoidMethod(env, device, device_method("start", "()V"));
+    CHECK(android_jni_CallBooleanMethod(env, device, device_method("isRunning", "()Z")));
+    while (heard_blocks == 0) {
+        usleep(1000);
+    }
+    CHECK(heard_last == 77);
+    android_jni_CallVoidMethod(env, device, device_method("close", "()V"));
+    CHECK(!android_jni_CallBooleanMethod(env, device, device_method("isRunning", "()Z")));
+}
+
 int main(void)
 {
     android_jni_init_tables();
@@ -281,6 +328,7 @@ int main(void)
     test_system_files();
     test_file_in_pieces();
     test_message_queue();
+    test_audio_device();
     if (failures == 0) {
         puts("java host checks: all passed");
     }

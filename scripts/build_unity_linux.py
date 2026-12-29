@@ -399,6 +399,15 @@ def install_editor_scripts(project: Path) -> None:
     ensure_cs_with_meta(project / "Assets/Editor/IamFishUrpSetup.cs", IAMFISH_URP_SETUP_CS)
 
 
+def install_sound(project: Path) -> None:
+    """Sound player and converted sounds, because prepare_unity_project.py writes the Wwise stub again."""
+    import install_game_audio
+    try:
+        install_game_audio.install_for_build(project)
+    except install_game_audio.InstallError as error:
+        raise PreconditionError(f"the game sound could not be installed: {error}") from error
+
+
 def prepare_unity_project_overlay(
     resolved_project: Path, library_cache_dir: Path
 ) -> Path:
@@ -1842,6 +1851,7 @@ def main(argv: list[str] | None = None) -> int:
             cache = resolve_library_cache_dir(resolved_project, args.library_cache_dir)
             storage.preflight(resolved_project, cache, args.docker_context, args.image, args.local_editor)
             install_editor_scripts(resolved_project)
+            install_sound(resolved_project)
             discard_compiled_scripts(cache)
             storage.start(resolved_output, build_mode)
             passed = False

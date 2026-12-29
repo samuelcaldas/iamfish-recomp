@@ -25,6 +25,7 @@ PURE_SOURCES = [
     "android_boot.c",
     "android_dl.c",
     "android_errno.c",
+    "android_java_audio.c",
     "android_java_display.c",
     "android_java_files.c",
     "android_java_input.c",

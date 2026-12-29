@@ -373,4 +373,4 @@ static const android_served_field FIELDS[] = {
     {"arg1", "I", 0, field_arg1},
 };
 
-const android_java_domain ANDROID_JAVA_LOOPER = {METHODS, ANDROID_COUNT(METHODS), FIELDS, ANDROID_COUNT(FIELDS)};
+const android_java_domain ANDROID_JAVA_LOOPER = {METHODS, ANDROID_COUNT(METHODS), FIELDS, ANDROID_COUNT(FIELDS), NULL};

@@ -50,7 +50,7 @@ static jobject argument_list(jobject argument)
 
 void android_java_call_back(jobject proxy, const android_callback *callback, jobject argument)
 {
-    const android_served_method *method = android_jni_find_method(callback->method, callback->signature);
+    const android_served_method *method = android_jni_find_method(NULL, callback->method, callback->signature);
     jlong target = target_of(proxy);
     jobject method_object = NULL;
     jobject arguments = NULL;
@@ -80,4 +80,4 @@ static const android_served_method METHODS[] = {
     {"run", "()V", 0, answered_by_unity},
 };
 
-const android_java_domain ANDROID_JAVA_PROXY = {METHODS, ANDROID_COUNT(METHODS), NULL, 0};
+const android_java_domain ANDROID_JAVA_PROXY = {METHODS, ANDROID_COUNT(METHODS), NULL, 0, NULL};

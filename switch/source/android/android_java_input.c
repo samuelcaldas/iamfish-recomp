@@ -180,4 +180,4 @@ static const android_served_method METHODS[] = {
     {"recycle", "()V", 0, do_nothing},
 };
 
-const android_java_domain ANDROID_JAVA_INPUT = {METHODS, ANDROID_COUNT(METHODS), NULL, 0};
+const android_java_domain ANDROID_JAVA_INPUT = {METHODS, ANDROID_COUNT(METHODS), NULL, 0, NULL};

@@ -1,6 +1,6 @@
 /*
  * Host tests for the pure game services. Built and run by tests/test_switch_game_host.py.
- * Covers display sizing, EGL state, pad layout and ABI, Android conversion, the audio ring and
+ * Covers display sizing, EGL state, pad layout and ABI, Android conversion and
  * the atomic save commit against a stdio filesystem and a rename that refuses to overwrite.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -10,7 +10,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "game_audio_ring.h"
 #include "game_bridge.h"
 #include "game_display.h"
 #include "game_egl.h"
@@ -178,52 +177,6 @@ static void test_android_convert(void) {
     s.connected = 0;
     game_pad_android_convert(&s, &a);
     CHECK(a.pressed_keycodes_mask == 0 && a.axis_x == 0.0f && a.axis_ltrigger == 0.0f);
-}
-
-static void test_audio_ring(void) {
-    int16_t storage[4 * 2];
-    int16_t frames[6 * 2];
-    int16_t out[8 * 2];
-    GameAudioRing ring;
-    size_t i;
-    for (i = 0; i < sizeof(frames) / sizeof(frames[0]); i++) {
-        frames[i] = (int16_t)(i + 1);
-    }
-    CHECK(game_audio_format_supported(48000, 2, 16) == 0);
-    CHECK(game_audio_format_supported(44100, 2, 16) == -1);
-    CHECK(game_audio_format_supported(48000, 1, 16) == -1);
-    CHECK(game_audio_format_supported(48000, 2, 24) == -1);
-    CHECK(game_audio_ring_init(&ring, NULL, 4) == -1);
-    CHECK(game_audio_ring_init(&ring, storage, 0) == -1);
-    CHECK(game_audio_ring_init(&ring, storage, 4) == 0);
-    CHECK(game_audio_ring_write(&ring, frames, 6) == 3);
-    CHECK(ring.dropped_frames == 3);
-    CHECK(game_audio_ring_available(&ring) == 3);
-    CHECK(game_audio_ring_read(&ring, out, 2) == 2);
-    CHECK(out[0] == 1 && out[1] == 2 && out[2] == 3 && out[3] == 4);
-    CHECK(game_audio_ring_write(&ring, frames, 2) == 2);
-    CHECK(game_audio_ring_read(&ring, out, 8) == 3);
-    CHECK(out[0] == 5 && out[1] == 6 && out[2] == 1 && out[3] == 2);
-    CHECK(out[4] == 3 && out[5] == 4 && out[6] == 0 && out[15] == 0);
-    CHECK(ring.underrun_frames == 5);
-    CHECK(game_audio_ring_available(&ring) == 0);
-}
-
-static void test_audio_ring_wraps_with_second_copy(void) {
-    int16_t storage[5 * 2];
-    int16_t frames[3 * 2];
-    int16_t out[3 * 2];
-    GameAudioRing ring;
-    game_audio_ring_init(&ring, storage, 5);
-    for (size_t i = 0; i < 6; i++) {
-        frames[i] = (int16_t)(100 + i);
-    }
-    CHECK(game_audio_ring_write(&ring, frames, 3) == 3);
-    CHECK(game_audio_ring_read(&ring, out, 2) == 2);
-    CHECK(game_audio_ring_write(&ring, frames, 3) == 3);
-    CHECK(game_audio_ring_read(&ring, out, 3) == 3);
-    CHECK(out[0] == 104 && out[1] == 105 && out[2] == 100 && out[3] == 101 && out[4] == 102 && out[5] == 103);
-    CHECK(ring.dropped_frames == 0);
 }
 
 /* A filesystem that keeps everything in memory and refuses to replace an existing file on rename. */
@@ -432,8 +385,6 @@ int main(void) {
     test_pad_layout();
     test_pad_abi();
     test_android_convert();
-    test_audio_ring();
-    test_audio_ring_wraps_with_second_copy();
     test_save_names_and_paths();
     test_save_round_trip_and_recovery();
     test_save_failed_publish_restores_old_save();

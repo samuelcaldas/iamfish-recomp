@@ -8,10 +8,10 @@ This module gives the game what Unity expects from a console: a window and GLES3
 
 | Area | Code | Host tests | Devkit build | On a console or emulator |
 |---|---|---|---|---|
-| Pure logic: pad layout, EGL bookkeeping, save commit, audio ring | `game_*.c` (no platform calls) | Yes (C harness, ASan and UBSan) | n/a | No |
+| Pure logic: pad layout, EGL bookkeeping, save commit | `game_*.c` (no platform calls) | Yes (C harness, ASan and UBSan) | n/a | No |
 | Horizon glue: window, pad, EGL wrappers, GL log, exports | `game_module.c`, `game_display_nx.c`, `game_pad_nx.c`, `game_egl_wrap.c`, `game_gl_log.c`, `game_exports.c` | No | Yes, no warnings | Emulator: main menu drawn |
 | Save ABI on stdio and Horizon | `game_save_abi.c`, `game_save_stdio.c` | Logic only | Yes | No |
-| Audio output (audout pump) | Not written | No | No | No |
+| Audio output (`FMODAudioDevice`, `audout`) | `android_java_audio.c`, `android_audio_out_nx.c` | Yes (class and thread) | n/a | No |
 | C# runtime (pad snapshot, stick mapping, save facade) | `scripts/switch_runtime/*.cs` | Yes (csc harness, run with dotnet) | n/a | No |
 | Installer into the Unity project | `scripts/install_switch_runtime.py` | Yes (synthetic projects) | n/a | No |
 | Data packager | `scripts/switch/package_data.py` | Yes (synthetic zips) | n/a | Emulator: tree of the partial build |
@@ -49,13 +49,14 @@ Each of these facts must be checked with the GL log on a real console or in an e
 
 ## Audio
 
-Not implemented beyond the ring buffer. `game_audio_ring.c` is a single-producer, single-consumer stereo int16 ring at 48 kHz, with dropped-frame and underrun counters, and it is host-tested. Still missing:
+Unity mixes the sound itself, see [Game audio](../game-audio/spec.md). The way to the speaker:
 
-- the audout pump, which would take 48 kHz stereo s16 buffers, reject other formats, and run on a thread;
-- the Java class `org.fmod.FMODAudioDevice`, which Unity uses when OpenSL ES is absent;
-- the sound itself, see [Game audio](../game-audio/spec.md).
+- `libunity.so` opens OpenSL ES first. The layer has no `libOpenSLES.so`, so Unity takes the Java class `org.fmod.FMODAudioDevice`.
+- `switch/source/android/android_java_audio.c` imitates that class. Its thread asks FMOD for the format (`fmodGetInfo`) and then for one block after the other (`fmodProcess`).
+- `android_audio_out_nx.c` hands each block to `audout`: three blocks, 48 kHz, stereo, 16 bits. Another rate is refused and logged.
+- The log says `audio: 48000 Hz, ...` when the speaker opens and `audio: first sound` when a block is not silent.
 
-The original game turns Unity audio off (`m_DisableAudio: 1`), because Wwise does the work there. [ADR 0008](../../adr/0008-game-audio-on-unity.md) turns it on.
+There is no microphone. Not tested on a real console.
 
 ## Saves
 
@@ -105,7 +106,7 @@ The host test builds with plain gcc and again with ASan and UBSan. The C# test s
 
 **Assumed, to check on hardware:** the GL limits and extension list (derived from source, see above); the sideways pad layouts; the Android keycode values; `IAMFISH_SWITCH_SHIM` being defined by the Switch build (nothing sets it yet).
 
-**Missing:** the audout pump and the FMOD output class; the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console; swimming with the sticks in a level.
+**Missing:** the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console; swimming with the sticks in a level.
 
 ## Contract requests
 

@@ -304,10 +304,10 @@ static const android_served_field SERVED_FIELDS[] = {
 };
 
 static const android_java_domain SERVED = {
-    SERVED_METHODS, ANDROID_COUNT(SERVED_METHODS), SERVED_FIELDS, ANDROID_COUNT(SERVED_FIELDS)};
+    SERVED_METHODS, ANDROID_COUNT(SERVED_METHODS), SERVED_FIELDS, ANDROID_COUNT(SERVED_FIELDS), NULL};
 
 static const android_java_domain *const DOMAINS[] = {
-    &SERVED, &ANDROID_JAVA_PACKAGE, &ANDROID_JAVA_FILES, &ANDROID_JAVA_INPUT,
+    &ANDROID_JAVA_AUDIO, &SERVED, &ANDROID_JAVA_PACKAGE, &ANDROID_JAVA_FILES, &ANDROID_JAVA_INPUT,
     &ANDROID_JAVA_PREFERENCES, &ANDROID_JAVA_PROXY, &ANDROID_JAVA_LOOPER, &ANDROID_JAVA_DISPLAY,
     &ANDROID_JAVA_LANGUAGE,
 };
@@ -343,12 +343,17 @@ static const android_served_field *field_in(const android_java_domain *domain, c
     return NULL;
 }
 
-const android_served_method *android_jni_find_method(const char *name, const char *signature)
+static int serves(const android_java_domain *domain, const char *class_name)
+{
+    return domain->class_name == NULL || (class_name != NULL && matches(domain->class_name, class_name));
+}
+
+const android_served_method *android_jni_find_method(const char *class_name, const char *name, const char *signature)
 {
     const android_served_method *found = NULL;
     size_t index = 0;
     for (index = 0; index < ANDROID_COUNT(DOMAINS) && found == NULL; index++) {
-        found = method_in(DOMAINS[index], name, signature);
+        found = serves(DOMAINS[index], class_name) ? method_in(DOMAINS[index], name, signature) : NULL;
     }
     return found;
 }
