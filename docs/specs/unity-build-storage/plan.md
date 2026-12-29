@@ -27,6 +27,7 @@ The Docker path requires the image to be present. The local Linux path uses bubb
 | Build | On the mechanical disks | On the NVMe drive |
 |---|---|---|
 | Android, 1,530 files imported (sound, effects), 7 scenes | not measured | 13 min (780 s) |
+| Android, few files changed, 8 scenes | not measured | 5.5 to 6.5 min (331 s and 389 s) |
 | Android, 8 scenes, before sound and effects | 68 min (4,095 s) | |
 
 The two rows are not the same build, so the gain is approximate. To set the folder up again, copy the project to `~/iamfish-fast/unity_project`, the Library folders to `~/iamfish-fast/cache/unity/2020.3.9f1/{linux,android}`, and point the link `generated/unity_project` at the copy.
