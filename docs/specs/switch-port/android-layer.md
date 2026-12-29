@@ -130,3 +130,7 @@ Assumed, not verified on a device:
 - `munmap` accepts part of a block. The memory is freed only when every page of the block has been unmapped.
 
 The host tests do not cover code that needs libnx. That code runs in the emulator only.
+
+## Characters are bent on the processor
+
+With `gpuSkinning` on, Unity bends characters in a compute shader. The Switch emulator does not run the memory instructions (`Ld`, `St`) that the driver makes of it, so every fish was invisible. The Android package, which the Switch edition uses, is built with the setting off (`skin_on_processor` in `scripts/build_unity_android.py`). Seen on 2026-12-29: the fish shows in the opening scene of Gold_1. The cost on a console is not measured.
