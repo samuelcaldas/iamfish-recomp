@@ -186,6 +186,15 @@ def install_sound(project: Path) -> None:
         raise PreconditionError(f"the game sound could not be installed: {error}") from error
 
 
+def install_effects(project: Path) -> None:
+    """Particle fallbacks, because Android and Switch cannot run the original effects."""
+    import install_particle_fallbacks
+    try:
+        install_particle_fallbacks.install_for_build(project)
+    except install_particle_fallbacks.AssetError as error:
+        raise PreconditionError(f"the particle effects could not be installed: {error}") from error
+
+
 def copy_project_settings(project: Path, target: Path) -> Path:
     """Copy ProjectSettings for this build only, so Android settings never reach the shared project."""
     storage.check(target)
@@ -307,6 +316,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, dict
     install_runtime_fixes(project)
     apply_texture_plan(project)
     install_sound(project)
+    install_effects(project)
     settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
     discard_compiled_scripts(cache)
     require_writable_settings(project)

@@ -408,6 +408,15 @@ def install_sound(project: Path) -> None:
         raise PreconditionError(f"the game sound could not be installed: {error}") from error
 
 
+def install_effects(project: Path) -> None:
+    """Particle fallbacks, because Android and Switch cannot run the original effects."""
+    import install_particle_fallbacks
+    try:
+        install_particle_fallbacks.install_for_build(project)
+    except install_particle_fallbacks.AssetError as error:
+        raise PreconditionError(f"the particle effects could not be installed: {error}") from error
+
+
 def prepare_unity_project_overlay(
     resolved_project: Path, library_cache_dir: Path
 ) -> Path:
@@ -1852,6 +1861,7 @@ def main(argv: list[str] | None = None) -> int:
             storage.preflight(resolved_project, cache, args.docker_context, args.image, args.local_editor)
             install_editor_scripts(resolved_project)
             install_sound(resolved_project)
+            install_effects(resolved_project)
             discard_compiled_scripts(cache)
             storage.start(resolved_output, build_mode)
             passed = False

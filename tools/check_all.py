@@ -29,7 +29,7 @@ def main() -> int:
          "-p", "test_urp_*.py"],
         [python, "-m", "unittest", "discover", "-s", str(ROOT / "tests"),
          "-p", "test_switch*.py"],
-        [python, "-m", "unittest", "tests.test_wwise_convert", "tests.test_game_audio", "tests.test_install_game_audio", "tests.test_vfx_tools"],
+        [python, "-m", "unittest", "tests.test_wwise_convert", "tests.test_game_audio", "tests.test_install_game_audio", "tests.test_vfx_tools", "tests.test_particle_fallbacks"],
     ]
     for cmd in checks:
         subprocess.run(cmd, check=True)

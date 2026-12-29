@@ -80,9 +80,10 @@ def readable_effect(asset, names):
     for system in asset.get('m_Systems') or []:
         tasks = [{'program': plain(task['processor'], names), 'type': task['type'],
                   'values': expressions.table(task['values'])} for task in system['tasks']]
+        limits = expressions.table(e for e in system.get('values', []) if 'oop' in e['nameId'])
         systems.append({'name': system['name'], 'kind': 'spawner' if system['type'] == 0 else 'particles',
                         'capacity': system['capacity'], 'inputs': [b['index'] for b in system['buffers']
-                        if b['nameId'].startswith('spawner')], 'tasks': tasks})
+                        if b['nameId'].startswith('spawner')], 'tasks': tasks, 'loop': limits})
     return {'initial_event': info['m_InitialEventName'], 'prewarm': [info['m_PreWarmStepCount'],
             info['m_PreWarmDeltaTime']], 'exposed': {n: expressions.values.get(i) for i, n in
             expressions.exposed.items()}, 'systems': systems,

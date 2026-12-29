@@ -43,6 +43,7 @@ def prepare(project):
     shutil.copy(REPO / 'scripts/urp_diagnostics/ShaderCompileGate.cs', editor)
     sources = {f'IamFish{name}.shader': shader_source(name) for name in SHADERS}
     sources.update({path.name: path.read_text() for path in (SOURCE.parent / 'urp_fog').glob('*.shader')})
+    sources.update({f'IamFish{path.name}': path.read_text() for path in (SOURCE.parent / 'vfx/shaders').glob('*.shader')})
     for name, text in sources.items():
         (shaders / name).write_text(every_variant(text))
     (project / 'Assets/result.tsv').unlink(missing_ok=True)
