@@ -106,6 +106,8 @@ ANDROID_FAILURE_MARKERS = (
     "unable to find the android sdk", "android ndk", "jdk not found", "no jdk",
 )
 
+LONGEST_PHYSICS_SECONDS = 0.05
+
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build the I Am Fish Android ARM64 IL2CPP development APK.")
@@ -205,6 +207,15 @@ def install_effects(project: Path) -> None:
         raise PreconditionError(f"the particle effects could not be installed: {error}") from error
 
 
+def install_labels(project: Path) -> None:
+    """Switch button labels, because the Switch edition is made from this package."""
+    import install_switch_labels
+    try:
+        install_switch_labels.install_for_build(project)
+    except install_switch_labels.LabelError as error:
+        raise PreconditionError(f"the Switch button labels could not be installed: {error}") from error
+
+
 def copy_project_settings(project: Path, target: Path) -> Path:
     """Copy ProjectSettings for this build only, so Android settings never reach the shared project."""
     storage.check(target)
@@ -212,6 +223,7 @@ def copy_project_settings(project: Path, target: Path) -> Path:
         shutil.rmtree(target)
     shutil.copytree(project / "ProjectSettings", target)
     skin_on_processor(target / "ProjectSettings.asset")
+    limit_physics_steps(target / "TimeManager.asset")
     return target
 
 
@@ -225,6 +237,19 @@ def skin_on_processor(settings: Path) -> None:
     changed, count = re.subn(r"(?m)^(  gpuSkinning:) [01]$", r"\1 0", text)
     if count != 1:
         raise ValueError(f"no gpuSkinning setting in {settings}")
+    settings.write_text(changed, encoding="utf-8")
+
+
+def limit_physics_steps(settings: Path) -> None:
+    """Allow three physics steps per frame instead of twenty.
+
+    A slow frame asks for more physics in the next one, which makes that frame slower still. With this limit the game
+    slows down below 20 frames per second instead of falling to 2.
+    """
+    text = settings.read_text(encoding="utf-8")
+    changed, count = re.subn(r"(?m)^(  Maximum Allowed Timestep:) [\d.]+$", rf"\1 {LONGEST_PHYSICS_SECONDS}", text)
+    if count != 1:
+        raise ValueError(f"no Maximum Allowed Timestep setting in {settings}")
     settings.write_text(changed, encoding="utf-8")
 
 
@@ -341,6 +366,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     apply_texture_plan(project)
     install_sound(project)
     install_effects(project)
+    install_labels(project)
     lightmaps = convert_lightmaps(project)
     settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
     discard_compiled_scripts(cache)

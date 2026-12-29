@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Change one on/off player setting inside a built APK, to test it on Switch or Android without a Unity build.
+"""Change one player or time setting inside a built APK, to test it on Switch or Android without a Unity build.
 
 Purpose:
     A Unity build takes hours. Settings such as gpuSkinning are one byte in globalgamemanagers, so a copy of the
-    package with that byte changed answers in minutes whether the setting causes a defect. For tests only: the lasting
+    package with that value changed answers in minutes whether the setting causes a defect. For tests only: the lasting
     change belongs in the build scripts. The new package is not signed, which the Switch layer does not check.
 
 Usage:
     .venv/bin/python -I scripts/switch/set_player_flag.py --apk base.apk --out test.apk --set gpuSkinning=0
+    .venv/bin/python -I scripts/switch/set_player_flag.py --apk base.apk --out test.apk \
+        --set "TimeManager.Maximum Allowed Timestep=0.05"
 
 Arguments:
     --apk FILE   package to read, never changed
     --out FILE   package to write, must not exist
-    --set K=V    setting of the PlayerSettings object, V is 0 or 1
+    --set K=V    K is a setting of PlayerSettings, or OBJECT.SETTING for another settings object; V is a number
 
 Output:
     the package at --out; exit 0, or 2 on bad input
@@ -29,22 +31,34 @@ import UnityPy
 MANAGERS = "assets/bin/Data/globalgamemanagers"
 
 
-def changed_managers(data: bytes, name: str, value: bool) -> bytes:
-    """globalgamemanagers with one PlayerSettings flag changed. Raises KeyError when there is no such flag."""
+def converted(current: object, value: float) -> object:
+    """The value in the type that the setting already has. Raises ValueError when it does not fit."""
+    if isinstance(current, bool) and value in (0, 1):
+        return bool(value)
+    if isinstance(current, int) and not isinstance(current, bool) and value.is_integer():
+        return int(value)
+    if isinstance(current, float):
+        return value
+    raise ValueError(f"{value} does not fit a setting that holds {current!r}")
+
+
+def changed_managers(data: bytes, name: str, value: float) -> bytes:
+    """globalgamemanagers with one setting changed. Raises KeyError when there is no such setting."""
+    owner, _, field = name.rpartition(".")
     environment = UnityPy.load(data)
     for item in environment.objects:
-        if item.type.name != "PlayerSettings":
+        if item.type.name != (owner or "PlayerSettings"):
             continue
         tree = item.read_typetree()
-        if not isinstance(tree.get(name), bool):
-            raise KeyError(f"no on/off player setting named {name}")
-        tree[name] = value
+        if field not in tree:
+            raise KeyError(f"no setting named {field}; there are {sorted(tree)}")
+        tree[field] = converted(tree[field], value)
         item.save_typetree(tree)
         return environment.file.save()
-    raise KeyError("no PlayerSettings object in the package")
+    raise KeyError(f"no {owner or 'PlayerSettings'} object in the package")
 
 
-def rewrite(source: Path, target: Path, name: str, value: bool) -> None:
+def rewrite(source: Path, target: Path, name: str, value: float) -> None:
     """Copy the package entry by entry, with the changed settings file."""
     with zipfile.ZipFile(source) as before, zipfile.ZipFile(target, "x") as after:
         for entry in before.infolist():
@@ -61,10 +75,15 @@ def main() -> int:
     parser.add_argument("--set", required=True, dest="setting")
     args = parser.parse_args()
     name, _, value = args.setting.partition("=")
-    if value not in ("0", "1") or not args.apk.is_file() or args.out.exists():
-        print("[set_player_flag] need an existing --apk, a new --out and --set NAME=0 or NAME=1", file=sys.stderr)
+    if not args.apk.is_file() or args.out.exists():
+        print("[set_player_flag] need an existing --apk and a new --out", file=sys.stderr)
         return 2
-    rewrite(args.apk, args.out, name, value == "1")
+    try:
+        rewrite(args.apk, args.out, name, float(value))
+    except (KeyError, ValueError) as problem:
+        args.out.unlink(missing_ok=True)
+        print(f"[set_player_flag] {problem}", file=sys.stderr)
+        return 2
     print(f"[set_player_flag] {args.out}")
     return 0
 

@@ -258,10 +258,14 @@ class StorageTargetTests(unittest.TestCase):
         (project / "ProjectSettings").mkdir()
         source = project / "ProjectSettings/ProjectSettings.asset"
         source.write_text("PlayerSettings:\n  gpuSkinning: 1\n  other: 1\n")
+        time = project / "ProjectSettings/TimeManager.asset"
+        time.write_text("TimeManager:\n  Maximum Allowed Timestep: 0.33333334\n  m_TimeScale: 1\n")
         with mock.patch.object(storage, "check"):
             android.copy_project_settings(project, target)
         self.assertEqual((target / "ProjectSettings.asset").read_text(), "PlayerSettings:\n  gpuSkinning: 0\n  other: 1\n")
         self.assertIn("gpuSkinning: 1", source.read_text())
+        self.assertIn("  Maximum Allowed Timestep: 0.05\n", (target / "TimeManager.asset").read_text())
+        self.assertIn("0.33333334", time.read_text())
 
     def test_sandbox_binds_the_override_for_project_settings(self) -> None:
         project = Path(tempfile.mkdtemp())

@@ -134,3 +134,11 @@ The host tests do not cover code that needs libnx. That code runs in the emulato
 ## Characters are bent on the processor
 
 With `gpuSkinning` on, Unity bends characters in a compute shader. The Switch emulator does not run the memory instructions (`Ld`, `St`) that the driver makes of it, so every fish was invisible. The Android package, which the Switch edition uses, is built with the setting off (`skin_on_processor` in `scripts/build_unity_android.py`). Seen on 2026-12-29: the fish shows in the opening scene of Gold_1. The cost on a console is not measured.
+
+## Three physics steps per frame at most
+
+The game allows 0.33 s of physics per frame, which is 20 steps. On a slow device each slow frame asks for 20 steps in the next one, and the frame rate stays at the bottom. The Android package allows 0.05 s, which is 3 steps (`limit_physics_steps` in `scripts/build_unity_android.py`). Below 20 frames per second the game now runs in slow motion. Measured on the emulator on 2026-12-29 in the opening scene of Gold_1: from 3 to 4 frames per second before, to 6 to 8 after. The other time is spread over the whole of Unity's drawing and scripts, with no single cause. A console was not measured.
+
+## The controller lists its axes
+
+Unity ignores each axis that `InputDevice.getMotionRanges` does not list. The layer lists both sticks, both triggers and the directional cross (`android_java_input.c`). Tested in the emulator on 2026-12-29: the left stick moves the fish, A opens a menu entry and B closes it. The right stick, X, Y and the triggers were not tested in play.
