@@ -26,7 +26,7 @@ All extraction, compilation gates, platform builds, and automated runtime tests 
 - **Extraction (`docker/Dockerfile.extract`)**: `AssetRipper 2.0.0` + `ilspycmd` (`iamfish-extract:latest`).
 - **Unity `2020.3.9f1` (`docker/Dockerfile.unity`)**: `unityci/editor:ubuntu-2020.3.9f1-android-3.2.2` (`iamfish-unity:2020.3.9f1`) for Roslyn Gate A and Unity Editor Gate B / Android IL2CPP builds.
 - **Android (`docker/Dockerfile.android`)**: Builds and validates APKs/NDK targets using Android SDK/NDK, Gradle, and a headless `x86_64` Android Emulator (`/dev/kvm` + `Xvfb`/noVNC).
-- **Nintendo Switch (`docker/Dockerfile.switch` & `docker/Dockerfile.switch-emulator`)**: Compiles `.nro` binaries with `devkitA64`/`libnx` + Mesa/SDL2 (`ld.lld` wrapper) and validates boot/rendering headlessly with `Ryujinx.Headless.SDL2` under `Xvfb` + Mesa LLVMpipe.
+- **Nintendo Switch (`docker/Dockerfile.switch` & `docker/Dockerfile.switch-emulator`)**: Compiles `.nro` binaries with `devkitA64`/`libnx` + Mesa/SDL2 (`ld.lld` wrapper) and validates boot/rendering headlessly with `Ryujinx --no-gui` under `Xvfb` + Mesa LLVMpipe.
 
 ## Related Documentation
 - [Game Stack & Technical Inventory](game-stack.md): Complete Unity, Mono, HDRP, Managed DLL, Native Plugin, Tooling, and Switch Hardware Limits inventory.

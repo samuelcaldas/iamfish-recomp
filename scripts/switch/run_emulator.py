@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Run the Switch .nro in the Ryujinx emulator and keep its log, the game log and screenshots.
+
+Purpose:
+    Boot gate for the Switch build without a console. The emulator runs in Docker with no network, as the
+    current user, and sees only the runtime folder below and the .nro. Homebrew only: no keys or firmware.
+
+Usage:
+    .venv/bin/python scripts/switch/run_emulator.py [--nro FILE] [--sd DIR] [--seconds 60] [--shots 10,30,55]
+
+Arguments:
+    --nro FILE      homebrew to run (default: build/switch/iamfish.nro)
+    --sd DIR        SD card root, holding switch/iamfish (default: ~/source/iamfish-runtime/switch/sd)
+    --seconds N     stop the emulator after N seconds
+    --shots LIST    seconds after launch at which a screenshot is taken
+    --debug         also print the emulator's debug messages
+
+Environment:
+    IAMFISH_DOCKER_CONTEXT   default docker-dev
+
+Output:
+    outputs/switch_emulator/<timestamp>/{emulator.log,iamfish.log,shot_<s>.png,report.json}
+    Exit 0 when the game wrote its log and the emulator reported no crash, 1 otherwise, 2 on bad input.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNTIME = Path.home() / "source/iamfish-runtime/switch"
+IMAGE = "iamfish-switch-emulator:latest"
+GAME_LOG = Path("switch/iamfish/iamfish.log")
+GPU = Path("/dev/dri/renderD128")
+CRASH = re.compile(r"Unhandled exception|Guest stack trace|Invalid memory access|InvalidMemoryRegion"
+                   r"|Undefined instruction|Break\(|Aborted|Segmentation fault", re.IGNORECASE)
+
+
+def crash_lines(text: str) -> list[str]:
+    """Emulator log lines that mean the guest or the emulator died."""
+    return [line for line in text.splitlines() if CRASH.search(line)]
+
+
+def container_script(seconds: int, shots: list[int], debug: bool) -> str:
+    """Shell run inside the container: virtual screen, emulator, timed screenshots, stop."""
+    flags = "--enable-debug-logs true" if debug else ""
+    lines = [
+        "Xvfb :7 -screen 0 1280x720x24 >/dev/null 2>&1 &",
+        "export DISPLAY=:7; sleep 2; cd /tmp",
+        "cp /app/game.nro /tmp/game.nro  # the emulator opens the file for writing",
+        f"Ryujinx --no-gui --root-data-dir /data --disable-file-logging {flags} /tmp/game.nro >/out/emulator.log 2>&1 &",
+        "game=$!; elapsed=0",
+    ]
+    for moment in sorted(shot for shot in shots if shot < seconds):
+        lines.append(f"sleep $(({moment} - elapsed)); elapsed={moment}")
+        lines.append(f"import -window root /out/shot_{moment}.png || true")
+    lines.append(f"sleep $(({seconds} - elapsed))")
+    lines.append("kill -0 $game 2>/dev/null && echo alive >/out/alive")
+    lines.append("kill $game 2>/dev/null; sleep 2; kill -9 $game 2>/dev/null; true")
+    return "\n".join(lines)
+
+
+def docker_command(nro: Path, sd_root: Path, out: Path, script: str) -> list[str]:
+    context = os.environ.get("IAMFISH_DOCKER_CONTEXT", "docker-dev")
+    command = ["docker", "--context", context, "run", "--rm", "--init", "--network", "none", "--shm-size", "8g",
+               "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/data", "-e", "XDG_RUNTIME_DIR=/tmp",
+               "-v", f"{RUNTIME / 'emulator'}:/data", "-v", f"{sd_root}:/data/sdcard",
+               "-v", f"{nro}:/app/game.nro:ro", "-v", f"{out}:/out"]
+    if GPU.exists():
+        command += ["--device", str(GPU), "--group-add", str(GPU.stat().st_gid)]
+    return [*command, IMAGE, "bash", "-c", script]
+
+
+def read_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run the Switch .nro in the emulator.")
+    parser.add_argument("--nro", type=Path, default=ROOT / "build/switch/iamfish.nro")
+    parser.add_argument("--sd", type=Path, default=RUNTIME / "sd")
+    parser.add_argument("--seconds", type=int, default=60)
+    parser.add_argument("--shots", default="10,30,55")
+    parser.add_argument("--debug", action="store_true")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    if not args.nro.is_file() or not args.sd.is_dir():
+        print(f"[run_emulator] missing {args.nro} or {args.sd}", file=sys.stderr)
+        return 2
+    out = ROOT / "outputs/switch_emulator" / datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    out.mkdir(parents=True)
+    (RUNTIME / "emulator/sdcard").mkdir(parents=True, exist_ok=True)
+    game_log = args.sd / GAME_LOG
+    game_log.unlink(missing_ok=True)
+    script = container_script(args.seconds, [int(shot) for shot in args.shots.split(",") if shot], args.debug)
+    command = docker_command(args.nro.resolve(), args.sd.resolve(), out, script)
+    print(f"[run_emulator] {shlex.join(command[:6])} ... ({args.seconds} s)")
+    subprocess.run(command, check=False, timeout=args.seconds + 120)
+
+    game_text = read_text(game_log)
+    (out / "iamfish.log").write_text(game_text, encoding="utf-8")
+    crashes = crash_lines(read_text(out / "emulator.log"))
+    report = {"nro": str(args.nro), "alive_at_end": (out / "alive").exists(),
+              "game_log_lines": len(game_text.splitlines()), "crashes": crashes[:20]}
+    report["passed"] = bool(game_text) and not crashes and report["alive_at_end"]
+    (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"[run_emulator] passed={report['passed']} alive={report['alive_at_end']} "
+          f"game log lines={report['game_log_lines']} crashes={len(crashes)}\n[run_emulator] {out}")
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

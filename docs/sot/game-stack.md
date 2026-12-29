@@ -91,7 +91,7 @@ Total packed PC data size is ~9.8 GB:
   - **Docker Build Helper** (`tools/docker_tools.py`): builds `unity`, `extract`, `android`, `switch`, `switch-emulator`, or `all` images in the `docker-dev` context.
 - **Nintendo Switch Toolchain & Validation**:
   - **Docker Switch Toolchain** (`docker/Dockerfile.switch`): `devkitpro/devkita64` + `libnx` + `switch-sdl2`, `switch-mesa`, `switch-libdrm_nouveau`, `switch-glad`, `switch-zlib`, `lld` wrapper (`switch_lld.ld`).
-  - **Docker Switch Emulator** (`docker/Dockerfile.switch-emulator`): `Ryujinx.Headless.SDL2` under `Xvfb` + Mesa LLVMpipe / Vulkan for automated `.nro` boot and smoke validation.
+  - **Docker Switch Emulator** (`docker/Dockerfile.switch-emulator`): `Ryujinx --no-gui` under `Xvfb` + Mesa LLVMpipe / Vulkan for automated `.nro` boot and smoke validation.
 
 ## 8. Nintendo Switch Hardware & OS Limits
 Target constraints on retail Switch hardware (Horizon OS) that govern memory budgets, threading, and rendering:

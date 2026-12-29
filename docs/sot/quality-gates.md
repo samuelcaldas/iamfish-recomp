@@ -21,7 +21,7 @@ Automated quality gates enforce repository integrity, C# 8.0 compatibility, Unit
 | **Gate Probes and Captures** | `scripts/check_probe_import.py` + `scripts/check_captures.py` | Imported reflection probes keep the brightness of their source and have mips. No scene capture is one flat color. |
 | **Gate Android Runtime** | `python3 scripts/audit_android_runtime.py` + `python3 scripts/install_android_runtime.py --check` (`tests/test_android_runtime_*.py`) | No `blocker` finding in the audit that the [readiness doc](../specs/unity-extraction-android/android-runtime-readiness.md) does not accept, and installer exit `0` after `--apply` on each build. |
 | **Gate Android** | `python3 scripts/build_unity_android.py --check-only`, then `python3 scripts/build_unity_android.py --max-obb-gib 12`, + `docker/Dockerfile.android` | **Prepared, not built.** Prerequisites are checked (bundled NDK r19c, JDK 8, SDK 30, Gradle, IL2CPP runtime). Pass = clean `arm64-v8a` IL2CPP development `.apk` with a single main OBB, native libraries verified and no other ABI, then headless Android Emulator boot to main menu. See [plan section 5](../specs/unity-extraction-android/plan.md). |
-| **Gate Switch** | `tools/build_switch.py` + `docker/Dockerfile.switch-emulator` | Clean `.nro` build (`devkitA64`/`libnx` + `switch-mesa` EGL) + `Ryujinx.Headless.SDL2` boot validation. |
+| **Gate Switch** | `tools/build_switch.py` + `scripts/switch/run_emulator.py` | Clean `.nro` build (`devkitA64`/`libnx` + `switch-mesa` EGL) + boot in the Ryujinx emulator (`--no-gui`). |
 
 ## Unity storage gate
 

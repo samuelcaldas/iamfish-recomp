@@ -1,6 +1,6 @@
 # Loader: design, findings and status
 
-- **Status**: implemented for the foundation; the Horizon path is compiled but not run on a console.
+- **Status**: implemented; both libraries load and run their initializers in the Ryujinx emulator, not yet on a console.
 - **Related**: [Plan](plan.md), [Spec](spec.md), [ADR 0003](../../adr/0003-cross-platform-bridge-and-urp-egl-strategy.md), [contract header](../../../switch/include/iamfish_exports.h), [Android runtime readiness](../unity-extraction-android/android-runtime-readiness.md).
 
 ## What the loader does
@@ -51,8 +51,14 @@ Read in place from the local editor, never copied. Numbers from `scripts/switch/
 - Thread-block contract on the host (`thread_probe.c`).
 - Named errors for bad magic, machine, type, truncation, W+X, TLS, packed tags and TLS relocations.
 
-**Compiled, not run:**
-- `horizon_backend.c`, `horizon_stubs.c`, `thread_block.c` on AArch64, and the full `.nro` (`tools/build_switch.py`, no warnings). The stub table exists in the linked ELF.
+**Verified in the emulator (Ryujinx 1.4.0, 2026-12-29):**
+- `libunity.so` and `libil2cpp.so` are mapped, relocated and protected, their initializers run, and both `JNI_OnLoad` calls return `0x10006`.
+- The thread block works on the main thread. The kernel of the emulator is not the real one, so a console can still differ.
+
+**Findings of the first boot:**
+- libnx mounts the SD card before `main`. Mounting it again returns an error, so the code asks for the device first.
+- Without a homebrew launcher there is no process handle. [process_handle.c](../../../switch/source/loader/process_handle.c) copies our own through a local session.
+- The emulator refuses a `.nro` without the metadata section, opens the file for writing, and needs more than 4 GiB of shared memory in Docker.
 
 **Assumed (to check first on a console or an emulator):**
 - The homebrew launcher grants the process handle and both calls. The loader checks this and reports it.

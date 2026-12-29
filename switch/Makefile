@@ -14,6 +14,9 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
 TARGET      := iamfish
+APP_TITLE   := I Am Fish
+APP_AUTHOR  := iamfish port
+APP_VERSION := 0.1.0
 BUILD       := build
 OUTPUT      := ../build/switch/$(TARGET)
 SOURCE_DIRS := source source/loader source/android source/game ../runtime/src
@@ -40,6 +43,14 @@ DEPENDS   := $(OBJECTS:.o=.d)
 .PHONY: all clean
 
 all: $(OUTPUT).nro
+
+# Name and version shown by the homebrew menu. Emulators refuse a .nro without this section.
+NROFLAGS := --nacp=$(OUTPUT).nacp
+$(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp
+
+$(OUTPUT).nacp: Makefile
+	@mkdir -p $(dir $@)
+	@nacptool --create "$(APP_TITLE)" "$(APP_AUTHOR)" "$(APP_VERSION)" $@
 
 $(BUILD)/_up/%.o: ../%.c
 	@mkdir -p $(dir $@)

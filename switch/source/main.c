@@ -40,8 +40,13 @@ static void wait_for_plus(void) {
     }
 }
 
+/* libnx mounts the card before main, and mounting it twice is an error. */
+static bool sd_card_ready(void) {
+    return fsdevGetDeviceFileSystem("sdmc") != NULL || R_SUCCEEDED(fsdevMountSdmc());
+}
+
 static int open_log(void) {
-    if (R_FAILED(fsdevMountSdmc())) {
+    if (!sd_card_ready()) {
         show_message("The SD card cannot be mounted.", "Insert it and start again.");
         return -1;
     }

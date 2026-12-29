@@ -13,7 +13,7 @@ DOCKER_DIR = ROOT / "docker"
 
 # Images whose Dockerfile only needs its own folder get a narrow build context, so the
 # game binaries and generated assets under the repo root are never sent to the daemon.
-NARROW_CONTEXT = {"switch"}
+NARROW_CONTEXT = {"switch", "switch-emulator"}
 
 TARGETS = {
     "unity": ("iamfish-unity:2020.3.9f1", DOCKER_DIR / "Dockerfile.unity"),

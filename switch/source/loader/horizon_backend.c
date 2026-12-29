@@ -11,12 +11,13 @@
 
 #include "iamfish_exports.h"
 #include "loader_mem_backend.h"
+#include "process_handle.h"
 
 #define SVC_SET_PROCESS_MEMORY_PERMISSION 0x73
 #define SVC_MAP_PROCESS_CODE_MEMORY 0x77
 
 static bool can_map_code(void) {
-    return envGetOwnProcessHandle() != INVALID_HANDLE && envIsSyscallHinted(SVC_SET_PROCESS_MEMORY_PERMISSION) &&
+    return process_handle_own() != INVALID_HANDLE && envIsSyscallHinted(SVC_SET_PROCESS_MEMORY_PERMISSION) &&
            envIsSyscallHinted(SVC_MAP_PROCESS_CODE_MEMORY);
 }
 
@@ -70,7 +71,7 @@ static Permission span_permission(ImagePerm perm) {
 
 static LoaderStatus protect_span(const LoaderImageMap *map, const ImageLayout *layout, const ImageSpan *span) {
     uint64_t at = map->runtime_base + (span->start - layout->min_vaddr);
-    Result result = svcSetProcessMemoryPermission(envGetOwnProcessHandle(), at, span->end - span->start,
+    Result result = svcSetProcessMemoryPermission(process_handle_own(), at, span->end - span->start,
                                                   span_permission(span->perm));
     if (R_SUCCEEDED(result)) {
         return LOADER_OK;
@@ -81,7 +82,7 @@ static LoaderStatus protect_span(const LoaderImageMap *map, const ImageLayout *l
 
 static LoaderStatus horizon_commit(LoaderImageMap *map, const ImageLayout *layout) {
     LoaderStatus status = LOADER_OK;
-    Result result = svcMapProcessCodeMemory(envGetOwnProcessHandle(), map->runtime_base,
+    Result result = svcMapProcessCodeMemory(process_handle_own(), map->runtime_base,
                                             (uint64_t)(uintptr_t)map->write_base, map->size);
     release_runtime_range(map->handle);
     map->handle = NULL;

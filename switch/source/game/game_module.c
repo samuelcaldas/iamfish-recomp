@@ -8,6 +8,10 @@ void *game_display_nx_window(void);
 void game_pad_nx_install(void);
 
 static int mount_sdmc(void) {
+    /* libnx mounts the card before main, and mounting it twice is an error. */
+    if (fsdevGetDeviceFileSystem("sdmc") != NULL) {
+        return 0;
+    }
     return R_SUCCEEDED(fsdevMountSdmc()) ? 0 : -1;
 }
 

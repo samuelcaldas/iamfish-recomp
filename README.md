@@ -6,7 +6,7 @@ See [docs/README.md](docs/README.md) for the full documentation index, [Architec
 
 ## Targets
 - **Android (`arm64-v8a`, IL2CPP)**: Primary target built via Unity `2020.3.9f1` and validated in Docker (`docker/Dockerfile.android` with headless x86_64 emulator).
-- **Nintendo Switch (`.nro`)**: Homebrew target via `devkitA64` / `libnx` (`docker/Dockerfile.switch`) and validated in Docker (`docker/Dockerfile.switch-emulator` with `Ryujinx.Headless.SDL2`).
+- **Nintendo Switch (`.nro`)**: Homebrew target via `devkitA64` / `libnx` (`docker/Dockerfile.switch`) and validated in Docker (`docker/Dockerfile.switch-emulator` with `Ryujinx --no-gui`).
 - **PC Desktop (`-DIAMFISH_DESKTOP_TEST`)**: Linux desktop test build used strictly to validate runtime shims and lifting behavior.
 
 ## Quick Start
