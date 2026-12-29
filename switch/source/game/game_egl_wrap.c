@@ -7,6 +7,7 @@
 #include "game_egl_wrap.h"
 #include "game_bridge.h"
 #include "game_display.h"
+#include "game_memory_log.h"
 #include "iamfish_exports.h"
 #include <stdio.h>
 #include <string.h>
@@ -173,6 +174,7 @@ EGLBoolean iamfish_egl_swap_buffers(EGLDisplay dpy, EGLSurface surface) {
     }
     ok = eglSwapBuffers(dpy, surface);
     log_swap(surface, ok);
+    game_memory_log_frame();
     return ok;
 }
 

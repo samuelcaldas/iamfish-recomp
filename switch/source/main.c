@@ -19,6 +19,9 @@
 
 static const char *const LIBRARY_NAMES[] = {"libunity.so", "libil2cpp.so"};
 
+/* Unity opens it with dlopen and falls back to plain C# without it. */
+static const char BURST_LIBRARY[] = "lib_burst_generated.so";
+
 /* The console owns the window while open, and EGL needs the window, so it is opened only for messages. */
 static void show_message(const char *first, const char *second) {
     consoleInit(NULL);
@@ -81,6 +84,7 @@ static int start_libraries(void) {
         show_message("Start-up failed. Details are in iamfish.log.", loader_status_name(status));
         return -1;
     }
+    loader_startup_optional(LIBRARY_DIR, BURST_LIBRARY);
     return 0;
 }
 

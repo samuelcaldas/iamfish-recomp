@@ -18,7 +18,8 @@ APK_TARGET = "base.apk"
 OBB_FOLDER = "obb/"
 EXCLUDED_LIBRARY = "lib/libmain.so"
 REQUIRED_LIBRARIES = ("lib/libunity.so", "lib/libil2cpp.so")
-SPLIT_LIMIT = 4 * 1024**3 - 1
+# Below the 4 GiB of FAT32, and a multiple of 64 KiB so reads in later pieces stay aligned.
+SPLIT_LIMIT = 0xFFFF0000
 
 
 @dataclass(frozen=True)

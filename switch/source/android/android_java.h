@@ -47,4 +47,7 @@ static inline jvalue java_self(jobject self)
     return java_object(self);
 }
 
+/* Text a Bundle holds under key, or NULL (android_java_package.c). */
+const char *java_bundle_text(const char *key);
+
 #endif /* IAMFISH_ANDROID_JAVA_H */

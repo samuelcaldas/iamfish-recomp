@@ -1,4 +1,5 @@
 """The Switch emulator runner: crash detection, container script and isolation."""
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -16,9 +17,19 @@ class RunEmulatorTest(unittest.TestCase):
         self.assertEqual(run_emulator.crash_lines("S| ServiceAm GetAppletResourceUserId: Stubbed."), [])
 
     def test_shots_after_the_end_are_dropped(self):
-        script = run_emulator.container_script(30, [55, 10], False)
+        script = run_emulator.container_script(30, run_emulator.shot_events([55, 10]), False)
         self.assertIn("shot_10.png", script)
         self.assertNotIn("shot_55.png", script)
+
+    def test_keys_are_pressed_and_released_in_order(self):
+        script = run_emulator.container_script(30, run_emulator.key_events("5:Z,7:Down:2"), False)
+        self.assertLess(script.index("until_second 5.0; "), script.index("until_second 5.5; xdotool keyup Z"))
+        self.assertIn("until_second 9.0; xdotool keyup Down", script)
+        self.assertEqual(subprocess.run(["bash", "-n"], input=script, text=True, check=False).returncode, 0)
+
+    def test_key_text_cannot_carry_a_command(self):
+        with self.assertRaises(ValueError):
+            run_emulator.key_events("5:Z;id")
 
     def test_container_has_no_network_and_runs_as_the_user(self):
         command = run_emulator.docker_command(Path("/a.nro"), Path("/sd"), Path("/out"), "true")

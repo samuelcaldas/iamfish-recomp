@@ -8,6 +8,7 @@
 #include "android_config.h"
 #include "android_jni.h"
 #include "android_log.h"
+#include "android_pthread.h"
 #include "iamfish_exports.h"
 
 static void start_time_service(void)
@@ -18,8 +19,17 @@ static void start_time_service(void)
     }
 }
 
+static void share_core_with_game_threads(void)
+{
+    Result result = svcSetThreadPriority(CUR_THREAD_HANDLE, ANDROID_THREAD_PRIORITY);
+    if (R_FAILED(result)) {
+        android_log_write(ANDROID_LOG_WARN, "init", "main thread keeps its priority, spin locks may hang");
+    }
+}
+
 int iamfish_android_init(void)
 {
+    share_core_with_game_threads();
     android_jni_init_tables();
     if (setenv("TZ", ANDROID_TIME_ZONE, 1) != 0) {
         android_log_write(ANDROID_LOG_WARN, "init", "could not set TZ");

@@ -7,12 +7,16 @@ Purpose:
 
 Usage:
     .venv/bin/python scripts/switch/run_emulator.py [--nro FILE] [--sd DIR] [--seconds 60] [--shots 10,30,55]
+        [--keys 240:Z,250:Down] [--arguments "-iamfish-smoke-test -iamfish-smoke-scenes=Gold_1_Master"]
 
 Arguments:
     --nro FILE      homebrew to run (default: build/switch/iamfish.nro)
     --sd DIR        SD card root, holding switch/iamfish (default: ~/source/iamfish-runtime/switch/sd)
     --seconds N     stop the emulator after N seconds
     --shots LIST    seconds after launch at which a screenshot is taken
+    --keys LIST     SECOND:KEY pairs of the emulator's keyboard pad (Z is A, X is B, arrows are the cross, W A S D the
+                    left stick, I J K L the right stick, Q and O the triggers). SECOND:KEY:HOLD holds it for HOLD seconds
+    --arguments S   player arguments, written to switch/iamfish/arguments.txt for this run only
     --debug         also print the emulator's debug messages
 
 Environment:
@@ -44,11 +48,14 @@ import symbolize  # noqa: E402
 
 RUNTIME = Path.home() / "source/iamfish-runtime/switch"
 IMAGE = "iamfish-switch-emulator:latest"
+ARGUMENTS = Path("switch/iamfish/arguments.txt")
 GAME_LOG = Path("switch/iamfish/iamfish.log")
 GPU = Path("/dev/dri/renderD128")
+KEY_HOLD_SECONDS = 0.5
+KEY_ITEM = re.compile(r"(\d+(?:\.\d+)?):([A-Za-z0-9_]+)(?::(\d+(?:\.\d+)?))?")
 THREAD_SCRIPT = ROOT / "scripts/switch/dump_threads.py"
 CRASH = re.compile(r"Unhandled exception|Guest stack trace|Invalid memory access|InvalidMemoryRegion"
-                   r"|Undefined instruction|Break\(|Break hit|Aborted|Segmentation fault", re.IGNORECASE)
+                   r"|Undefined instruction|Break\(|Break hit|Aborted|Segmentation fault|stack smashing", re.IGNORECASE)
 
 
 def crash_lines(text: str) -> list[str]:
@@ -56,20 +63,38 @@ def crash_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if CRASH.search(line)]
 
 
-def container_script(seconds: int, shots: list[int], debug: bool) -> str:
-    """Shell run inside the container: virtual screen, emulator, timed screenshots, stop."""
+def shot_events(shots: list[int]) -> list[tuple[float, str]]:
+    return [(shot, f"import -window root /out/shot_{shot}.png || true") for shot in shots]
+
+
+def key_events(text: str) -> list[tuple[float, str]]:
+    """Commands for "SECOND:KEY[:HOLD]" items; raises ValueError on anything else."""
+    events = []
+    for item in filter(None, text.split(",")):
+        match = KEY_ITEM.fullmatch(item)
+        if match is None:
+            raise ValueError(f"bad key item: {item}")
+        moment, key, hold = float(match[1]), match[2], float(match[3] or KEY_HOLD_SECONDS)
+        # Without a window manager nothing has the focus until asked.
+        events.append((moment, f"xdotool search --onlyvisible --name Ryujinx windowfocus; xdotool keydown {key}"))
+        events.append((moment + hold, f"xdotool keyup {key}"))
+    return events
+
+
+def container_script(seconds: int, events: list[tuple[float, str]], debug: bool) -> str:
+    """Shell run inside the container: virtual screen, emulator, timed keys and screenshots, stop."""
     flags = "--enable-gdb-stub" + (" --enable-debug-logs" if debug else "")
     lines = [
         "Xvfb :7 -screen 0 1280x720x24 >/dev/null 2>&1 &",
         "export DISPLAY=:7; sleep 2; cd /tmp",
         "cp /app/game.nro /tmp/game.nro  # the emulator opens the file for writing",
         f"Ryujinx --no-gui --root-data-dir /data --disable-file-logging {flags} /tmp/game.nro >/out/emulator.log 2>&1 &",
-        "game=$!; elapsed=0",
+        "game=$!; start=$(date +%s.%N)",
+        'until_second() { sleep "$(echo "$1 $start $(date +%s.%N)" | awk \'{t=$1+$2-$3; print (t>0?t:0)}\')"; }',
     ]
-    for moment in sorted(shot for shot in shots if shot < seconds):
-        lines.append(f"sleep $(({moment} - elapsed)); elapsed={moment}")
-        lines.append(f"import -window root /out/shot_{moment}.png || true")
-    lines.append(f"sleep $(({seconds} - elapsed))")
+    for moment, command in sorted(event for event in events if event[0] < seconds):
+        lines.append(f"until_second {moment}; {command}")
+    lines.append(f"until_second {seconds}")
     lines.append("kill -0 $game 2>/dev/null && echo alive >/out/alive")
     lines.append('[ -e /out/alive ] && timeout 60 gdb-multiarch -batch -ex "set architecture aarch64" '
                  '-ex "target remote :55555" -x /app/dump_threads.py >/out/threads.raw 2>&1')
@@ -85,7 +110,8 @@ def docker_command(nro: Path, sd_root: Path, out: Path, script: str) -> list[str
                "-v", f"{nro}:/app/game.nro:ro", "-v", f"{out}:/out",
                "-v", f"{THREAD_SCRIPT}:/app/dump_threads.py:ro"]
     if GPU.exists():
-        command += ["--device", str(GPU), "--group-add", str(GPU.stat().st_gid)]
+        # The virtual screen has no DRI3, so without this Mesa hides the card and the emulator draws on the CPU.
+        command += ["--device", str(GPU), "--group-add", str(GPU.stat().st_gid), "-e", "MESA_VK_WSI_DEBUG=sw"]
     return [*command, IMAGE, "bash", "-c", script]
 
 
@@ -99,6 +125,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--sd", type=Path, default=RUNTIME / "sd")
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--shots", default="10,30,55")
+    parser.add_argument("--keys", default="")
+    parser.add_argument("--arguments", default="")
     parser.add_argument("--debug", action="store_true")
     return parser.parse_args()
 
@@ -113,10 +141,16 @@ def main() -> int:
     (RUNTIME / "emulator/sdcard").mkdir(parents=True, exist_ok=True)
     game_log = args.sd / GAME_LOG
     game_log.unlink(missing_ok=True)
-    script = container_script(args.seconds, [int(shot) for shot in args.shots.split(",") if shot], args.debug)
+    events = shot_events([int(shot) for shot in args.shots.split(",") if shot]) + key_events(args.keys)
+    script = container_script(args.seconds, events, args.debug)
+    arguments = args.sd / ARGUMENTS
+    arguments.write_text(args.arguments, encoding="utf-8")
     command = docker_command(args.nro.resolve(), args.sd.resolve(), out, script)
     print(f"[run_emulator] {shlex.join(command[:6])} ... ({args.seconds} s)")
-    subprocess.run(command, check=False, timeout=args.seconds + 120)
+    try:
+        subprocess.run(command, check=False, timeout=args.seconds + 120)
+    finally:
+        arguments.unlink(missing_ok=True)
 
     game_text = read_text(game_log)
     (out / "iamfish.log").write_text(game_text, encoding="utf-8")

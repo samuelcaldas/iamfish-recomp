@@ -105,3 +105,15 @@ LoaderStatus loader_startup(const char *lib_dir, const char *const *names, size_
     }
     return status;
 }
+
+LoaderStatus loader_startup_optional(const char *lib_dir, const char *name) {
+    LoaderStatus status;
+    if (check_one(lib_dir, name) != LOADER_OK) {
+        return LOADER_OK;
+    }
+    status = load_one(lib_dir, name, loader_mem_backend());
+    if (status != LOADER_OK) {
+        iamfish_log("%s: not loaded: %s", name, loader_status_name(status));
+    }
+    return status;
+}

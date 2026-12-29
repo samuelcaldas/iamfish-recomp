@@ -54,6 +54,10 @@ void android_random_install(void)
 {
 }
 
+void android_parts_install(void)
+{
+}
+
 void android_system_files_prepare(void)
 {
 }

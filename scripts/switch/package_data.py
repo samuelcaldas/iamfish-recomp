@@ -4,7 +4,7 @@
 Output: `lib/*.so` from the APK's arm64-v8a libraries (libmain.so is dropped), the whole APK as `base.apk`,
 the whole OBB as `obb/main.<code>.<package>.obb` (Unity reads both as zip archives), and `package.txt` with the
 version and build id Unity checks.
-Files over 4 GiB - 1 byte are split into `NAME.partNNN` pieces. `manifest.json` lists every
+Files over 4 GiB - 64 KiB are split into `NAME.partNNN` pieces. `manifest.json` lists every
 file with its size and SHA-256. The archives are untrusted: unsafe names, symlinks, duplicates,
 case collisions, Zip64 entries under 4 GiB, non-AArch64 libraries and size mismatches are refused.
 

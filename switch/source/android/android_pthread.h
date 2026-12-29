@@ -25,7 +25,8 @@
 #define ANDROID_CLOCK_REALTIME 0u
 #define ANDROID_CLOCK_MONOTONIC 1u
 #define ANDROID_MAX_KEYS 64
-/* Horizon shares a core between equal threads only at this priority. The main thread stays above it. */
+/* Horizon shares a core between equal threads only at this priority. The main thread runs at it too: Unity's spin locks
+ * only yield, and on Horizon a yield never lets a thread of lower priority run, so the owner of the lock would starve. */
 #define ANDROID_THREAD_PRIORITY 0x3B
 
 typedef struct android_thread {

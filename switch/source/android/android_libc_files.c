@@ -13,7 +13,7 @@
 
 #include "android_errno.h"
 #include "android_libc.h"
-#include "android_paths.h"
+#include "android_parts.h"
 #include "android_pthread.h"
 #include "android_stat.h"
 
@@ -32,7 +32,7 @@ static int fail_with_errno(void)
 
 static int map_or_fail(const char *path, char *out)
 {
-    if (android_map_path(path, out, PATH_CAPACITY) != 0) {
+    if (android_locate_file(path, out, PATH_CAPACITY) != 0) {
         *android_errno_slot() = 36; /* ENAMETOOLONG */
         return -1;
     }

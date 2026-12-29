@@ -5,6 +5,7 @@
 #include "android_input.h"
 #include "android_jni.h"
 #include "android_log.h"
+#include "android_parts.h"
 #include "android_random.h"
 #include "android_system_files.h"
 #include "iamfish_exports.h"
@@ -63,6 +64,7 @@ int iamfish_android_start_player(void)
     int64_t focused = 1;
     android_system_files_prepare();
     android_random_install();
+    android_parts_install();
     if (android_boot_init_player() != 0) {
         return -1;
     }

@@ -29,7 +29,8 @@ INCLUDE   := $(foreach dir,$(INCLUDE_DIRS),-I$(dir)) -I$(LIBNX)/include -I$(PORT
 CFLAGS    := -g $(WARNINGS) -O2 -ffunction-sections $(ARCH) -D__SWITCH__ $(INCLUDE)
 CXXFLAGS  := $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS   := -g $(ARCH)
-LDFLAGS   := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH)
+# game_gpu_identity_nx.c explains the wrapped function.
+LDFLAGS   := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,--wrap=nvGpuGetCharacteristics
 LD        := $(CC)
 LIBS      := -lEGL -lglapi -lGLESv2 -ldrm_nouveau -lz -lnx -lm -lstdc++ -lsupc++
 LIBDIRS   := $(PORTLIBS) $(LIBNX)
@@ -62,7 +63,7 @@ $(BUILD)/%.o: %.c
 	@echo $(notdir $<)
 	@$(CC) -MMD -MP -MF $(@:.o=.d) $(CFLAGS) -c $< -o $@
 
-$(OUTPUT).elf: $(OBJECTS)
+$(OUTPUT).elf: $(OBJECTS) Makefile
 	@mkdir -p $(dir $@)
 	@echo linking $(notdir $@)
 	@$(LD) $(LDFLAGS) $(OBJECTS) $(LIBPATHS) $(LIBS) -o $@

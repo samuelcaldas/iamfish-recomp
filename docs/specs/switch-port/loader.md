@@ -67,7 +67,6 @@ Read in place from the local editor, never copied. Numbers from `scripts/switch/
 - The libnx default heap is large enough for the image copies (about 38 MB for the Development `libunity.so` image, before `libil2cpp.so`). Not tuned.
 
 **Missing:**
-- `lib_burst_generated.so` is not loaded, although it is on the card.
 - Thread-local storage (`PT_TLS`) and the TLS relocation types. Not used by the real libraries, so they fail with a named error.
 - Symbols from libraries loaded later are not visible to earlier ones (for example, if `libunity.so` needed `libil2cpp.so`, the call would go to a stub). `libmain.so` loads `libunity.so` before `libil2cpp.so` (its strings show this order), so the loader keeps it. Whether `libunity.so` needs symbols from `libil2cpp.so` is not measured yet.
 - Unloading. Libraries stay loaded for the whole run.

@@ -61,5 +61,6 @@ int android_usleep(unsigned int microseconds)
 
 int android_sched_yield(void)
 {
-    return sleep_for_ns(0);
+    svcSleepThread(YieldType_WithCoreMigration);
+    return 0;
 }

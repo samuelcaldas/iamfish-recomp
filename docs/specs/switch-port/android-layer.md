@@ -77,6 +77,7 @@ Unity and the C# collector reserve hundreds of MiB and use little of them. `andr
 ## Waiting and system files
 - `futex` uses the address arbiter of Horizon, with timeouts (`android_futex_nx.c`).
 - `/dev/urandom` reads the random device of newlib (`android_random_nx.c`).
+- An `.obb` or `.apk` that exists only as `.partNNN` pieces is opened through a read-only newlib device, `parts:` (`android_parts.c`, `android_parts_nx.c`). A piece of the wrong size, from a copy that stopped, makes the open fail.
 - `/proc/cpuinfo`, `/proc/meminfo` and `/sys/devices/system/cpu` are written below `system/` on the card at each start.
 - `dlopen` of a library that is not loaded fails. A handle that pretended to work made Unity use the GL functions of an absent library.
 
@@ -111,7 +112,6 @@ Assumed, not verified on a device:
 
 ## Risks
 - Float and double returns: stubs return integer 0. `ASensor_getResolution` returns a float and is therefore unreliable (sensors are absent anyway).
-- `lib_burst_generated.so` is on the card but the loader does not load it, so its `dlopen` fails and Unity runs those jobs without Burst.
 - `mprotect` only decides whether memory exists. Read-only and execute rights are not enforced.
 - Newlib `strerror` and `perror` messages are newlib's, not bionic's.
 - Stat nanosecond fields are zero; directory entry types are unknown.
@@ -123,7 +123,7 @@ Assumed, not verified on a device:
 
 ## Threads and memory
 - Each thread finds its record through a thread-local pointer. The main thread and threads made by other modules get a record of their own.
-- Game threads run at priority `0x3B`, the only one Horizon time-slices, so a spinning worker cannot hold a core.
+- Every thread, the main one included, runs at priority `0x3B`, the only one Horizon time-slices, so a spinning worker cannot hold a core. A main thread with a higher priority froze the game: it waited on a spin lock by yielding, and Horizon never yields to a lower priority, so the owner of the lock did not run.
 - A finished detached thread is reclaimed when the next thread starts. Key destructors run at thread exit.
 - Semaphores live inside the caller's `sem_t`, so their number is not limited. `pthread_once` may be nested.
 - Static recursive mutexes are recognised by their bionic initial value.

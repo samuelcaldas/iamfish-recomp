@@ -30,6 +30,17 @@ The readiness figures are Android estimates. Switch samples ASTC on Tegra X1, so
 - **Scenes stream.** Scene totals are not summed across the game, so no whole-game total is claimed.
 - **Thread stacks and blocks** are small but real. Each thread that runs library code also has a thread block (see [Game services](game-services.md#threads)).
 
+## Measured in the emulator (2026-12-29)
+
+The emulator gives the game 3274 MiB, as full mode does. The partial Android build has eight scenes and textures in ASTC 4x4.
+
+| Moment | Heap in use |
+|---|---|
+| Main menu shown | 1.1 GiB |
+| Loading `Gold_1_Master` | above 3.2 GiB, the load fails |
+
+`scripts/switch/census_textures.py` reads what the packaged data asks for: `Gold_1_Master` alone holds 891 MiB of textures and 348 MiB of meshes, without the assets it shares with other scenes. The texture plan of the [GLES3 readiness](../hdrp-urp-visual-remediation/gles3-readiness.md) is therefore required for the Switch.
+
 ## What is still unmeasured
 
 1. Meshes and vertex or index buffers for each scene.

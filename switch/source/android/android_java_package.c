@@ -6,6 +6,7 @@
 
 #define DEVICE_ID "iamfish-switch"
 #define PERMISSION_GRANTED 0
+#define BUNDLE_CLASS "android/os/Bundle"
 
 static jvalue plain(const char *class_name) { return java_object(android_jni_new_object(class_name, NULL)); }
 
@@ -20,28 +21,42 @@ JAVA_METHOD(get_zero) { JAVA_UNUSED(); return java_int(0); }
 JAVA_METHOD(get_false) { JAVA_UNUSED(); return java_bool(0); }
 JAVA_METHOD(get_storage_state) { JAVA_UNUSED(); return java_object(java_string("mounted")); }
 
-static const char *meta_data(const char *key)
+/* One bundle stands for the metadata of the package and for the extras of the intent. */
+const char *java_bundle_text(const char *key)
 {
-    return key != NULL && strcmp(key, "unity.build-id") == 0 ? android_package_get()->build_id : NULL;
+    if (key == NULL) {
+        return NULL;
+    }
+    if (strcmp(key, "unity") == 0) {
+        return android_package_arguments();
+    }
+    return strcmp(key, "unity.build-id") == 0 ? android_package_get()->build_id : NULL;
+}
+
+JAVA_METHOD(get_intent) { JAVA_UNUSED(); return plain("android/content/Intent"); }
+
+JAVA_METHOD(get_extras)
+{
+    JAVA_UNUSED();
+    return android_package_arguments()[0] != '\0' ? plain(BUNDLE_CLASS) : java_object(NULL);
 }
 
 JAVA_METHOD(bundle_contains)
 {
     (void)self;
-    return java_bool(meta_data(android_jni_object_text(args[0].l)) != NULL);
+    return java_bool(java_bundle_text(android_jni_object_text(args[0].l)) != NULL);
 }
 
 JAVA_METHOD(bundle_get)
 {
     (void)self;
-    return java_object(java_string(meta_data(android_jni_object_text(args[0].l))));
+    return java_object(java_string(java_bundle_text(android_jni_object_text(args[0].l))));
 }
-
 
 JAVA_METHOD(secure_setting) { JAVA_UNUSED(); return java_object(java_string(DEVICE_ID)); }
 JAVA_METHOD(system_int) { (void)self; return java_int(args[2].i); }
 
-static jvalue field_meta_data(jobject self) { (void)self; return plain("android/os/Bundle"); }
+static jvalue field_meta_data(jobject self) { (void)self; return plain(BUNDLE_CLASS); }
 static jvalue field_version_code(jobject self) { (void)self; return java_int(android_package_get()->version_code); }
 static jvalue field_null(jobject self) { (void)self; return java_object(NULL); }
 
@@ -81,7 +96,8 @@ static const android_served_method METHODS[] = {
     {"getString", "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;", 1, secure_setting},
     {"getInt", "(Landroid/content/ContentResolver;Ljava/lang/String;I)I", 1, system_int},
     {"getExternalStorageState", "()Ljava/lang/String;", 1, get_storage_state},
-    {"getIntent", "()Landroid/content/Intent;", 0, get_null},
+    {"getIntent", "()Landroid/content/Intent;", 0, get_intent},
+    {"getExtras", "()Landroid/os/Bundle;", 0, get_extras},
     {"getWindow", "()Landroid/view/Window;", 0, get_null},
     {"getActiveNetworkInfo", "()Landroid/net/NetworkInfo;", 0, get_null},
     {"getIdentifier", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", 0, get_zero},

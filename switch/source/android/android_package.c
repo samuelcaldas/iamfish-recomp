@@ -6,6 +6,7 @@
 #include "iamfish_exports.h"
 
 #define PACKAGE_FILE IAMFISH_DATA_ROOT "/package.txt"
+#define ARGUMENTS_FILE IAMFISH_DATA_ROOT "/arguments.txt"
 #define MAX_BYTES 1024
 
 static void copy_value(char *out, size_t size, const char *value, size_t length)
@@ -46,20 +47,39 @@ void android_package_parse(const char *text, android_package *out)
     }
 }
 
+/* text holds MAX_BYTES + 1 bytes. A missing file leaves it empty. */
+static void read_text(const char *path, char *text)
+{
+    FILE *file = fopen(path, "rb");
+    text[0] = '\0';
+    if (file == NULL) {
+        return;
+    }
+    text[fread(text, 1, MAX_BYTES, file)] = '\0';
+    fclose(file);
+}
+
+const char *android_package_arguments(void)
+{
+    static char text[MAX_BYTES + 1];
+    static int loaded = 0;
+    if (!loaded) {
+        read_text(ARGUMENTS_FILE, text);
+        text[strcspn(text, "\r\n")] = '\0';
+        loaded = 1;
+    }
+    return text;
+}
+
 const android_package *android_package_get(void)
 {
     static android_package package;
     static int loaded = 0;
-    char text[MAX_BYTES + 1] = "";
-    FILE *file = NULL;
+    char text[MAX_BYTES + 1];
     if (loaded) {
         return &package;
     }
-    file = fopen(PACKAGE_FILE, "rb");
-    if (file != NULL) {
-        text[fread(text, 1, MAX_BYTES, file)] = '\0';
-        fclose(file);
-    }
+    read_text(PACKAGE_FILE, text);
     android_package_parse(text, &package);
     loaded = 1;
     iamfish_log("package: version %s (%d), build %s", package.version_name, package.version_code, package.build_id);

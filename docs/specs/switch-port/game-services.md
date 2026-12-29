@@ -25,6 +25,8 @@ This module gives the game what Unity expects from a console: a window and GLES3
 - **EGL table.** `game_exports.c` exports the EGL names that `libunity.so` imports. Most resolve straight to switch-mesa. Eight are wrappers (`game_egl_wrap.c`): `eglChooseConfig`, `eglCreateWindowSurface`, `eglCreatePbufferSurface`, `eglDestroySurface`, `eglMakeCurrent`, `eglQuerySurface`, `eglGetCurrentSurface`, `eglSwapBuffers`. `eglGetProcAddress` returns the wrapper for those names, so a lookup by name sees the same behaviour.
 - **Fake pbuffers.** switch-mesa has no pbuffer surfaces. `eglChooseConfig` removes the PBUFFER bit from `EGL_SURFACE_TYPE`, and `eglCreatePbufferSurface` returns a fake handle from a pool of 8. Fake handles bind as `EGL_NO_SURFACE`, which is allowed through `KHR_surfaceless_context`. The wrapper keeps the draw and read handles for each thread so `eglGetCurrentSurface` can answer.
 - **Thread binding.** Mesa refuses a context that is current on another thread (`EGL_BAD_ACCESS`, from `eglcontext.c`). The wrapper keeps its own table of 8 bindings keyed by thread pointer. It reads the thread pointer with `__builtin_thread_pointer()`, which matches the loader's `-mtp=soft` setup.
+- **Compressed textures.** switch-mesa enables ASTC and ETC2 only for the chip number `0x12b`, but `libdrm_nouveau` gives it the family, `0x120`. Every compressed texture was then expanded to RGBA in memory. `game_gpu_identity_nx.c` gives the full number, on the console as in the emulator. The log must say `gl renderer: NV12B`.
+- **Memory log.** Each new peak of the heap is logged (`game_memory_log_nx.c`), and the [memory budget](memory-budget.md) uses these lines.
 - **GL log.** The first successful `eglMakeCurrent` logs `GL_VERSION`, renderer, shading language, texture limits and five extension flags (`game_gl_log.c`). These are the numbers the hardware must confirm. Nothing reads them yet.
 
 ### What switch-mesa offers (derived from source, not measured)
@@ -72,7 +74,7 @@ Any thread that calls library code must call `iamfish_thread_attach()` first and
 - `lib/` gets the APK's `lib/arm64-v8a/*.so` files, except `libmain.so`, which the loader never loads. The loader loads `libunity.so` and `libil2cpp.so` from `lib/`, so the packager refuses an APK without them.
 - `base.apk` and `obb/main.<code>.<package>.obb` stay whole, because Unity opens them as archives.
 - `package.txt` holds the version and the build id of the APK. Unity accepts an OBB only with the matching id.
-- Files over 4 GiB - 1 byte are split into `NAME.partNNN` pieces. The reader has to join them. That reader belongs to the Android layer and is not written yet, so an OBB above that size does not run.
+- Files over 4 GiB - 64 KiB are split into `NAME.partNNN` pieces. The Android layer reads them as one file ([split files](android-layer.md#waiting-and-system-files)).
 - `manifest.json` lists each file with its size and SHA-256, and each piece too.
 - Every archive entry is checked before writing: unsafe names, FAT-invalid characters, symlinks, duplicates, case collisions, Zip64 entries under 4 GiB, non-AArch64 libraries, corrupt entries and declared-size mismatch. The packager also checks free space (with a 5% margin), stages the output, and renames it into place only when every file succeeded. `--dry-run` writes only the report.
 - The report goes to `outputs/package_data/<timestamp>.json`. Refusals also produce a report and exit code 2.
@@ -101,10 +103,9 @@ The host test builds with plain gcc and again with ASan and UBSan. The C# test s
 
 **Assumed, to check on hardware:** the GL limits and extension list (derived from source, see above); the sideways pad layouts; the Android keycode values; `IAMFISH_SWITCH_SHIM` being defined by the Switch build (nothing sets it yet).
 
-**Missing:** the audout pump and OpenSL subset; the Wwise study; the split-file reader (Android layer); the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console; the pad inside the game.
+**Missing:** the audout pump and OpenSL subset; the Wwise study; the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console; the pad inside the game.
 
 ## Contract requests
 
-- Android layer: read `.partNNN` pieces.
 - Build script: define `IAMFISH_SWITCH_SHIM` for Switch builds of the C# side.
 - Loader: already calls `iamfish_game_init` and resolves through `iamfish_game_exports`. Nothing further requested.

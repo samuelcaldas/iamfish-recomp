@@ -51,7 +51,6 @@ static const android_served_method METHODS[] = {
     {"isSustainedPerformanceModeSupported", "()Z", 0, answer_no},
     {"getMotionRanges", "()Ljava/util/List;", 0, get_ranges},
     {"getExternalCacheDir", "()Ljava/io/File;", 0, get_external_cache},
-    {"getExtras", "()Landroid/os/Bundle;", 0, answer_null},
     {"getLaunchURL", "()Ljava/lang/String;", 0, answer_null},
     {"hideSoftInput", "()V", 0, do_nothing},
 };

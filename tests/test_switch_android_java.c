@@ -12,6 +12,7 @@
 #include "android_java_proxy.h"
 #include "android_jni_calls.h"
 #include "android_package.h"
+#include "android_parts.h"
 #include "android_system_files.h"
 #include "game_bridge.h"
 
@@ -135,6 +136,60 @@ static void test_package_text(void)
     CHECK(strcmp(package.version_name, "1.1.1") == 0 && strcmp(package.build_id, "abc-1") == 0);
 }
 
+/* Without arguments.txt Unity must see an intent with no extras; with a key it asks for the text of the bundle. */
+static void test_player_arguments(void)
+{
+    JNIEnv *env = android_jni_env();
+    jobject key = android_jni_new_object("java/lang/String", "unity");
+    jobject fallback = android_jni_new_object("java/lang/String", "none");
+    jobject bundle = android_jni_new_object("android/os/Bundle", NULL);
+    jobject intent = android_jni_CallObjectMethod(env, android_boot_activity(), method("getIntent", "()Landroid/content/Intent;"));
+    jobject text = NULL;
+    CHECK(intent != NULL);
+    CHECK(android_jni_CallObjectMethod(env, intent, method("getExtras", "()Landroid/os/Bundle;")) == NULL);
+    text = android_jni_CallObjectMethod(env, bundle, method("getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), key, fallback);
+    CHECK(strcmp(android_jni_object_text(text), "") == 0);
+}
+
+static void write_piece(const char *root, const char *name, const char *text)
+{
+    char path[160];
+    FILE *file = NULL;
+    snprintf(path, sizeof path, "%s/%s", root, name);
+    file = fopen(path, "wb");
+    CHECK(file != NULL && fwrite(text, 1, strlen(text), file) == strlen(text) && fclose(file) == 0);
+}
+
+static void test_file_in_pieces(void)
+{
+    char root[] = "/tmp/iamfish-parts-XXXXXX";
+    char path[128];
+    char mapped[256];
+    char text[32] = "";
+    android_parts parts;
+    CHECK(mkdtemp(root) != NULL);
+    snprintf(path, sizeof path, "%s/a.obb", root);
+    CHECK(android_parts_open(&parts, path) == -1);
+    write_piece(root, "a.obb.part000", "01234");
+    write_piece(root, "a.obb.part001", "56789");
+    write_piece(root, "a.obb.part002", "xy");
+    CHECK(android_locate_file(path, mapped, sizeof mapped) == 0);
+    CHECK(strncmp(mapped, "parts:", 6) == 0 && strcmp(mapped + 6, path) == 0);
+    CHECK(android_parts_size(path) == 12);
+    CHECK(android_parts_open(&parts, path) == 0);
+    CHECK(android_parts_seek(&parts, 3, SEEK_SET) == 3);
+    CHECK(android_parts_read(&parts, text, 8) == 8 && memcmp(text, "3456789x", 8) == 0);
+    CHECK(android_parts_read(&parts, text, 8) == 1 && text[0] == 'y');
+    CHECK(android_parts_read(&parts, text, 8) == 0);
+    CHECK(android_parts_seek(&parts, -2, SEEK_END) == 10);
+    CHECK(android_parts_seek(&parts, -20, SEEK_CUR) == -1);
+    android_parts_close(&parts);
+    write_piece(root, "a.obb.part001", "56"); /* the copy to the card stopped half way */
+    CHECK(android_parts_open(&parts, path) == -1);
+    write_piece(root, "a.obb", "whole");
+    CHECK(android_locate_file(path, mapped, sizeof mapped) == 0 && strcmp(mapped, path) == 0);
+}
+
 static void test_system_files(void)
 {
     char root[] = "/tmp/iamfish-system-XXXXXX";
@@ -222,7 +277,9 @@ int main(void)
     test_preferences();
     test_input();
     test_package_text();
+    test_player_arguments();
     test_system_files();
+    test_file_in_pieces();
     test_message_queue();
     if (failures == 0) {
         puts("java host checks: all passed");

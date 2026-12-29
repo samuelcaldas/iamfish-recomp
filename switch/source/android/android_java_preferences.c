@@ -161,11 +161,16 @@ JAVA_METHOD(get_boolean)
     return java_bool(value != NULL ? value[0] == '1' : args[1].z);
 }
 
-/* The same signature serves Bundle.getString, whose only key is never asked with a default. */
+/* Bundle.getString has the same name and signature. */
+static int is_bundle(jobject self)
+{
+    const char *name = android_jni_object_class(self);
+    return name != NULL && strcmp(name, "android/os/Bundle") == 0;
+}
+
 JAVA_METHOD(get_string)
 {
-    const char *value = value_of(args[0].l);
-    (void)self;
+    const char *value = is_bundle(self) ? java_bundle_text(android_jni_object_text(args[0].l)) : value_of(args[0].l);
     return java_object(java_string(value != NULL ? value : android_jni_object_text(args[1].l)));
 }
 

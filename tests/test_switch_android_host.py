@@ -42,6 +42,7 @@ PURE_SOURCES = [
     "android_jni_served.c",
     "android_log.c",
     "android_package.c",
+    "android_parts.c",
     "android_paths.c",
     "android_stat.c",
     "android_system_files.c",
