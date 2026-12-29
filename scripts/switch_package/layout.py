@@ -1,57 +1,53 @@
-"""Plans where each APK and OBB entry goes in the sdmc:/switch/iamfish tree.
+"""Plans the sdmc:/switch/iamfish tree.
 
-APK `lib/arm64-v8a/*.so` goes to `lib/`, except `libmain.so`, which is never loaded.
-APK `assets/` keeps its path, which matches the Android layer's path rules.
-OBB entries keep their own paths at the tree root. Targets must not collide.
+The loader needs `lib/*.so` as files (`libmain.so` is never loaded). Unity opens the APK and the
+expansion file itself, as zip archives, so both are copied whole: `base.apk` and `obb/main.<code>.<package>.obb`.
 """
 from __future__ import annotations
 
 import math
 import zipfile
 from dataclasses import dataclass
+from pathlib import Path
 
 from switch_package.archive_guard import ArchiveRefused, is_directory
 
 APK_LIB_PREFIX = "lib/arm64-v8a/"
 LIB_OUT_PREFIX = "lib/"
-APK_ASSET_PREFIX = "assets/"
+APK_TARGET = "base.apk"
+OBB_FOLDER = "obb/"
 EXCLUDED_LIBRARY = "lib/libmain.so"
 REQUIRED_LIBRARIES = ("lib/libunity.so", "lib/libil2cpp.so")
-RESERVED_TARGETS = frozenset({"manifest.json"})
 SPLIT_LIMIT = 4 * 1024**3 - 1
 
 
 @dataclass(frozen=True)
 class PlannedFile:
-    """One output file: which archive entry it comes from and where it goes."""
+    """One output file: an entry of the APK, or a whole file when `info` is None."""
 
-    archive: str
-    info: zipfile.ZipInfo
+    source: Path
+    info: zipfile.ZipInfo | None
     target: str
 
+    @property
+    def size(self) -> int:
+        return self.info.file_size if self.info else self.source.stat().st_size
 
-def _plan_apk_entry(info: zipfile.ZipInfo) -> str | None:
+
+def _library_target(info: zipfile.ZipInfo) -> str | None:
     name = info.filename
-    if name.startswith(APK_LIB_PREFIX) and name.endswith(".so"):
-        target = LIB_OUT_PREFIX + name[len(APK_LIB_PREFIX):]
-        return None if target == EXCLUDED_LIBRARY else target
-    if name.startswith(APK_ASSET_PREFIX):
-        return name
-    return None
+    if is_directory(info) or not name.startswith(APK_LIB_PREFIX) or not name.endswith(".so"):
+        return None
+    target = LIB_OUT_PREFIX + name[len(APK_LIB_PREFIX):]
+    return None if target == EXCLUDED_LIBRARY else target
 
 
-def plan_entries(apk_infos: list[zipfile.ZipInfo], obb_infos: list[zipfile.ZipInfo]) -> list[PlannedFile]:
+def plan_files(apk: Path, apk_infos: list[zipfile.ZipInfo], obb: Path | None, obb_name: str) -> list[PlannedFile]:
     """Return every file to write. Raises ArchiveRefused on missing libraries or colliding targets."""
-    planned = [
-        PlannedFile("apk", info, target)
-        for info in apk_infos
-        if not is_directory(info) and (target := _plan_apk_entry(info)) is not None
-    ]
-    planned += [
-        PlannedFile("obb", info, info.filename)
-        for info in obb_infos
-        if not is_directory(info)
-    ]
+    planned = [PlannedFile(apk, info, target) for info in apk_infos if (target := _library_target(info))]
+    planned.append(PlannedFile(apk, None, APK_TARGET))
+    if obb is not None:
+        planned.append(PlannedFile(obb, None, OBB_FOLDER + obb_name))
     _check_targets(planned)
     return planned
 
@@ -61,9 +57,6 @@ def _check_targets(planned: list[PlannedFile]) -> None:
     for required in REQUIRED_LIBRARIES:
         if required not in targets:
             raise ArchiveRefused(f"required library missing from the APK: {required}")
-    for item in planned:
-        if item.target in RESERVED_TARGETS:
-            raise ArchiveRefused(f"entry collides with a reserved name: {item.target!r}")
     seen: set[str] = set()
     for item in planned:
         if item.target in seen:
@@ -87,4 +80,4 @@ def piece_wants(size: int, count: int) -> list[int]:
 
 
 def total_bytes(planned: list[PlannedFile]) -> int:
-    return sum(item.info.file_size for item in planned)
+    return sum(item.size for item in planned)

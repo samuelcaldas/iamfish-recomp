@@ -27,7 +27,8 @@ sys.path.insert(0, str(SCRIPTS))
 
 from switch_package import layout  # noqa: E402
 from switch_package.archive_guard import ArchiveRefused, check_name  # noqa: E402
-from switch_package.layout import plan_entries  # noqa: E402
+from switch_package.layout import plan_files  # noqa: E402
+from switch_package.manifest_axml import read_identity  # noqa: E402
 from switch_package.writer import write_package  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("package_data", SCRIPTS / "switch" / "package_data.py")
@@ -49,6 +50,27 @@ def write_zip(path: Path, entries: dict[str, bytes]) -> Path:
     return path
 
 
+def fake_manifest(build_id: str = "0123-abcd") -> bytes:
+    """A binary AndroidManifest.xml with a package, a version and the Unity build id."""
+    texts = ["manifest", "package", "versionCode", "versionName", "meta-data", "name", "value",
+             "com.example.fish", "1.2", "unity.build-id", build_id]
+    encoded = [struct.pack("<H", len(text)) + text.encode("utf-16-le") + b"\0\0" for text in texts]
+    offsets = [sum(map(len, encoded[:index])) for index in range(len(texts))]
+    body = b"".join(encoded).ljust((sum(map(len, encoded)) + 3) & ~3, b"\0")
+    start = 28 + 4 * len(texts)
+    pool = struct.pack("<HHI5I", 1, 28, start + len(body), len(texts), 0, 0, start, 0)
+    pool += struct.pack(f"<{len(texts)}I", *offsets) + body
+
+    def element(name: int, attributes: list[tuple[int, int, int]]) -> bytes:
+        data = struct.pack("<2I", 0xFFFFFFFF, name) + struct.pack("<6H", 20, 20, len(attributes), 0, 0, 0)
+        for key, kind, value in attributes:
+            data += struct.pack("<3IHBBI", 0xFFFFFFFF, key, 0xFFFFFFFF, 8, 0, kind, value)
+        return struct.pack("<HHI2I", 0x0102, 16, 16 + len(data), 1, 0xFFFFFFFF) + data
+
+    chunks = pool + element(0, [(1, 3, 7), (2, 16, 5), (3, 3, 8)]) + element(4, [(5, 3, 9), (6, 3, 10)])
+    return struct.pack("<HHI", 3, 8, 8 + len(chunks)) + chunks
+
+
 def good_apk_entries() -> dict[str, bytes]:
     return {
         "lib/arm64-v8a/libunity.so": fake_elf() + b"unity",
@@ -57,6 +79,7 @@ def good_apk_entries() -> dict[str, bytes]:
         "lib/armeabi/libold.so": fake_elf(40),
         "assets/bin/Data/level0.bin": b"level-zero",
         "classes.dex": b"dex",
+        "AndroidManifest.xml": fake_manifest(),
     }
 
 
@@ -78,28 +101,32 @@ class PackageDataTests(unittest.TestCase):
             self._run(apk, obb)
         self.assertFalse(self.out.exists(), "a refused run must not publish the output")
 
-    def test_builds_tree_with_libraries_assets_and_manifest(self) -> None:
-        obb = write_zip(self.tmp / "main.obb", {"movies/intro.bin": b"movie"})
-        report = self._run(self._apk(good_apk_entries()), obb)
-        self.assertEqual(report["status"], "written")
-        self.assertTrue((self.out / "lib" / "libunity.so").is_file())
-        self.assertTrue((self.out / "lib" / "libil2cpp.so").is_file())
-        self.assertFalse((self.out / "lib" / "libmain.so").exists())
-        self.assertFalse((self.out / "lib" / "libold.so").exists())
-        self.assertEqual((self.out / "assets" / "bin" / "Data" / "level0.bin").read_bytes(), b"level-zero")
-        self.assertEqual((self.out / "movies" / "intro.bin").read_bytes(), b"movie")
-        self.assertFalse((self.out / "classes.dex").exists())
+    def test_builds_tree_with_libraries_and_whole_archives(self) -> None:
+        obb = write_zip(self.tmp / "main.obb", {"assets/intro.bin": b"movie"})
+        apk = self._apk(good_apk_entries())
+        self.assertEqual(self._run(apk, obb)["status"], "written")
+        self.assertEqual(sorted(path.name for path in (self.out / "lib").iterdir()), ["libil2cpp.so", "libunity.so"])
+        self.assertEqual((self.out / "base.apk").read_bytes(), apk.read_bytes())
+        self.assertEqual((self.out / "obb" / "main.5.com.example.fish.obb").read_bytes(), obb.read_bytes())
+        self.assertEqual((self.out / "package.txt").read_text(encoding="utf-8"),
+                         "name=com.example.fish\nversion_code=5\nversion_name=1.2\nbuild_id=0123-abcd\n")
 
     def test_manifest_lists_sizes_and_sha256(self) -> None:
-        self._run(self._apk(good_apk_entries()))
+        apk = self._apk(good_apk_entries())
+        self._run(apk)
         manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
-        by_path = {entry["path"]: entry for entry in manifest["files"]}
-        payload = (self.out / "assets" / "bin" / "Data" / "level0.bin").read_bytes()
-        entry = by_path["assets/bin/Data/level0.bin"]
-        self.assertEqual(entry["size"], len(payload))
-        self.assertEqual(entry["sha256"], hashlib.sha256(payload).hexdigest())
-        self.assertEqual(entry["pieces"][0]["path"], "assets/bin/Data/level0.bin")
+        entry = next(item for item in manifest["files"] if item["path"] == "base.apk")
+        self.assertEqual(entry["size"], apk.stat().st_size)
+        self.assertEqual(entry["sha256"], hashlib.sha256(apk.read_bytes()).hexdigest())
+        self.assertEqual(entry["pieces"][0]["path"], "base.apk")
         self.assertEqual(manifest["file_count"], len(manifest["files"]))
+
+    def test_refuses_apk_without_identity(self) -> None:
+        entries = good_apk_entries()
+        del entries["AndroidManifest.xml"]
+        self._refused(self._apk(entries))
+        with self.assertRaises(ArchiveRefused):
+            read_identity(b"\x03\x00\x08\x00\x08\x00\x00\x00")
 
     def test_dry_run_writes_nothing_but_plans(self) -> None:
         report = self._run(self._apk(good_apk_entries()), dry_run=True)
@@ -170,35 +197,27 @@ class PackageDataTests(unittest.TestCase):
         del entries["lib/arm64-v8a/libil2cpp.so"]
         self._refused(self._apk(entries))
 
-    def test_refuses_obb_entry_colliding_with_apk_library(self) -> None:
-        obb = write_zip(self.tmp / "clash.obb", {"lib/libunity.so": b"other"})
-        self._refused(self._apk(good_apk_entries()), obb)
-
     def test_refuses_declared_size_mismatch(self) -> None:
         apk = self._apk(good_apk_entries())
         with zipfile.ZipFile(apk) as archive:
-            planned = plan_entries(archive.infolist(), [])
-            target = next(item for item in planned if item.target == "assets/bin/Data/level0.bin")
-            target.info.file_size -= 3
+            planned = plan_files(apk, archive.infolist(), None, "")
+            next(item for item in planned if item.target == "lib/libunity.so").info.file_size -= 3
             with self.assertRaises(ArchiveRefused):
-                write_package({"apk": archive}, planned, self.out, "2026-01-01_000001")
+                write_package(archive, planned, "", self.out, "2026-01-01_000001")
         self.assertFalse(self.out.exists())
 
     def test_splits_large_files_into_parts_that_reassemble(self) -> None:
-        payload = bytes(range(256)) * 1  # 256 bytes
-        entries = good_apk_entries()
-        entries["assets/big.bin"] = payload
+        apk = self._apk(good_apk_entries())
+        whole = apk.read_bytes()
         with mock.patch.object(layout, "SPLIT_LIMIT", 100):
-            self._run(self._apk(entries))
-        parts = sorted(self.out.glob("assets/big.bin.part*"))
-        self.assertEqual([p.name for p in parts], ["big.bin.part000", "big.bin.part001", "big.bin.part002"])
-        self.assertEqual(b"".join(p.read_bytes() for p in parts), payload)
-        self.assertEqual([len(p.read_bytes()) for p in parts], [100, 100, 56])
+            self._run(apk)
+        parts = sorted(self.out.glob("base.apk.part*"))
+        self.assertEqual(b"".join(part.read_bytes() for part in parts), whole)
+        self.assertEqual({len(part.read_bytes()) for part in parts[:-1]}, {100})
         manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
-        entry = next(e for e in manifest["files"] if e["path"] == "assets/big.bin")
-        self.assertEqual(entry["size"], 256)
-        self.assertEqual(entry["sha256"], hashlib.sha256(payload).hexdigest())
-        self.assertEqual(len(entry["pieces"]), 3)
+        entry = next(item for item in manifest["files"] if item["path"] == "base.apk")
+        self.assertEqual(entry["sha256"], hashlib.sha256(whole).hexdigest())
+        self.assertEqual(len(entry["pieces"]), len(parts))
 
     def test_refuses_when_disk_is_too_small(self) -> None:
         Usage = namedtuple("Usage", "total used free")

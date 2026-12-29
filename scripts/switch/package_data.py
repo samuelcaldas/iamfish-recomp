@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Turn an Android APK and its OBB into the Switch data tree (sdmc:/switch/iamfish).
 
-Output: `lib/*.so` from the APK's arm64-v8a libraries (libmain.so is dropped; the loader loads
-libunity.so and libil2cpp.so from lib/), `assets/` from the APK, and the OBB entries at the root.
+Output: `lib/*.so` from the APK's arm64-v8a libraries (libmain.so is dropped), the whole APK as `base.apk`,
+the whole OBB as `obb/main.<code>.<package>.obb` (Unity reads both as zip archives), and `package.txt` with the
+version and build id Unity checks.
 Files over 4 GiB - 1 byte are split into `NAME.partNNN` pieces. `manifest.json` lists every
 file with its size and SHA-256. The archives are untrusted: unsafe names, symlinks, duplicates,
 case collisions, Zip64 entries under 4 GiB, non-AArch64 libraries and size mismatches are refused.
@@ -25,7 +26,6 @@ import argparse
 import json
 import sys
 import zipfile
-from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -35,8 +35,12 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 from switch_package import layout  # noqa: E402
 from switch_package.archive_guard import ArchiveRefused, check_archive  # noqa: E402
-from switch_package.layout import PlannedFile, plan_entries, total_bytes  # noqa: E402
+from switch_package.layout import PlannedFile, plan_files, total_bytes  # noqa: E402
+from switch_package.manifest_axml import read_identity  # noqa: E402
 from switch_package.writer import ensure_free_space, write_package  # noqa: E402
+
+
+MANIFEST_ENTRY = "AndroidManifest.xml"
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -63,8 +67,8 @@ def validate_inputs(apk: Path, obb: Path | None, out_dir: Path) -> None:
 
 def _planned_summary(planned: list[PlannedFile]) -> list[dict[str, Any]]:
     return [
-        {"target": item.target, "archive": item.archive, "size": item.info.file_size,
-         "pieces": len(layout.piece_names(item.target, item.info.file_size))}
+        {"target": item.target, "source": item.source.name, "size": item.size,
+         "pieces": len(layout.piece_names(item.target, item.size))}
         for item in planned
     ]
 
@@ -72,20 +76,23 @@ def _planned_summary(planned: list[PlannedFile]) -> list[dict[str, Any]]:
 def run_package(apk: Path, obb: Path | None, out_dir: Path, dry_run: bool, stamp: str) -> dict[str, Any]:
     """Validate, plan and (unless dry-run) write the package. Returns the report dict."""
     validate_inputs(apk, obb, out_dir)
-    with ExitStack() as stack:
-        archives = {"apk": stack.enter_context(zipfile.ZipFile(apk))}
-        check_archive(archives["apk"].infolist())
-        if obb is not None:
-            archives["obb"] = stack.enter_context(zipfile.ZipFile(obb))
-            check_archive(archives["obb"].infolist())
-        planned = plan_entries(archives["apk"].infolist(), archives["obb"].infolist() if obb else [])
+    if obb is not None:
+        with zipfile.ZipFile(obb) as expansion:
+            check_archive(expansion.infolist())
+    with zipfile.ZipFile(apk) as archive:
+        check_archive(archive.infolist())
+        if MANIFEST_ENTRY not in archive.namelist():
+            raise ArchiveRefused("the APK has no AndroidManifest.xml")
+        identity = read_identity(archive.read(MANIFEST_ENTRY))
+        planned = plan_files(apk, archive.infolist(), obb, identity.expansion_name())
         required = total_bytes(planned)
         report = _base_report(apk, obb, out_dir, dry_run, stamp, planned, required)
+        report["identity"] = identity._asdict()
         if dry_run:
             report["status"] = "dry-run"
             return report
         ensure_free_space(out_dir.parent, required)
-        write_package(archives, planned, out_dir, stamp)
+        write_package(archive, planned, identity.as_text(), out_dir, stamp)
         report["status"] = "written"
     return report
 
