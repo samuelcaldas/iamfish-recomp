@@ -1,6 +1,8 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import run_android_emulator as runner  # noqa: E402
@@ -28,6 +30,21 @@ class SummaryTests(unittest.TestCase):
 
     def test_dead_process_fails(self):
         self.assertEqual(runner.summarize(MOUNT, alive=False)['status'], 'FAILED')
+
+
+class PressTests(unittest.TestCase):
+    def test_presses_and_screenshots_run_in_order_of_time(self):
+        calls = []
+
+        def adb(*command, **_options):
+            calls.append(command[1])
+            return b'picture'
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(runner, 'adb', adb), \
+                mock.patch.object(runner.time, 'sleep'):
+            runner.timed_shots(Path(folder), [2, 9], [5])
+            self.assertEqual(sorted(path.name for path in Path(folder).iterdir()), ['shot_2.png', 'shot_9.png'])
+        self.assertEqual(calls, ['screencap', 'input', 'screencap'])
 
 
 if __name__ == '__main__':

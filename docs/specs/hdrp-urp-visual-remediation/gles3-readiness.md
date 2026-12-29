@@ -82,7 +82,7 @@ On Android and Switch the goldfish's eyeball showed through its closed eyelid in
 
 The cause is rounding. The level lies 330 m from the origin, and the camera's near plane is at 0.01. Shaders multiply the world position by one matrix, and the 32-bit error of that product, about 0.04 mm, grows by distance / (2 x near) in OpenGL ES depth. At half a metre that is up to 0.6 mm for each surface. HDRP does not have it, because its positions are relative to the camera. Vulkan does not have it, because its depth is reversed.
 
-`scripts/install_precise_depth.py` embeds Unity's render pipeline core package in the project with one change: for a perspective camera without reversed depth, `TransformObjectToHClip` and `TransformWorldToHClip` take depth from the distance that the product already gives. The error becomes 0.02 mm. The Android build and the shader gate both run it. The test `tests/test_install_precise_depth.py` computes both errors in 32 bits. Shaders that use `UnityObjectToClipPos` (TextMesh Pro and tools) are not changed.
+`scripts/install_precise_depth.py` embeds Unity's render pipeline core package in the project with one change: for a perspective camera without reversed depth, `TransformObjectToHClip` and `TransformWorldToHClip` take depth from the distance that the product already gives. The error becomes 0.02 mm. Checked on the Android emulator on 2026-12-29: the eyelids close without patches through the whole opening (build `a80b1699974d4304b78371af78195ba5`). The Android build and the shader gate both run it. The test `tests/test_install_precise_depth.py` computes both errors in 32 bits. Shaders that use `UnityObjectToClipPos` (TextMesh Pro and tools) are not changed.
 
 ## Compute use in C#
 
