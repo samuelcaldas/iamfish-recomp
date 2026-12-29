@@ -3,7 +3,10 @@
 #include <stdint.h>
 
 #include "android_pthread.h"
+#include "android_libc_runtime.h"
 #include "android_pthread_sync.h"
+
+#define NSEC_PER_SEC 1000000000ULL
 
 /* Lives inside the caller's sem_t, so there is no limit on how many exist. */
 typedef struct {
@@ -124,5 +127,32 @@ int android_sem_post(uint32_t *sem)
     target->count++;
     condvarWakeOne(&target->raised);
     mutexUnlock(&target->lock);
+    return 0;
+}
+
+int android_sem_getvalue(uint32_t *sem, int *value)
+{
+    *value = (int)__atomic_load_n(&((android_semaphore *)sem)->count, __ATOMIC_ACQUIRE);
+    return 0;
+}
+
+int android_sem_timedwait(uint32_t *sem, const struct timespec *absolute)
+{
+    android_semaphore *target = (android_semaphore *)sem;
+    uint64_t deadline = (uint64_t)absolute->tv_sec * NSEC_PER_SEC + (uint64_t)absolute->tv_nsec;
+    uint64_t left = remaining_ns(ANDROID_CLOCK_REALTIME, deadline);
+    int taken = 0;
+    mutexLock(&target->lock);
+    while (target->count == 0 && left > 0) {
+        condvarWaitTimeout(&target->raised, &target->lock, left);
+        left = remaining_ns(ANDROID_CLOCK_REALTIME, deadline);
+    }
+    taken = target->count > 0;
+    target->count -= (uint32_t)taken;
+    mutexUnlock(&target->lock);
+    if (!taken) {
+        *android_errno_slot() = ANDROID_ERR_TIMEDOUT;
+        return -1;
+    }
     return 0;
 }

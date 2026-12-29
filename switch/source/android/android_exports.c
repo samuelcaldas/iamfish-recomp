@@ -23,6 +23,7 @@
 #include "android_jni.h"
 #include "android_libandroid.h"
 #include "android_libc.h"
+#include "android_libc_runtime.h"
 #include "android_log.h"
 #include "android_pthread.h"
 #include "android_pthread_sync.h"
@@ -39,6 +40,8 @@ extern long double strtold_l(const char *, char **, locale_t);
 extern unsigned long long strtoull_l(const char *, char **, int, locale_t);
 extern long long strtoll_l(const char *, char **, int, locale_t);
 
+extern char **environ;
+
 /* zlib comes from the devkitPro portlib (-lz); declared here because zlib.h is not in the base image. */
 extern void inflate(void);
 extern void inflateEnd(void);
@@ -49,6 +52,7 @@ extern void zlibVersion(void);
 static const IamFishExport ANDROID_EXPORTS[] = {
 #include "android_exports_libc.inc"
 #include "android_exports_system.inc"
+#include "android_exports_runtime.inc"
 #define ANDROID_STUB(name) {#name, (const void *)android_stub_##name},
 #define ANDROID_STUB_ERR(name) {#name, (const void *)android_stub_##name},
 #include "android_stubs.def"

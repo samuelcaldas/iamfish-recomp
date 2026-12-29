@@ -11,6 +11,7 @@ Inputs:
   --android-src DIR   default switch/source/android
   --game-src DIR      default switch/source/game (may be empty; EGL/GLES/OpenSLES
                       are then reported as owned by game, not missing)
+  --built-libs DIR    .so files of a built APK (adds libil2cpp and the Burst code)
   --out FILE          default generated/switch-android-symbol-audit.json
 
 Output: JSON at --out (a path is printed at the end). Exit 0 when nothing is
@@ -82,6 +83,16 @@ def summarize(statuses: list[SymbolStatus]) -> dict:
     }
 
 
+def audit_built_libs(folder: Path, android: dict, game: dict) -> dict:
+    """Audit every library taken from a built APK, which adds libil2cpp and the Burst code."""
+    result: dict = {}
+    for path in sorted(folder.glob("*.so")):
+        imports = read_library(path)
+        result[path.name] = summarize(audit_library(imports, android, game))
+        result[path.name]["needed"] = imports.needed
+    return result
+
+
 def audit_library(imports: LibraryImports, android: dict, game: dict) -> list[SymbolStatus]:
     seen: dict[str, SymbolStatus] = {}
     for item in imports.imports:
@@ -99,12 +110,15 @@ def audit_variant(libs_dir: Path, variant: str, android: dict, game: dict) -> di
     return result
 
 
-def build_report(libs_dir: Path, variants: list[str], android_src: Path, game_src: Path) -> dict:
+def build_report(libs_dir: Path, variants: list[str], android_src: Path, game_src: Path,
+                 built_libs: Path | None = None) -> dict:
     android_entries = scan_tree(android_src, ANDROID_SUFFIXES)
     game_entries = scan_tree(game_src, GAME_SUFFIXES)
     android, android_dups = index_entries(android_entries)
     game, game_dups = index_entries(game_entries)
     per_variant = {v: audit_variant(libs_dir, v, android, game) for v in variants}
+    if built_libs:
+        per_variant["Built APK"] = audit_built_libs(built_libs, android, game)
     missing = sorted({name for v in per_variant.values() for lib in v.values() for name in lib["missing"]})
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -125,6 +139,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--libs-dir", default=os.environ.get("IAMFISH_ANDROID_LIBS_DIR", ""))
     parser.add_argument("--variants", default=DEFAULT_VARIANTS)
+    parser.add_argument("--built-libs", type=Path, help="folder with the .so files of a built APK")
     parser.add_argument("--android-src", default=str(ROOT / "switch" / "source" / "android"))
     parser.add_argument("--game-src", default=str(ROOT / "switch" / "source" / "game"))
     parser.add_argument("--out", default=str(DEFAULT_OUT))
@@ -153,7 +168,8 @@ def main(argv: list[str] | None = None) -> int:
     if error:
         print(f"[audit_symbols] {error}", file=sys.stderr)
         return 2
-    report = build_report(Path(args.libs_dir), variants, Path(args.android_src), Path(args.game_src))
+    report = build_report(Path(args.libs_dir), variants, Path(args.android_src), Path(args.game_src),
+                          args.built_libs)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

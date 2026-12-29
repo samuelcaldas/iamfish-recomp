@@ -50,6 +50,20 @@ Change from the earlier evidence: `libmain.so` is not loaded. Its job (`NativeLo
 
 Export table convention: `{"symbol", (const void *)address}` in `.inc` or `.c` tables. Stubs are listed in `android_stubs.def` as `ANDROID_STUB(name)` (returns 0) or `ANDROID_STUB_ERR(name)` (returns -1 with ENOSYS). Each stub logs its first call.
 
+## C# runtime (libil2cpp)
+The first APK (2026-12-29) gave the real `libil2cpp.so` and a third library, `lib_burst_generated.so`. Together they need 55 names that libunity does not use. They are in `android_libc_runtime.[ch]` and `android_exports_runtime.inc`. Check them with `scripts/switch/audit_symbols.py --built-libs DIR`, where `DIR` holds the `.so` files of the APK. The gate shows that a name exists, not that it behaves correctly.
+
+### Garbage collector (open, blocks the first boot)
+The collector (`bdwgc/pthread_stop_world.c`) stops the other threads with `pthread_kill`. Each stopped thread runs a signal handler that stores its stack pointer, posts a semaphore and waits in `sigsuspend`. Horizon has no signals, so `android_pthread_kill` returns an error today and the collector will abort at the first collection with more than one thread.
+
+Planned replacement:
+1. `sigaction` keeps the handler for each signal.
+2. For the suspend signal, `android_pthread_kill` pauses the target with `threadPause` and reads its registers with `threadDumpContext`.
+3. The caller writes those registers below the target's stack pointer, so that the collector finds references held only in registers. It then runs the handler there, with `pthread_self` answering as the target.
+4. When the handler reaches `sigsuspend`, control returns to the caller. The restart signal lets the handler finish and calls `threadResume`.
+
+Risk to test: a thread paused while it holds the lock of the handler's semaphore would block the caller.
+
 ## Verified and assumed
 Verified:
 - Gate result above; every name Unity imports is in a table or owned by game.
