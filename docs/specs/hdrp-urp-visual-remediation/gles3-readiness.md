@@ -76,6 +76,14 @@ Still open, for speed only: blending the fog straight into the camera target wou
 
 `scripts/urp_shaders/LensFlare.shader` samples `_CameraDepthTexture` 32 times per vertex. This is legal on 16 vertex units but risky on some drivers (audit warning, 5 materials). Proposed: one scene-depth sample at the flare centre in the fragment stage. The coordinator is working in `urp_shaders`, so this is not edited here.
 
+## Depth far from the origin
+
+On Android and Switch the goldfish's eyeball showed through its closed eyelid in the opening scene of Gold_1. The mesh, bones and animation are right: computed from the original data, the eyelid stays 0.66 mm outside the eye at all times. Bending on the processor or on the graphics card gave the same defect.
+
+The cause is rounding. The level lies 330 m from the origin, and the camera's near plane is at 0.01. Shaders multiply the world position by one matrix, and the 32-bit error of that product, about 0.04 mm, grows by distance / (2 x near) in OpenGL ES depth. At half a metre that is up to 0.6 mm for each surface. HDRP does not have it, because its positions are relative to the camera. Vulkan does not have it, because its depth is reversed.
+
+`scripts/install_precise_depth.py` embeds Unity's render pipeline core package in the project with one change: for a perspective camera without reversed depth, `TransformObjectToHClip` and `TransformWorldToHClip` take depth from the distance that the product already gives. The error becomes 0.02 mm. The Android build and the shader gate both run it. The test `tests/test_install_precise_depth.py` computes both errors in 32 bits. Shaders that use `UnityObjectToClipPos` (TextMesh Pro and tools) are not changed.
+
 ## Compute use in C#
 
 23 files reference `ComputeShader`, `ComputeBuffer` or `GraphicsBuffer` with no `supportsComputeShaders` check. Examples from the audit: `Scripts/Assembly-CSharp/ComputeShaderExtensions.cs`, `FloatBlur.cs`, `Liquid.cs`, `WaterMaps.cs`, `VehicularWater*.cs`, `TranslucentShadowManager.cs`, Vegetation Studio `CameraComputeBuffers.cs` and `VegetationSystemPro.cs`, `IAF/VoxelSystem` and `SDFr`.

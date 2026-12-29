@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 import iamfish_storage as storage
+import install_precise_depth
 from urp_conversion import SHADERS, SOURCE, shader_source
 
 REPO = Path(__file__).resolve().parents[1]
@@ -40,6 +41,7 @@ def prepare(project):
     dependencies = {PACKAGE: '10.5.0', **{f'com.unity.modules.{name}': '1.0.0' for name in MODULES}}
     (project / 'Packages/manifest.json').write_text(json.dumps({'dependencies': dependencies}))
     (project / 'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: 2020.3.9f1\n')
+    install_precise_depth.install(project)
     shutil.copy(REPO / 'scripts/urp_diagnostics/ShaderCompileGate.cs', editor)
     sources = {f'IamFish{name}.shader': shader_source(name) for name in SHADERS}
     sources.update({path.name: path.read_text() for path in (SOURCE.parent / 'urp_fog').glob('*.shader')})

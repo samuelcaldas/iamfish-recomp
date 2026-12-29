@@ -216,6 +216,16 @@ def install_labels(project: Path) -> None:
         raise PreconditionError(f"the Switch button labels could not be installed: {error}") from error
 
 
+def install_depth(project: Path) -> None:
+    """Exact depth far from the origin, which only OpenGL ES needs."""
+    import install_precise_depth
+    try:
+        written = install_precise_depth.install(project)
+    except install_precise_depth.PackageError as error:
+        raise PreconditionError(f"the depth correction could not be installed: {error}") from error
+    print(f"[install_precise_depth] {'package written' if written else 'already in place'}")
+
+
 def copy_project_settings(project: Path, target: Path) -> Path:
     """Copy ProjectSettings for this build only, so Android settings never reach the shared project."""
     storage.check(target)
@@ -367,6 +377,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     install_sound(project)
     install_effects(project)
     install_labels(project)
+    install_depth(project)
     lightmaps = convert_lightmaps(project)
     settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
     discard_compiled_scripts(cache)
