@@ -12,6 +12,7 @@ namespace IamFish.Audio
         private const float CleanSeconds = 5f;
         private const float LongestStep = 0.1f;
         private const int ProbeSamples = 1024;
+        private const int ProbeVoices = 6;
 
         private UnityOutput _output;
         private float _untilClean = CleanSeconds;
@@ -75,7 +76,8 @@ namespace IamFish.Audio
             IReadOnlyList<ulong> gone = _output.Clean();
             foreach (ulong id in gone) Player.Syncs.Forget(id);
             if (_probe == null) return;
-            Debug.Log($"[iamfish-audio] peak {_peak:F4}, {Player.PlayingCount} events, {_output.VoiceCount} voices");
+            Debug.Log($"[iamfish-audio] peak {_peak:F4}, {Player.PlayingCount} events, {_output.VoiceCount} voices, "
+                + $"listener {AudioListener.volume:F2}, clock {AudioSettings.dspTime:F1} s\n{_output.Describe(ProbeVoices)}");
             _peak = 0f;
         }
 

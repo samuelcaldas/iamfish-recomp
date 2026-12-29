@@ -28,6 +28,17 @@ namespace IamFish.Audio
             }
         }
 
+        /// <summary>The first voices in use, one line each, for the probe.</summary>
+        public string Describe(int most)
+        {
+            var lines = new List<string>();
+            foreach (UnityVoice voice in _voices)
+            {
+                if (!voice.Finished && lines.Count < most) lines.Add("  " + voice.Describe());
+            }
+            return string.Join("\n", lines);
+        }
+
         /// <summary>Remember which object an id belongs to.</summary>
         public void Track(ulong id, GameObject item)
         {

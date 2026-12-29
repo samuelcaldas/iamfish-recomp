@@ -17,7 +17,19 @@ namespace IamFish.Audio
         {
             Entry entry = Obtain(media);
             AudioClip clip = entry.Request.isDone ? entry.Request.asset as AudioClip : null;
-            return clip != null && clip.loadState == AudioDataLoadState.Loaded ? clip : null;
+            if (clip == null) return null;
+            // Clips that load in the background do not start by themselves.
+            if (clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
+            return clip.loadState == AudioDataLoadState.Loaded ? clip : null;
+        }
+
+        /// <summary>How far the file is, for the probe.</summary>
+        public string Describe(uint media)
+        {
+            Entry entry = Obtain(media);
+            if (!entry.Request.isDone) return $"request at {entry.Request.progress:P0}";
+            var clip = entry.Request.asset as AudioClip;
+            return clip == null ? "no file" : $"data {clip.loadState}";
         }
 
         public bool Failed(uint media)

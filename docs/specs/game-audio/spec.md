@@ -1,6 +1,6 @@
 # Game Audio Without the Wwise Library
 
-- **Status**: `approved`. On 2026-12-28 the user gave full freedom over the Linux, Android and Switch editions.
+- **Status**: `approved`. On 2026-12-28 the user gave full freedom over the Linux, Android and Switch editions. Linux: music plays in the menu and in Gold_1 (2026-12-29, probe peaks 0.06 to 0.12, no exceptions; the fixed library was swapped into a finished player). Sound effects, Android and Switch: not verified yet.
 - **Plan**: [plan.md](plan.md) · **Decision**: [ADR 0008](../../adr/0008-game-audio-on-unity.md)
 
 ## Problem

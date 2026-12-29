@@ -86,6 +86,15 @@ namespace IamFish.Audio
             Finished = true;
         }
 
+        /// <summary>One line about this voice for the probe.</summary>
+        public string Describe()
+        {
+            AudioClip clip = _source.clip;
+            string file = clip == null ? _clips.Describe(_media) : $"{clip.loadState} at {_source.time:F1}/{clip.length:F1} s";
+            return $"{_media}: {file}, volume {_source.volume:F3}, pitch {_source.pitch:F2}, playing {_source.isPlaying}, "
+                + $"virtual {_source.isVirtual}, wanted {_wanted}, paused {_paused}";
+        }
+
         public void Place(Vector3 position) => _source.transform.position = position;
 
         /// <summary>Once a frame: start when the file is there, notice the end.</summary>
