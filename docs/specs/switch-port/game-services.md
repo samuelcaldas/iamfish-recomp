@@ -89,6 +89,8 @@ The C# files are compiled by the harness with `csc -langversion:8.0` and warning
 
 ```bash
 python3 tools/build_switch.py                       # build/switch/iamfish.nro
+python3 tools/build_switch.py --sd                  # .nro and last Android build into the SD card folder
+python3 tools/build_switch.py --all                 # Unity build, .nro and SD card folder
 python3 tools/check_all.py                          # static checks; also runs test_switch* files
 .venv/bin/python -m unittest tests.test_switch_game_host tests.test_switch_game_csharp \
     tests.test_switch_game_installer tests.test_switch_data_package -v

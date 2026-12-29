@@ -7,7 +7,7 @@
 A homebrew `.nro` that loads the game's own Android ARM64 libraries (`libunity.so`, `libil2cpp.so`) on Horizon OS and runs the same content as the Android build.
 
 ## Requirements
-1. The `.nro` builds in Docker with one command and does not need the APK to build.
+1. The `.nro` builds in Docker with one command and does not need the APK to build. One option more (`--all`) makes the Android build and the SD card folder too.
 2. The loader maps, relocates and links ARM64 ELF libraries, runs their initializers and reports every unresolved symbol by name.
 3. Every symbol `libunity.so` imports has an implementation, or a named stub that logs its first call. A static gate counts the missing ones.
 4. A small JNI table serves only the calls Unity makes. This corrects ADR 0003, which expected to avoid JNI.
