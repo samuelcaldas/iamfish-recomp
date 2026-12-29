@@ -53,6 +53,7 @@ Read in place from the local editor, never copied. Numbers from `scripts/switch/
 
 **Verified in the emulator (Ryujinx 1.4.0, 2026-12-29):**
 - `libunity.so` and `libil2cpp.so` are mapped, relocated and protected, their initializers run, and both `JNI_OnLoad` calls return `0x10006`.
+- The game runs to its main menu (see [Android layer](android-layer.md)).
 - The thread block works on the main thread. The kernel of the emulator is not the real one, so a console can still differ.
 
 **Findings of the first boot:**
@@ -66,7 +67,7 @@ Read in place from the local editor, never copied. Numbers from `scripts/switch/
 - The libnx default heap is large enough for the image copies (about 38 MB for the Development `libunity.so` image, before `libil2cpp.so`). Not tuned.
 
 **Missing:**
-- Running any library code: the Android layer, the game module and `libil2cpp.so` are not built yet.
+- `lib_burst_generated.so` is not loaded, although it is on the card.
 - Thread-local storage (`PT_TLS`) and the TLS relocation types. Not used by the real libraries, so they fail with a named error.
 - Symbols from libraries loaded later are not visible to earlier ones (for example, if `libunity.so` needed `libil2cpp.so`, the call would go to a stub). `libmain.so` loads `libunity.so` before `libil2cpp.so` (its strings show this order), so the loader keeps it. Whether `libunity.so` needs symbols from `libil2cpp.so` is not measured yet.
 - Unloading. Libraries stay loaded for the whole run.

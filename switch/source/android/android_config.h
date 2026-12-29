@@ -10,7 +10,7 @@
 #define ANDROID_RELEASE_NAME "10"
 #define ANDROID_LOCALE_LANGUAGE "pt"
 #define ANDROID_LOCALE_COUNTRY "BR"
-/* Handheld mode. Docked mode would be 1920x1080 at density 2.25. */
+/* Used when the game module does not give the size of the screen. */
 #define ANDROID_DISPLAY_WIDTH 1280
 #define ANDROID_DISPLAY_HEIGHT 720
 #define ANDROID_DENSITY 1.5f

@@ -8,15 +8,19 @@
 #include <switch.h>
 
 #include "android_config.h"
+#include "android_futex.h"
 #include "android_libc.h"
 #include "android_log.h"
 #include "android_pthread.h"
 #include "iamfish_exports.h"
 
-#define BIONIC_SC_CLK_TCK 2
-#define BIONIC_SC_PAGESIZE 40
-#define BIONIC_SC_NPROCESSORS_CONF 83
-#define BIONIC_SC_NPROCESSORS_ONLN 84
+/* tests/test_switch_bionic_constants.py compares every BIONIC_, ANDROID_ERR_ and SYSCALL_ value with the NDK. */
+#define BIONIC_SC_CLK_TCK 6
+#define BIONIC_SC_PAGESIZE 39
+#define BIONIC_SC_PAGE_SIZE 40
+#define BIONIC_SC_NPROCESSORS_CONF 96
+#define BIONIC_SC_NPROCESSORS_ONLN 97
+#define BIONIC_SC_PHYS_PAGES 98
 #define SYSCALL_GETTID 178
 #define SYSCALL_FUTEX 98
 #define SYSCALL_SCHED_SETAFFINITY 122
@@ -28,8 +32,6 @@
 #define CPU_SET_BYTES 128
 #define FD_SET_LONGS 16
 #define BITS_PER_LONG 64
-#define NSEC_PER_MSEC 1000000LL
-#define FUTEX_POLL_NS (NSEC_PER_MSEC)
 
 static int fail(int error)
 {
@@ -43,17 +45,28 @@ static int not_supported(const char *name)
     return fail(ANDROID_ERR_NOSYS);
 }
 
+static long physical_pages(void)
+{
+    u64 total = 0;
+    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    return (long)(total / ANDROID_PAGE_SIZE);
+}
+
 long android_sysconf(int name)
 {
     switch (name) {
     case BIONIC_SC_PAGESIZE:
+    case BIONIC_SC_PAGE_SIZE:
         return (long)ANDROID_PAGE_SIZE;
     case BIONIC_SC_CLK_TCK:
         return CLOCKS_PER_SECOND_BIONIC;
     case BIONIC_SC_NPROCESSORS_CONF:
     case BIONIC_SC_NPROCESSORS_ONLN:
         return ANDROID_GAME_CORES;
+    case BIONIC_SC_PHYS_PAGES:
+        return physical_pages();
     default:
+        android_log_once("sysconf", "a question without an answer was asked");
         fail(ANDROID_ERR_INVAL);
         return -1;
     }
@@ -113,22 +126,13 @@ int android_prctl(int option, ...)
     return 0;
 }
 
-static void futex_wait(uint32_t *address, uint32_t expected, const void *timeout)
-{
-    (void)timeout;
-    while (*address == expected) {
-        svcSleepThread(FUTEX_POLL_NS);
-    }
-}
-
 static long futex_syscall(uint32_t *address, int operation, uint32_t value, const void *timeout)
 {
     switch (operation & ~FUTEX_PRIVATE_FLAG) {
     case FUTEX_WAIT:
-        futex_wait(address, value, timeout);
-        return 0;
+        return android_futex_wait(address, value, timeout);
     case FUTEX_WAKE:
-        return 0;
+        return android_futex_wake(address, value);
     default:
         return fail(ANDROID_ERR_NOSYS);
     }

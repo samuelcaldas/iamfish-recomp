@@ -19,7 +19,7 @@ static const IamFishExport GAME_EXPORTS[] = {
     { "eglQueryAPI", (const void *)eglQueryAPI },
     { "eglCreateContext", (const void *)eglCreateContext },
     { "eglDestroyContext", (const void *)eglDestroyContext },
-    { "eglCreateWindowSurface", (const void *)eglCreateWindowSurface },
+    { "eglCreateWindowSurface", (const void *)iamfish_egl_create_window_surface },
     { "eglSurfaceAttrib", (const void *)eglSurfaceAttrib },
     { "eglSwapInterval", (const void *)eglSwapInterval },
     { "eglGetCurrentContext", (const void *)eglGetCurrentContext },

@@ -1,8 +1,12 @@
 #include <stdint.h>
+#include <time.h>
 
 #include "android_boot.h"
+#include "android_input.h"
 #include "android_jni.h"
 #include "android_log.h"
+#include "android_random.h"
+#include "android_system_files.h"
 #include "iamfish_exports.h"
 
 #define UNITY_PLAYER_CLASS "com/unity3d/player/UnityPlayer"
@@ -57,6 +61,8 @@ int iamfish_android_start_player(void)
     jobject surface = NULL;
     int64_t display_and_surface[2] = {0, 0};
     int64_t focused = 1;
+    android_system_files_prepare();
+    android_random_install();
     if (android_boot_init_player() != 0) {
         return -1;
     }
@@ -70,9 +76,31 @@ int iamfish_android_start_player(void)
     return 0;
 }
 
+static void inject_event(jobject event)
+{
+    int64_t argument = (int64_t)(uintptr_t)event;
+    call_player("nativeInjectEvent", "(Landroid/view/InputEvent;)Z", &argument, 1);
+}
+
+static void send_pad(void)
+{
+    static IamFishAndroidPad previous;
+    IamFishAndroidPad current;
+    IamFishPadState state = {0};
+    struct timespec now;
+    if (iamfish_pad_read(0, &state) != 0) {
+        state = (IamFishPadState){0};
+    }
+    game_pad_android_convert(&state, &current);
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    android_input_send_changes(&previous, &current, (jlong)now.tv_sec * 1000 + now.tv_nsec / 1000000, inject_event);
+    previous = current;
+}
+
 /* A jboolean fills only the low byte of the result register. */
 int iamfish_android_render_frame(void)
 {
+    send_pad();
     return (call_player("nativeRender", "()Z", NULL, 0) & 0xff) != 0;
 }
 
@@ -87,6 +115,7 @@ int64_t android_call_native(const char *class_name, const char *name, const char
 {
     native_fn function = (native_fn)android_jni_find_native(class_name, name, signature);
     int64_t values[MAX_NATIVE_ARGS] = {0, 0, 0, 0};
+    int64_t result = 0;
     int index = 0;
     if (function == NULL) {
         android_log_once(name, "native is not registered, call skipped");
@@ -95,5 +124,8 @@ int64_t android_call_native(const char *class_name, const char *name, const char
     for (index = 0; index < count && index < MAX_NATIVE_ARGS; index++) {
         values[index] = args[index];
     }
-    return function(android_jni_env(), self, values[0], values[1], values[2], values[3]);
+    android_jni_push_frame();
+    result = function(android_jni_env(), self, values[0], values[1], values[2], values[3]);
+    android_jni_pop_frame(NULL);
+    return result;
 }

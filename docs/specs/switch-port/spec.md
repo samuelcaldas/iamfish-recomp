@@ -12,7 +12,7 @@ A homebrew `.nro` that loads the game's own Android ARM64 libraries (`libunity.s
 3. Every symbol `libunity.so` imports has an implementation, or a named stub that logs its first call. A static gate counts the missing ones.
 4. A small JNI table serves only the calls Unity makes. This corrects ADR 0003, which expected to avoid JNI.
 5. Graphics use GLES3 through `switch-mesa`. Input comes from `padUpdate`, audio goes to `audren` or `audout`, and saves go to `sdmc:/switch/iamfish/saves/`.
-6. Game data is read from `sdmc:/switch/iamfish/`. No file exceeds the FAT32 limit of 4 GiB.
+6. Game data is read from `sdmc:/switch/iamfish/`. No file exceeds the FAT32 limit of 4 GiB. The APK and the OBB stay as archives, because Unity opens them that way.
 7. The log goes to `sdmc:/switch/iamfish/iamfish.log`.
 
 ## Acceptance of the foundation

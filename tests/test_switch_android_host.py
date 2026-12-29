@@ -1,6 +1,6 @@
 """Host tests for the Switch Android layer's pure C modules and JNI table.
 
-Compiles the C drivers in tests/test_switch_android_host_*.c with the host C compiler, with
+Compiles the C drivers in DRIVERS with the host C compiler, with
 -Werror, and runs them. Skips when no C compiler is installed. Binaries go to a temporary
 directory; nothing is written into the repository.
 """
@@ -21,19 +21,33 @@ INCLUDE = ROOT / "switch" / "include"
 
 # Modules that need no libnx or newlib: everything except threads, libc and libandroid glue.
 PURE_SOURCES = [
+    "../game/game_pad_android.c",
     "android_boot.c",
     "android_dl.c",
     "android_errno.c",
+    "android_java_display.c",
+    "android_java_files.c",
+    "android_java_input.c",
+    "android_java_language.c",
+    "android_java_looper.c",
+    "android_java_package.c",
+    "android_java_preferences.c",
+    "android_java_proxy.c",
+    "android_jni_arrays.c",
     "android_jni_calls.c",
     "android_jni_env.c",
     "android_jni_handles.c",
+    "android_jni_locals.c",
     "android_jni_natives.c",
     "android_jni_served.c",
     "android_log.c",
+    "android_package.c",
     "android_paths.c",
     "android_stat.c",
+    "android_system_files.c",
+    "android_vm.c",
 ]
-DRIVERS = ["pure", "jni"]
+DRIVERS = ["android_host_pure", "android_host_jni", "android_java", "android_vm"]
 
 
 def host_compiler() -> str | None:
@@ -51,9 +65,10 @@ class HostDriverTest(unittest.TestCase):
         sources = [str(ANDROID_SRC / name) for name in PURE_SOURCES]
         command = [
             self.compiler, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-            f"-I{INCLUDE}", f"-I{ANDROID_SRC}",
+            "-D_GNU_SOURCE", "-pthread",
+            f"-I{INCLUDE}", f"-I{ANDROID_SRC}", f"-I{ANDROID_SRC.parent / 'game'}",
             str(TESTS / "test_switch_android_host_stubs.c"),
-            str(TESTS / f"test_switch_android_host_{driver}.c"),
+            str(TESTS / f"test_switch_{driver}.c"),
             *sources, "-o", str(binary),
         ]
         result = subprocess.run(command, capture_output=True, text=True, check=False)

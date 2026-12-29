@@ -1,29 +1,26 @@
-/* Anonymous memory mappings only. Each mapping is a page-aligned allocation tracked here so
- * munmap can release it. File-backed mappings are refused. Protection changes are no-ops. */
-#include <stdint.h>
-#include <stdlib.h>
-#include <malloc.h>
-#include <string.h>
+/* mmap, munmap, mprotect and madvise. A file mapping is a private copy of that part of the file, which
+ * is what IL2CPP needs for its metadata; writes never reach the file. */
+#include <errno.h>
+#include <switch.h>
+#include <unistd.h>
 
 #include "android_config.h"
+#include "android_errno.h"
 #include "android_hooks.h"
 #include "android_libc.h"
+#include "android_log.h"
 #include "android_pthread.h"
-#include "iamfish_exports.h"
+#include "android_vm.h"
 
+#define BIONIC_PROT_WRITE 0x2
+#define BIONIC_MAP_SHARED 0x1
+#define BIONIC_MAP_FIXED 0x10
 #define BIONIC_MAP_ANONYMOUS 0x20
 #define BIONIC_MAP_FAILED ((void *)-1)
-#define ERR_NODEV 19
+#define BIONIC_MADV_DONTNEED 4
 #define ERR_NOMEM 12
 #define ERR_INVAL 22
 
-typedef struct {
-    void *address;
-    size_t length;
-    size_t live; /* bytes not yet unmapped; callers trim the ends to align a block */
-} mapping_record;
-
-static mapping_record mappings[ANDROID_MAX_MAPPINGS];
 static RMutex mappings_lock;
 
 void android_mappings_lock(void)
@@ -36,34 +33,13 @@ void android_mappings_unlock(void)
     rmutexUnlock(&mappings_lock);
 }
 
-static int fail(int error)
+static int finish(int error)
 {
+    if (error == 0) {
+        return 0;
+    }
     *android_errno_slot() = error;
     return -1;
-}
-
-static mapping_record *find_mapping(const void *address)
-{
-    uintptr_t at = (uintptr_t)address;
-    size_t index = 0;
-    for (index = 0; index < ANDROID_MAX_MAPPINGS; index++) {
-        uintptr_t base = (uintptr_t)mappings[index].address;
-        if (base != 0 && at >= base && at - base < mappings[index].length) {
-            return &mappings[index];
-        }
-    }
-    return NULL;
-}
-
-static mapping_record *free_slot(void)
-{
-    size_t index = 0;
-    for (index = 0; index < ANDROID_MAX_MAPPINGS; index++) {
-        if (mappings[index].address == NULL) {
-            return &mappings[index];
-        }
-    }
-    return NULL;
 }
 
 static size_t round_to_page(size_t length)
@@ -71,101 +47,120 @@ static size_t round_to_page(size_t length)
     return (length + ANDROID_PAGE_SIZE - 1) & ~(ANDROID_PAGE_SIZE - 1);
 }
 
-static void *allocate_pages(size_t length)
+/* No access means the memory may go; any access needs it attached. */
+static int set_access(void *address, size_t length, int prot)
 {
-    return memalign(ANDROID_PAGE_SIZE, length);
+    int error = 0;
+    android_mappings_lock();
+    error = prot == 0 ? android_vm_decommit(android_vm_platform(), address, length)
+                      : android_vm_commit(android_vm_platform(), address, length);
+    android_mappings_unlock();
+    return error;
 }
 
-static void *map_locked(size_t length)
+/* Mapping over a range that exists replaces its pages with fresh ones. */
+static void *map_fixed(void *address, size_t length, int prot)
 {
-    mapping_record *slot = free_slot();
-    void *memory = NULL;
-    if (slot == NULL) {
-        iamfish_log("mmap: all %d mapping records are in use", ANDROID_MAX_MAPPINGS);
-        return BIONIC_MAP_FAILED;
+    int error = set_access(address, length, 0);
+    if (error == 0 && prot != 0) {
+        error = set_access(address, length, prot);
     }
-    memory = allocate_pages(length);
-    if (memory == NULL) {
-        return BIONIC_MAP_FAILED;
-    }
-    memset(memory, 0, length);
-    slot->address = memory;
-    slot->length = length;
-    slot->live = length;
-    return memory;
+    return finish(error) == 0 ? address : BIONIC_MAP_FAILED;
 }
 
-static void *anonymous_map(size_t length)
+static void *map_fresh(size_t length, int usable)
 {
     void *memory = NULL;
     android_mappings_lock();
-    memory = map_locked(length);
+    memory = android_vm_map(android_vm_platform(), length, usable);
     android_mappings_unlock();
+    if (memory == NULL) {
+        finish(ERR_NOMEM);
+        return BIONIC_MAP_FAILED;
+    }
+    return memory;
+}
+
+/* Fills memory from the file and keeps the descriptor's position. The rest past the end stays zero. */
+static int read_part(int fd, char *memory, size_t length, off_t offset)
+{
+    off_t position = lseek(fd, 0, SEEK_CUR);
+    size_t done = 0;
+    ssize_t count = 1;
+    if (position < 0 || lseek(fd, offset, SEEK_SET) < 0) {
+        return android_errno_from_newlib(errno);
+    }
+    while (done < length && count > 0) {
+        count = read(fd, memory + done, length - done);
+        done += count > 0 ? (size_t)count : 0;
+    }
+    lseek(fd, position, SEEK_SET);
+    return count < 0 ? android_errno_from_newlib(errno) : 0;
+}
+
+static void *map_file(size_t length, int prot, int flags, int fd, off_t offset)
+{
+    void *memory = map_fresh(length, 1);
+    int error = 0;
     if (memory == BIONIC_MAP_FAILED) {
-        fail(ERR_NOMEM);
+        return memory;
+    }
+    if ((flags & BIONIC_MAP_SHARED) && (prot & BIONIC_PROT_WRITE)) {
+        android_log_once("mmap", "a file is mapped for writing; its changes will not be saved");
+    }
+    error = read_part(fd, memory, length, offset);
+    if (error != 0) {
+        android_munmap(memory, length);
+        finish(error);
+        return BIONIC_MAP_FAILED;
     }
     return memory;
 }
 
 void *android_mmap(void *address, size_t length, int prot, int flags, int fd, int64_t offset)
 {
-    size_t rounded = 0;
-    (void)address;
-    (void)prot;
-    (void)offset;
-    if (length == 0) {
-        fail(ERR_INVAL);
+    size_t rounded = round_to_page(length);
+    if (rounded == 0 || rounded < length) {
+        finish(ERR_INVAL);
         return BIONIC_MAP_FAILED;
     }
-    if (!(flags & BIONIC_MAP_ANONYMOUS) || fd != -1) {
-        fail(ERR_NODEV);
-        return BIONIC_MAP_FAILED;
+    if (!(flags & BIONIC_MAP_ANONYMOUS)) {
+        return (flags & BIONIC_MAP_FIXED) ? (finish(ERR_INVAL), BIONIC_MAP_FAILED)
+                                          : map_file(rounded, prot, flags, fd, (off_t)offset);
     }
-    rounded = round_to_page(length);
-    if (rounded < length) {
-        fail(ERR_NOMEM);
-        return BIONIC_MAP_FAILED;
+    if (flags & BIONIC_MAP_FIXED) {
+        return map_fixed(address, rounded, prot);
     }
-    return anonymous_map(rounded);
+    return map_fresh(rounded, prot != 0);
 }
 
-static int unmap_locked(const void *address, size_t length)
-{
-    mapping_record *record = find_mapping(address);
-    if (record == NULL || length == 0) {
-        return ERR_INVAL;
-    }
-    if (length < record->live) {
-        record->live -= length;
-        return 0;
-    }
-    free(record->address);
-    *record = (mapping_record){0};
-    return 0;
-}
-
-/* The heap block is released only when all of its pages have been unmapped. */
 int android_munmap(void *address, size_t length)
 {
     int error = 0;
     android_mappings_lock();
-    error = unmap_locked(address, round_to_page(length));
+    error = android_vm_unmap(android_vm_platform(), address, round_to_page(length));
     android_mappings_unlock();
-    return error != 0 ? fail(error) : 0;
+    return finish(error);
 }
 
+/* Libraries also protect memory of their own image, which is not in a range here and needs no change. */
 int android_mprotect(void *address, size_t length, int prot)
 {
-    (void)address;
-    (void)length;
-    (void)prot;
-    return 0;
+    size_t rounded = round_to_page(length);
+    int known = 0;
+    android_mappings_lock();
+    known = android_vm_contains(address, rounded);
+    android_mappings_unlock();
+    return known ? finish(set_access(address, rounded, prot)) : 0;
 }
 
 int android_madvise(void *address, size_t length, int advice)
 {
-    (void)address;
-    (void)length;
-    (void)advice;
+    if (advice != BIONIC_MADV_DONTNEED) {
+        return 0;
+    }
+    android_mappings_lock();
+    android_vm_clear(address, length);
+    android_mappings_unlock();
     return 0;
 }

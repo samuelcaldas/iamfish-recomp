@@ -65,7 +65,7 @@ static void check_basic_calls(JNIEnv *env)
     text = ((jstring (*)(JNIEnv *, const char *))slots[SLOT_NEW_STRING_UTF])(env, "abc");
     CHECK(strcmp(((const char *(*)(JNIEnv *, jstring, jboolean *))slots[SLOT_GET_STRING_UTF_CHARS])(
                      env, text, NULL), "abc") == 0);
-    CHECK(((void *(*)(JNIEnv *, jsize))slots[SLOT_NEW_BYTE_ARRAY])(env, 4) == NULL);
+    CHECK(((void *(*)(JNIEnv *, jsize))slots[SLOT_NEW_BYTE_ARRAY])(env, 4) != NULL);
     CHECK(((jboolean (*)(JNIEnv *))slots[SLOT_EXCEPTION_CHECK])(env) == JNI_FALSE);
 }
 

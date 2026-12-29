@@ -14,7 +14,7 @@
 3. First boot with the libraries of the first Android build, menu and one level.
 4. Memory, threads and frame rate on hardware.
 
-Steps 3 and 4 depend on the Android build and on a real console or emulator.
+State on 2026-12-29: step 3 reaches the main menu in the emulator. A level, the pad and sound are open. Step 4 needs a real console.
 
 ## Sub-docs
 - [Android layer](android-layer.md): evidence from the Unity libraries, start-up sequence, verified and assumed items, risks, and contract requests.

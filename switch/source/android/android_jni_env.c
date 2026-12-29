@@ -1,5 +1,6 @@
 /* JNIEnv and JavaVM tables. Every slot is filled: implemented ones are bound by name,
  * all others log their name once and return zero. Slot order comes from jni_slots.def. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -58,10 +59,6 @@ static jint get_version(JNIEnv *env)
 static jclass find_class(JNIEnv *env, const char *name)
 {
     (void)env;
-    if (android_jni_find_class(name) == NULL) {
-        return NULL;
-    }
-    android_log_once(name, "jni: FindClass returned a class with no served members");
     return android_jni_find_class(name);
 }
 
@@ -81,26 +78,61 @@ static jboolean is_same_object(JNIEnv *env, jobject left, jobject right)
 static jobject new_global_ref(JNIEnv *env, jobject object)
 {
     (void)env;
-    android_jni_pin_object(object);
+    android_jni_retain(object);
     return object;
 }
 
 static jobject new_local_ref(JNIEnv *env, jobject object)
 {
-    (void)env;
-    return object;
-}
-
-static void delete_global_ref(JNIEnv *env, jobject object)
-{
-    (void)env;
-    (void)object;
+    return android_jni_local(new_global_ref(env, object));
 }
 
 static void delete_local_ref(JNIEnv *env, jobject object)
 {
     (void)env;
-    android_jni_release_local(object);
+    android_jni_delete_local(object);
+}
+
+static void delete_ref(JNIEnv *env, jobject object)
+{
+    (void)env;
+    android_jni_release(object);
+}
+
+/* The few parents Unity asks about. Everything is a java.lang.Object. */
+static const char *const PARENTS[][2] = {
+    {"com/unity3d/player/UnityPlayerActivity", "android/app/Activity"},
+    {"com/unity3d/player/UnityPlayerActivity", "android/content/Context"},
+    {"com/unity3d/player/UnityPlayerActivity", "android/view/ContextThemeWrapper"},
+    {"android/view/KeyEvent", "android/view/InputEvent"},
+    {"android/view/MotionEvent", "android/view/InputEvent"},
+    {"java/io/FileNotFoundException", "java/io/IOException"},
+    {"java/lang/Integer", "java/lang/Number"},
+    {"java/lang/Float", "java/lang/Number"},
+    {"java/lang/Long", "java/lang/Number"},
+};
+
+static jboolean is_instance_of(JNIEnv *env, jobject object, jclass clazz)
+{
+    const char *name = android_jni_object_class(object);
+    const char *wanted = android_jni_object_text(clazz);
+    size_t index = 0;
+    (void)env;
+    if (name == NULL) {
+        return JNI_TRUE; /* null can be cast to anything */
+    }
+    if (wanted == NULL) {
+        return JNI_FALSE;
+    }
+    if (strcmp(name, wanted) == 0 || strcmp(wanted, "java/lang/Object") == 0) {
+        return JNI_TRUE;
+    }
+    for (index = 0; index < sizeof PARENTS / sizeof PARENTS[0]; index++) {
+        if (strcmp(PARENTS[index][0], name) == 0 && strcmp(PARENTS[index][1], wanted) == 0) {
+            return JNI_TRUE;
+        }
+    }
+    return JNI_FALSE;
 }
 
 static jint ensure_local_capacity(JNIEnv *env, jint capacity)
@@ -114,22 +146,39 @@ static jint push_local_frame(JNIEnv *env, jint capacity)
 {
     (void)env;
     (void)capacity;
-    return JNI_OK;
+    return android_jni_push_frame() == 0 ? JNI_OK : JNI_ERR;
 }
 
 static jobject pop_local_frame(JNIEnv *env, jobject result)
 {
     (void)env;
-    return result;
+    return android_jni_pop_frame(result);
+}
+
+/* A java.lang.reflect.Method object carries the id it stands for. */
+static jmethodID from_reflected_method(JNIEnv *env, jobject method)
+{
+    size_t size = 0;
+    const jmethodID *id = android_jni_object_data(method, &size);
+    (void)env;
+    return id != NULL && size == sizeof *id ? *id : NULL;
 }
 
 /* ---- member lookup ---------------------------------------------------------------- */
+
+static void log_unserved(const char *kind, const char *name, const char *signature)
+{
+    char member[256];
+    snprintf(member, sizeof member, "%s %s", name, signature);
+    android_log_once(member, strcmp(kind, "field") == 0 ? "jni: field is not served, GetFieldID returns NULL"
+                                                         : "jni: method is not served, GetMethodID returns NULL");
+}
 
 static jmethodID lookup_method(const char *name, const char *signature)
 {
     const android_served_method *served = android_jni_find_method(name, signature);
     if (served == NULL) {
-        android_log_once(name, "jni: method is not served, GetMethodID returns NULL");
+        log_unserved("method", name, signature);
     }
     return (jmethodID)served;
 }
@@ -150,7 +199,7 @@ static jfieldID lookup_field(const char *name, const char *signature)
 {
     const android_served_field *served = android_jni_find_field(name, signature);
     if (served == NULL) {
-        android_log_once(name, "jni: field is not served, GetFieldID returns NULL");
+        log_unserved("field", name, signature);
     }
     return (jfieldID)served;
 }
@@ -172,7 +221,7 @@ static jfieldID get_static_field_id(JNIEnv *env, jclass clazz, const char *name,
 static jstring new_string_utf(JNIEnv *env, const char *text)
 {
     (void)env;
-    return android_jni_new_object("java/lang/String", text);
+    return android_jni_local(android_jni_new_object("java/lang/String", text));
 }
 
 static jsize get_string_utf_length(JNIEnv *env, jstring string)
@@ -198,11 +247,24 @@ static void release_string_utf_chars(JNIEnv *env, jstring string, const char *ch
     (void)chars;
 }
 
-static jsize get_array_length(JNIEnv *env, void *array)
+/* Unity only passes ASCII, where UTF-8 bytes and Java characters count the same. */
+static void get_string_utf_region(JNIEnv *env, jstring string, jsize start, jsize count, char *out)
+{
+    const char *text = android_jni_object_text(string);
+    (void)env;
+    if (text == NULL || start < 0 || count < 0 || (size_t)start + (size_t)count > strlen(text)) {
+        android_jni_throw("java/lang/StringIndexOutOfBoundsException", "string region");
+        return;
+    }
+    memcpy(out, text + start, (size_t)count);
+    out[count] = '\0';
+}
+
+static jclass get_superclass(JNIEnv *env, jclass clazz)
 {
     (void)env;
-    (void)array;
-    return 0;
+    (void)clazz;
+    return android_jni_find_class("java/lang/Object");
 }
 
 static jint register_natives(JNIEnv *env, jclass clazz, const JNINativeMethod *methods, jint count)
@@ -240,21 +302,59 @@ static jint get_java_vm(JNIEnv *env, JavaVM **vm)
     return JNI_OK;
 }
 
+/* One pending exception per thread, as in Java. */
+static __thread jobject pending_exception = NULL;
+
+void android_jni_throw(const char *class_name, const char *message)
+{
+    if (pending_exception == NULL) {
+        pending_exception = android_jni_new_object(class_name, message);
+    }
+}
+
 static jboolean exception_check(JNIEnv *env)
 {
     (void)env;
-    return JNI_FALSE;
+    return pending_exception != NULL ? JNI_TRUE : JNI_FALSE;
+}
+
+static jobject exception_occurred(JNIEnv *env)
+{
+    (void)env;
+    android_jni_retain(pending_exception);
+    return android_jni_local(pending_exception);
 }
 
 static void exception_clear(JNIEnv *env)
 {
     (void)env;
+    android_jni_release(pending_exception);
+    pending_exception = NULL;
+}
+
+static void exception_describe(JNIEnv *env)
+{
+    const char *message = android_jni_object_text(pending_exception);
+    (void)env;
+    if (pending_exception != NULL) {
+        iamfish_log("jni: exception %s: %s", android_jni_object_class(pending_exception),
+                    message != NULL ? message : "");
+    }
+}
+
+static jint throw_object(JNIEnv *env, jobject exception)
+{
+    exception_clear(env);
+    android_jni_retain(exception);
+    pending_exception = exception;
+    return exception != NULL ? JNI_OK : JNI_ERR;
 }
 
 static jint throw_new(JNIEnv *env, jclass clazz, const char *message)
 {
     (void)env;
     iamfish_log("jni: ThrowNew %s: %s", android_jni_object_text(clazz), message != NULL ? message : "");
+    android_jni_throw(android_jni_object_text(clazz), message);
     return JNI_OK;
 }
 
@@ -273,8 +373,12 @@ static void bind_all(void)
     bind(JNI_IDX_IsSameObject, (void *)is_same_object);
     bind(JNI_IDX_NewGlobalRef, (void *)new_global_ref);
     bind(JNI_IDX_NewLocalRef, (void *)new_local_ref);
-    bind(JNI_IDX_DeleteGlobalRef, (void *)delete_global_ref);
+    bind(JNI_IDX_NewWeakGlobalRef, (void *)new_global_ref);
+    bind(JNI_IDX_DeleteWeakGlobalRef, (void *)delete_ref);
+    bind(JNI_IDX_IsInstanceOf, (void *)is_instance_of);
+    bind(JNI_IDX_DeleteGlobalRef, (void *)delete_ref);
     bind(JNI_IDX_DeleteLocalRef, (void *)delete_local_ref);
+    bind(JNI_IDX_FromReflectedMethod, (void *)from_reflected_method);
     bind(JNI_IDX_EnsureLocalCapacity, (void *)ensure_local_capacity);
     bind(JNI_IDX_PushLocalFrame, (void *)push_local_frame);
     bind(JNI_IDX_PopLocalFrame, (void *)pop_local_frame);
@@ -286,7 +390,10 @@ static void bind_all(void)
     bind(JNI_IDX_GetStringUTFLength, (void *)get_string_utf_length);
     bind(JNI_IDX_GetStringUTFChars, (void *)get_string_utf_chars);
     bind(JNI_IDX_ReleaseStringUTFChars, (void *)release_string_utf_chars);
-    bind(JNI_IDX_GetArrayLength, (void *)get_array_length);
+    android_jni_bind_arrays(bind);
+    bind(JNI_IDX_GetStringUTFRegion, (void *)get_string_utf_region);
+    bind(JNI_IDX_GetStringLength, (void *)get_string_utf_length);
+    bind(JNI_IDX_GetSuperclass, (void *)get_superclass);
     bind(JNI_IDX_RegisterNatives, (void *)register_natives);
     bind(JNI_IDX_UnregisterNatives, (void *)unregister_natives);
     bind(JNI_IDX_MonitorEnter, (void *)monitor_enter);
@@ -294,9 +401,14 @@ static void bind_all(void)
     bind(JNI_IDX_GetJavaVM, (void *)get_java_vm);
     bind(JNI_IDX_ExceptionCheck, (void *)exception_check);
     bind(JNI_IDX_ExceptionClear, (void *)exception_clear);
-    bind(JNI_IDX_ExceptionDescribe, (void *)exception_clear);
+    bind(JNI_IDX_ExceptionDescribe, (void *)exception_describe);
+    bind(JNI_IDX_ExceptionOccurred, (void *)exception_occurred);
+    bind(JNI_IDX_Throw, (void *)throw_object);
     bind(JNI_IDX_ThrowNew, (void *)throw_new);
     bind(JNI_IDX_FatalError, (void *)fatal_error);
+    bind(JNI_IDX_NewObject, (void *)android_jni_NewObject);
+    bind(JNI_IDX_NewObjectV, (void *)android_jni_NewObjectV);
+    bind(JNI_IDX_NewObjectA, (void *)android_jni_NewObjectA);
     bind(JNI_IDX_CallObjectMethod, (void *)android_jni_CallObjectMethod);
     bind(JNI_IDX_CallStaticObjectMethod, (void *)android_jni_CallObjectMethod);
     bind(JNI_IDX_CallObjectMethodV, (void *)android_jni_CallObjectMethodV);

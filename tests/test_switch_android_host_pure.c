@@ -43,9 +43,13 @@ static void test_paths(void)
     check_mapping(APP "/cache", "sdmc:/switch/iamfish/cache");
     check_mapping(APP "/filesystem", "sdmc:/switch/iamfish/appdata/filesystem");
     check_mapping(APP "/other", "sdmc:/switch/iamfish/appdata/other");
-    check_mapping(APK "/base.apk/assets/data.bin", "sdmc:/switch/iamfish/assets/data.bin");
+    check_mapping(APK "/base.apk/assets/data.bin", "sdmc:/switch/iamfish/base.apk/assets/data.bin");
     check_mapping(APK "/lib/arm64/libunity.so", "sdmc:/switch/iamfish/lib/libunity.so");
     check_mapping("/storage/emulated/0/Android/x", "sdmc:/switch/iamfish/external/Android/x");
+    check_mapping("/storage/emulated/0/Android/obb/com.example.iamfishport/main.obb", "sdmc:/switch/iamfish/obb/main.obb");
+    check_mapping("/proc/meminfo", "sdmc:/switch/iamfish/system/proc/meminfo");
+    check_mapping("/sys/devices/system/cpu/present", "sdmc:/switch/iamfish/system/sys/devices/system/cpu/present");
+    check_mapping("/dev/urandom", "random:");
     check_mapping("/tmp/passthrough", "/tmp/passthrough");
     CHECK(android_map_path(NULL, out, sizeof out) != 0);
     CHECK(android_map_path(APP "/files/x", out, 8) != 0);
@@ -103,6 +107,7 @@ static void test_dl_routing(void)
     CHECK(android_dlerror() != NULL);
     CHECK(libc != NULL);
     CHECK(android_dlsym(libc, "strlen") == (void *)strlen);
+    CHECK(android_dlopen("libMGD.so", ANDROID_RTLD_NOW) == NULL); /* Unity keeps whatever opens */
     CHECK(android_dlopen("libvulkan.so", ANDROID_RTLD_LAZY) == NULL);
     CHECK(android_dlerror() != NULL);
 }

@@ -6,6 +6,7 @@
 #include "game_egl.h"
 #include "game_egl_wrap.h"
 #include "game_bridge.h"
+#include "game_display.h"
 #include "iamfish_exports.h"
 #include <stdio.h>
 #include <string.h>
@@ -71,6 +72,16 @@ EGLSurface iamfish_egl_create_pbuffer_surface(EGLDisplay dpy, EGLConfig config, 
     return (EGLSurface)fake;
 }
 
+EGLSurface iamfish_egl_create_window_surface(EGLDisplay dpy, EGLConfig config, NativeWindowType window,
+                                            const EGLint *attrib_list) {
+    EGLSurface surface = EGL_NO_SURFACE;
+    game_display_nx_restore_size();
+    surface = eglCreateWindowSurface(dpy, config, window, attrib_list);
+    iamfish_log("egl: window %p gives surface %p, error 0x%x", (void *)window, surface,
+                surface == EGL_NO_SURFACE ? (unsigned)eglGetError() : EGL_SUCCESS);
+    return surface;
+}
+
 EGLBoolean iamfish_egl_destroy_surface(EGLDisplay dpy, EGLSurface surface) {
     if (is_fake(surface)) {
         game_egl_fake_release(surface);
@@ -98,10 +109,24 @@ EGLBoolean iamfish_egl_make_current(EGLDisplay dpy, EGLSurface draw, EGLSurface 
     return ok;
 }
 
+/* switch-mesa reports 0x0 until the surface has its first buffer. Unity asks before drawing and would keep
+ * a screen without pixels, so the size it will have answers until then. */
+static EGLBoolean query_window_surface(EGLDisplay dpy, EGLSurface surface, EGLint attribute, EGLint *value) {
+    EGLBoolean ok = eglQuerySurface(dpy, surface, attribute, value);
+    int32_t width = 0;
+    int32_t height = 0;
+    if (ok != EGL_TRUE || *value != 0 || (attribute != EGL_WIDTH && attribute != EGL_HEIGHT)) {
+        return ok;
+    }
+    iamfish_display_size(&width, &height);
+    *value = (EGLint)(attribute == EGL_WIDTH ? width : height);
+    return ok;
+}
+
 EGLBoolean iamfish_egl_query_surface(EGLDisplay dpy, EGLSurface surface, EGLint attribute, EGLint *value) {
     GameEglFakeSurface *fake = (GameEglFakeSurface *)surface;
     if (!is_fake(surface)) {
-        return eglQuerySurface(dpy, surface, attribute, value);
+        return query_window_surface(dpy, surface, attribute, value);
     }
     if (attribute == EGL_WIDTH) {
         *value = fake->width;
@@ -127,11 +152,28 @@ EGLSurface iamfish_egl_get_current_surface(EGLint readdraw) {
     return eglGetCurrentSurface(readdraw);
 }
 
+/* Frames 1, 10, 100, ... and every new kind of failure go to the log. */
+static void log_swap(EGLSurface surface, EGLBoolean ok) {
+    static unsigned long frames = 0;
+    static unsigned long next_logged = 1;
+    static EGLint last_error = EGL_SUCCESS;
+    EGLint error = ok == EGL_TRUE ? EGL_SUCCESS : eglGetError();
+    frames++;
+    if (frames == next_logged || error != last_error) {
+        iamfish_log("egl: frame %lu shown on surface %p, error 0x%x", frames, surface, (unsigned)error);
+    }
+    next_logged *= frames == next_logged ? 10 : 1;
+    last_error = error;
+}
+
 EGLBoolean iamfish_egl_swap_buffers(EGLDisplay dpy, EGLSurface surface) {
+    EGLBoolean ok = EGL_FALSE;
     if (is_fake(surface)) {
         return EGL_TRUE;
     }
-    return eglSwapBuffers(dpy, surface);
+    ok = eglSwapBuffers(dpy, surface);
+    log_swap(surface, ok);
+    return ok;
 }
 
 /* Names whose wrapper must be returned, so that a lookup through eglGetProcAddress sees the same behaviour. */
@@ -140,6 +182,7 @@ static const struct {
     __eglMustCastToProperFunctionPointerType address;
 } WRAPPED[] = {
     { "eglChooseConfig", (__eglMustCastToProperFunctionPointerType)iamfish_egl_choose_config },
+    { "eglCreateWindowSurface", (__eglMustCastToProperFunctionPointerType)iamfish_egl_create_window_surface },
     { "eglCreatePbufferSurface", (__eglMustCastToProperFunctionPointerType)iamfish_egl_create_pbuffer_surface },
     { "eglDestroySurface", (__eglMustCastToProperFunctionPointerType)iamfish_egl_destroy_surface },
     { "eglMakeCurrent", (__eglMustCastToProperFunctionPointerType)iamfish_egl_make_current },
@@ -155,4 +198,11 @@ __eglMustCastToProperFunctionPointerType iamfish_egl_get_proc_address(const char
         }
     }
     return eglGetProcAddress(name);
+}
+
+void *iamfish_graphics_symbol(const char *name) {
+    if (strncmp(name, "gl", 2) != 0 && strncmp(name, "egl", 3) != 0) {
+        return NULL;
+    }
+    return (void *)iamfish_egl_get_proc_address(name);
 }

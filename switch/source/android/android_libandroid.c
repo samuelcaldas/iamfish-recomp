@@ -69,13 +69,13 @@ void *android_native_window_from_surface(void *env, void *surface)
 int32_t android_native_window_width(void *window)
 {
     (void)window;
-    return ANDROID_DISPLAY_WIDTH;
+    return android_display_side(0);
 }
 
 int32_t android_native_window_height(void *window)
 {
     (void)window;
-    return ANDROID_DISPLAY_HEIGHT;
+    return android_display_side(1);
 }
 
 int32_t android_native_window_set_geometry(void *window, int32_t width, int32_t height, int32_t format)

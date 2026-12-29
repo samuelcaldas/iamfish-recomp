@@ -4,6 +4,9 @@
 
 #include "android_jni.h"
 
+jobject android_jni_NewObject(JNIEnv *env, jclass clazz, jmethodID constructor, ...);
+jobject android_jni_NewObjectV(JNIEnv *env, jclass clazz, jmethodID constructor, va_list args);
+jobject android_jni_NewObjectA(JNIEnv *env, jclass clazz, jmethodID constructor, const jvalue *args);
 jobject android_jni_CallObjectMethod(JNIEnv *env, jobject self, jmethodID method, ...);
 jobject android_jni_CallObjectMethodV(JNIEnv *env, jobject self, jmethodID method, va_list args);
 jobject android_jni_CallObjectMethodA(JNIEnv *env, jobject self, jmethodID method, const jvalue *args);

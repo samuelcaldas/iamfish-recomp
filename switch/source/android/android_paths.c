@@ -4,6 +4,7 @@
 
 #include "android_config.h"
 #include "android_paths.h"
+#include "android_random.h"
 #include "iamfish_exports.h"
 
 #define ROOT IAMFISH_DATA_ROOT
@@ -57,10 +58,7 @@ static int map_apk_path(const char *path, char *out, size_t out_size, int *match
     }
     rest = apk + strlen("/base.apk");
     *matched = 1;
-    if (strncmp(rest, "/assets", 7) == 0 && (rest[7] == '\0' || rest[7] == '/')) {
-        return write_joined(out, out_size, ROOT "/assets", rest + 7);
-    }
-    return write_joined(out, out_size, ROOT, rest);
+    return write_joined(out, out_size, ROOT "/base.apk", rest);
 }
 
 static int map_native_library_path(const char *path, char *out, size_t out_size, int *matched)
@@ -81,6 +79,17 @@ static int map_native_library_path(const char *path, char *out, size_t out_size,
     return write_joined(out, out_size, ROOT "/lib", rest);
 }
 
+/* The expansion files, which Unity opens as zip archives. */
+static int map_expansion_path(const char *path, char *out, size_t out_size, int *matched)
+{
+    const char *rest = rest_after(path, "/storage/emulated/0/Android/obb/" ANDROID_PACKAGE_NAME);
+    if (rest == NULL) {
+        return 0;
+    }
+    *matched = 1;
+    return write_joined(out, out_size, ROOT "/obb", rest);
+}
+
 static int map_external_path(const char *path, char *out, size_t out_size, int *matched)
 {
     const char *rest = rest_after(path, "/storage/emulated/0");
@@ -92,6 +101,25 @@ static int map_external_path(const char *path, char *out, size_t out_size, int *
     }
     *matched = 1;
     return write_joined(out, out_size, ROOT "/external", rest);
+}
+
+static int map_random_device(const char *path, char *out, size_t out_size, int *matched)
+{
+    if (strcmp(path, "/dev/urandom") != 0 && strcmp(path, "/dev/random") != 0) {
+        return 0;
+    }
+    *matched = 1;
+    return write_joined(out, out_size, ANDROID_RANDOM_DEVICE, ":");
+}
+
+/* Written by android_system_files.c. */
+static int map_system_path(const char *path, char *out, size_t out_size, int *matched)
+{
+    if (rest_after(path, "/proc") == NULL && rest_after(path, "/sys") == NULL) {
+        return 0;
+    }
+    *matched = 1;
+    return write_joined(out, out_size, ROOT "/system", path);
 }
 
 int android_map_path(const char *path, char *out, size_t out_size)
@@ -115,7 +143,16 @@ int android_map_path(const char *path, char *out, size_t out_size)
         status = map_native_library_path(path, out, out_size, &matched);
     }
     if (!matched) {
+        status = map_expansion_path(path, out, out_size, &matched);
+    }
+    if (!matched) {
         status = map_external_path(path, out, out_size, &matched);
+    }
+    if (!matched) {
+        status = map_system_path(path, out, out_size, &matched);
+    }
+    if (!matched) {
+        status = map_random_device(path, out, out_size, &matched);
     }
     if (!matched) {
         status = write_joined(out, out_size, "", path);

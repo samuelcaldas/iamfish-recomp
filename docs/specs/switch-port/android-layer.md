@@ -4,7 +4,7 @@ Part of the [Nintendo Switch Foundation plan](plan.md). This module serves the C
 
 ## Scope
 - Code: `switch/source/android/`. Symbol gate: `scripts/switch/audit_symbols.py`. Evidence extractor: `scripts/switch/extract_android_evidence.py`.
-- Tests: `tests/test_switch_android_symbols.py` (gate), `tests/test_switch_android_host.py` (host C drivers, skipped without a C compiler).
+- Tests: `tests/test_switch_android_symbols.py` (gate), `tests/test_switch_android_host.py` (host C drivers for paths, JNI, Java classes and memory, skipped without a C compiler), `tests/test_switch_bionic_constants.py` (every hand-written bionic constant against the NDK headers).
 - Contract: `switch/include/iamfish_exports.h` is not changed here. Requested changes are at the end.
 
 ## Evidence (verified)
@@ -40,15 +40,45 @@ Change from the earlier evidence: `libmain.so` is not loaded. Its job (`NativeLo
 | Paths (Android to SD card) | `android_paths.[ch]` (rules in `android_map_path`) |
 | Struct layouts | `android_bionic.h` (static asserts), `android_stat.[ch]` |
 | Error numbers and flags | `android_errno.[ch]` (newlib to Linux, both directions) |
-| libc wrappers | `android_libc.h`, `android_libc_files.c`, `android_libc_stdio.c` (`__sF` stride 152 mapped to newlib stdin/stdout/stderr), `android_libc_sys.c`, `android_libc_time.c`, `android_libc_mem.c` (anonymous mappings only), `android_libc_misc.c` |
+| libc wrappers | `android_libc.h`, `android_libc_files.c`, `android_libc_stdio.c` (`__sF` stride 152 mapped to newlib stdin/stdout/stderr), `android_libc_sys.c`, `android_libc_time.c`, `android_libc_mem.c` and `android_vm.[ch]` (see [Memory](#memory)), `android_libc_misc.c` |
 | pthread on libnx | `android_pthread.h`, `android_pthread_thread.c` (attach/detach hooks, three cores), `android_pthread_mutex.c`, `android_pthread_cond.c`, `android_pthread_api.c` (signature adapters) |
 | dl and liblog | `android_dl.[ch]` (loader and table routing), `android_log.[ch]` |
 | libandroid | `android_libandroid.[ch]` (looper, native window via the game hook) |
-| JNI | `android_jni.h`, `android_jni_env.c`, `android_jni_calls.c`, `android_jni_handles.c`, `android_jni_natives.c`, `android_jni_served.c`, `android_boot.[ch]` |
+| JNI | `android_jni.h`, `android_jni_env.c`, `android_jni_calls.c`, `android_jni_handles.c`, `android_jni_natives.c`, `android_jni_served.c`, `android_jni_locals.c`, `android_jni_arrays.c`, `android_boot.[ch]` |
+| Java classes | `android_java*.[ch]`, `android_package.[ch]`, `android_input.h` (see [Java classes](#java-classes)) |
+| Files Unity reads from Linux | `android_system_files*.[ch]` |
+| Diagnostics | `android_trace.[ch]` (library addresses on the stack when a memory request fails) |
 | Export table | `android_exports.c` with `android_exports_libc.inc`, `android_exports_system.inc`, `android_stubs.def` |
 | Entry points | `android_init.c` |
 
 Export table convention: `{"symbol", (const void *)address}` in `.inc` or `.c` tables. Stubs are listed in `android_stubs.def` as `ANDROID_STUB(name)` (returns 0) or `ANDROID_STUB_ERR(name)` (returns -1 with ENOSYS). Each stub logs its first call.
+
+## Java classes
+There is no Java machine. Each class Unity calls is imitated in C, and a member that is not served is logged with its signature.
+
+| Area | File |
+|---|---|
+| Strings, lists, boxed numbers, exceptions | `android_java_language.c`, `android_jni_arrays.c` |
+| Files and folders | `android_java_files.c` |
+| Package name, version and build id, read from `package.txt` | `android_java_package.c`, `android_package.c` |
+| PlayerPrefs, stored as `saves/playerprefs.txt` | `android_java_preferences.c` |
+| Pad as `KeyEvent` and `MotionEvent` ([ADR 0007](../../adr/0007-switch-input-route.md)) | `android_java_input.c` |
+| Display, orientation, volume, constants | `android_java_display.c` |
+| `Handler`, `Looper`, `HandlerThread`, `Message`, `Choreographer` | `android_java_looper.c`, one real thread per looper, frame times from the vertical sync |
+| Java interfaces implemented in native code (`JNIBridge`) | `android_java_proxy.c` |
+
+Local references end with the native call that made them (`android_jni_locals.c`). Without that, the pool of 8192 objects would run out in a few minutes.
+
+`StreamingAssets` is read by Unity from `base.apk` and the OBB, which stay as archives on the card. `AssetManager` calls from Java (`open`, `list`) are not served.
+
+## Memory
+Unity and the C# collector reserve hundreds of MiB and use little of them. `android_vm.c` keeps reserved ranges without memory and backs them in 64 KiB units when `mprotect` or `mmap` makes them usable. File mappings are private copies of the file. The Horizon part is `android_vm_nx.c`.
+
+## Waiting and system files
+- `futex` uses the address arbiter of Horizon, with timeouts (`android_futex_nx.c`).
+- `/dev/urandom` reads the random device of newlib (`android_random_nx.c`).
+- `/proc/cpuinfo`, `/proc/meminfo` and `/sys/devices/system/cpu` are written below `system/` on the card at each start.
+- `dlopen` of a library that is not loaded fails. A handle that pretended to work made Unity use the GL functions of an absent library.
 
 ## C# runtime (libil2cpp)
 The first APK (2026-12-29) gave the real `libil2cpp.so` and a third library, `lib_burst_generated.so`. Together they need 55 names that libunity does not use. They are in `android_libc_runtime.[ch]` and `android_exports_runtime.inc`. Check them with `scripts/switch/audit_symbols.py --built-libs DIR`, where `DIR` holds the `.so` files of the APK. The gate shows that a name exists, not that it behaves correctly.
@@ -74,19 +104,18 @@ Verified:
 - Every libc, sysbase, libm and libnx reference of the layer resolves in devkitA64's archives.
 
 Assumed, not verified on a device:
-- Bionic `_SC_PAGESIZE` is 40 (the value libunity passes); bionic `FILE` is 152 bytes; `pthread` and `sem` layouts only need the first bytes.
+- Bionic `FILE` is 152 bytes; `pthread` and `sem` layouts only need the first bytes.
 - Thread attach and detach names match `switch/source/loader/thread_block.h` (on `fix/urp-588`); the weak declarations in `android_hooks.h` follow that header.
 - `ANativeWindow_fromSurface` returns the game's `iamfish_native_window()`.
-- Nothing has run on a console or emulator. The layer links with the loader in one `.nro` with no undefined symbols.
+- Nothing has run on a console. In the emulator (2026-12-29) the game reaches its main menu with the picture correct and no crash.
 
 ## Risks
 - Float and double returns: stubs return integer 0. `ASensor_getResolution` returns a float and is therefore unreliable (sensors are absent anyway).
-- `mmap` of files is refused; only anonymous mappings are served. `mprotect` is a no-op.
-- `futex` is a polling sleep, not a real wait queue. Expect latency under contention.
+- `lib_burst_generated.so` is on the card but the loader does not load it, so its `dlopen` fails and Unity runs those jobs without Burst.
+- `mprotect` only decides whether memory exists. Read-only and execute rights are not enforced.
 - Newlib `strerror` and `perror` messages are newlib's, not bionic's.
 - Stat nanosecond fields are zero; directory entry types are unknown.
 - Static buffers in `readdir`, `dlopen` handle names and the looper token are not thread-safe.
-- The StreamingAssets read path uses Java `AssetManager` (`getAssets`), which is served only as an object; `open` and `list` are not served. Game files must be on the SD card under the mapped folders.
 
 ## Requests for other modules
 - Loader: call `iamfish_thread_attach` on the main thread (already documented in `thread_block.h`).
@@ -100,4 +129,4 @@ Assumed, not verified on a device:
 - Static recursive mutexes are recognised by their bionic initial value.
 - `munmap` accepts part of a block. The memory is freed only when every page of the block has been unmapped.
 
-These points are compiled and reviewed, not run: the host tests do not cover code that needs libnx.
+The host tests do not cover code that needs libnx. That code runs in the emulator only.

@@ -1,10 +1,9 @@
 /* Game module start-up and the entry points the loader calls: iamfish_game_init and iamfish_native_window. */
 #include <switch.h>
 #include "game_bridge.h"
+#include "game_display.h"
 #include "iamfish_exports.h"
 
-int game_display_nx_open(void);
-void *game_display_nx_window(void);
 void game_pad_nx_install(void);
 
 static int mount_sdmc(void) {

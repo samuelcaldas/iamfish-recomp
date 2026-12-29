@@ -5,7 +5,8 @@
 #include <string.h>
 
 #include "android_config.h"
-#include "android_jni.h"
+#include "android_hooks.h"
+#include "android_java.h"
 
 static char path_buffer[256];
 
@@ -223,13 +224,13 @@ static jvalue field_source_dir(jobject self)
 static jvalue field_width(jobject self)
 {
     (void)self;
-    return as_int(ANDROID_DISPLAY_WIDTH);
+    return as_int(android_display_side(0));
 }
 
 static jvalue field_height(jobject self)
 {
     (void)self;
-    return as_int(ANDROID_DISPLAY_HEIGHT);
+    return as_int(android_display_side(1));
 }
 
 static jvalue field_density(jobject self)
@@ -302,29 +303,62 @@ static const android_served_field SERVED_FIELDS[] = {
     {"RELEASE", "Ljava/lang/String;", 1, field_release},
 };
 
+static const android_java_domain SERVED = {
+    SERVED_METHODS, ANDROID_COUNT(SERVED_METHODS), SERVED_FIELDS, ANDROID_COUNT(SERVED_FIELDS)};
+
+static const android_java_domain *const DOMAINS[] = {
+    &SERVED, &ANDROID_JAVA_PACKAGE, &ANDROID_JAVA_FILES, &ANDROID_JAVA_INPUT,
+    &ANDROID_JAVA_PREFERENCES, &ANDROID_JAVA_PROXY, &ANDROID_JAVA_LOOPER, &ANDROID_JAVA_DISPLAY,
+    &ANDROID_JAVA_LANGUAGE,
+};
+
 static int matches(const char *left, const char *right)
 {
     return strcmp(left, right) == 0;
 }
 
-const android_served_method *android_jni_find_method(const char *name, const char *signature)
+static const android_served_method *method_in(const android_java_domain *domain, const char *name,
+                                              const char *signature)
 {
     size_t index = 0;
-    for (index = 0; index < sizeof SERVED_METHODS / sizeof SERVED_METHODS[0]; index++) {
-        if (matches(SERVED_METHODS[index].name, name) && matches(SERVED_METHODS[index].signature, signature)) {
-            return &SERVED_METHODS[index];
+    for (index = 0; index < domain->method_count; index++) {
+        const android_served_method *method = &domain->methods[index];
+        if (matches(method->name, name) && matches(method->signature, signature)) {
+            return method;
         }
     }
     return NULL;
 }
 
-const android_served_field *android_jni_find_field(const char *name, const char *signature)
+static const android_served_field *field_in(const android_java_domain *domain, const char *name,
+                                            const char *signature)
 {
     size_t index = 0;
-    for (index = 0; index < sizeof SERVED_FIELDS / sizeof SERVED_FIELDS[0]; index++) {
-        if (matches(SERVED_FIELDS[index].name, name) && matches(SERVED_FIELDS[index].signature, signature)) {
-            return &SERVED_FIELDS[index];
+    for (index = 0; index < domain->field_count; index++) {
+        const android_served_field *field = &domain->fields[index];
+        if (matches(field->name, name) && matches(field->signature, signature)) {
+            return field;
         }
     }
     return NULL;
+}
+
+const android_served_method *android_jni_find_method(const char *name, const char *signature)
+{
+    const android_served_method *found = NULL;
+    size_t index = 0;
+    for (index = 0; index < ANDROID_COUNT(DOMAINS) && found == NULL; index++) {
+        found = method_in(DOMAINS[index], name, signature);
+    }
+    return found;
+}
+
+const android_served_field *android_jni_find_field(const char *name, const char *signature)
+{
+    const android_served_field *found = NULL;
+    size_t index = 0;
+    for (index = 0; index < ANDROID_COUNT(DOMAINS) && found == NULL; index++) {
+        found = field_in(DOMAINS[index], name, signature);
+    }
+    return found;
 }

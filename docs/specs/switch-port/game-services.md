@@ -9,19 +9,20 @@ This module gives the game what Unity expects from a console: a window and GLES3
 | Area | Code | Host tests | Devkit build | On a console or emulator |
 |---|---|---|---|---|
 | Pure logic: pad layout, EGL bookkeeping, save commit, audio ring | `game_*.c` (no platform calls) | Yes (C harness, ASan and UBSan) | n/a | No |
-| Horizon glue: window, pad, EGL wrappers, GL log, exports | `game_module.c`, `game_display_nx.c`, `game_pad_nx.c`, `game_egl_wrap.c`, `game_gl_log.c`, `game_exports.c` | No | Yes, no warnings | No |
+| Horizon glue: window, pad, EGL wrappers, GL log, exports | `game_module.c`, `game_display_nx.c`, `game_pad_nx.c`, `game_egl_wrap.c`, `game_gl_log.c`, `game_exports.c` | No | Yes, no warnings | Emulator: main menu drawn |
 | Save ABI on stdio and Horizon | `game_save_abi.c`, `game_save_stdio.c` | Logic only | Yes | No |
 | Audio output (audout pump) | Not written | No | No | No |
 | C# runtime (pad snapshot, stick mapping, save facade) | `scripts/switch_runtime/*.cs` | Yes (csc harness, run with dotnet) | n/a | No |
 | Installer into the Unity project | `scripts/install_switch_runtime.py` | Yes (synthetic projects) | n/a | No |
-| Data packager | `scripts/switch/package_data.py` | Yes (synthetic zips) | n/a | No |
+| Data packager | `scripts/switch/package_data.py` | Yes (synthetic zips) | n/a | Emulator: tree of the partial build |
 
 "Devkit build" means the object files compile with devkitA64 under `-Wall -Wextra -Werror` and `tools/build_switch.py` links `build/switch/iamfish.nro` with no warnings. A link proves that symbols resolve. It does not prove that anything runs.
 
 ## Graphics
 
 - **Window.** `iamfish_game_init` mounts `sdmc:`, creates the default layer and native window, and sizes it from the console mode: 1280x720 handheld, 1920x1080 docked (`game_display_size_for_mode`). Failure stops start-up, as the loader requires.
-- **EGL table.** `game_exports.c` exports the EGL names that `libunity.so` imports. Most resolve straight to switch-mesa. Seven are wrappers (`game_egl_wrap.c`): `eglChooseConfig`, `eglCreatePbufferSurface`, `eglDestroySurface`, `eglMakeCurrent`, `eglQuerySurface`, `eglGetCurrentSurface`, `eglSwapBuffers`. `eglGetProcAddress` returns the wrapper for those names, so a lookup by name sees the same behaviour.
+- **Surface size.** switch-mesa answers a width and height of 0 until the first frame, and leaves the window at 1x1 when it destroys a surface. Unity asks before the first frame and would draw into 1x1 pixels. So `eglQuerySurface` answers with the size chosen at start-up (`iamfish_display_size`), and `eglCreateWindowSurface` restores the size of the window first. The Android layer reports the same size to Java.
+- **EGL table.** `game_exports.c` exports the EGL names that `libunity.so` imports. Most resolve straight to switch-mesa. Eight are wrappers (`game_egl_wrap.c`): `eglChooseConfig`, `eglCreateWindowSurface`, `eglCreatePbufferSurface`, `eglDestroySurface`, `eglMakeCurrent`, `eglQuerySurface`, `eglGetCurrentSurface`, `eglSwapBuffers`. `eglGetProcAddress` returns the wrapper for those names, so a lookup by name sees the same behaviour.
 - **Fake pbuffers.** switch-mesa has no pbuffer surfaces. `eglChooseConfig` removes the PBUFFER bit from `EGL_SURFACE_TYPE`, and `eglCreatePbufferSurface` returns a fake handle from a pool of 8. Fake handles bind as `EGL_NO_SURFACE`, which is allowed through `KHR_surfaceless_context`. The wrapper keeps the draw and read handles for each thread so `eglGetCurrentSurface` can answer.
 - **Thread binding.** Mesa refuses a context that is current on another thread (`EGL_BAD_ACCESS`, from `eglcontext.c`). The wrapper keeps its own table of 8 bindings keyed by thread pointer. It reads the thread pointer with `__builtin_thread_pointer()`, which matches the loader's `-mtp=soft` setup.
 - **GL log.** The first successful `eglMakeCurrent` logs `GL_VERSION`, renderer, shading language, texture limits and five extension flags (`game_gl_log.c`). These are the numbers the hardware must confirm. Nothing reads them yet.
@@ -69,9 +70,9 @@ Any thread that calls library code must call `iamfish_thread_attach()` first and
 `scripts/switch/package_data.py --apk APK [--obb OBB] --out DIR` writes the `sdmc:/switch/iamfish` tree.
 
 - `lib/` gets the APK's `lib/arm64-v8a/*.so` files, except `libmain.so`, which the loader never loads. The loader loads `libunity.so` and `libil2cpp.so` from `lib/`, so the packager refuses an APK without them.
-- `assets/` keeps its APK path, matching the Android layer's path rules.
-- OBB entries sit at the root. Their layout inside the OBB is not verified. A collision with an APK path is refused.
-- Files over 4 GiB - 1 byte are split into `NAME.partNNN` pieces. The reader has to join them. That reader belongs to the Android layer and is not written yet.
+- `base.apk` and `obb/main.<code>.<package>.obb` stay whole, because Unity opens them as archives.
+- `package.txt` holds the version and the build id of the APK. Unity accepts an OBB only with the matching id.
+- Files over 4 GiB - 1 byte are split into `NAME.partNNN` pieces. The reader has to join them. That reader belongs to the Android layer and is not written yet, so an OBB above that size does not run.
 - `manifest.json` lists each file with its size and SHA-256, and each piece too.
 - Every archive entry is checked before writing: unsafe names, FAT-invalid characters, symlinks, duplicates, case collisions, Zip64 entries under 4 GiB, non-AArch64 libraries, corrupt entries and declared-size mismatch. The packager also checks free space (with a 5% margin), stages the output, and renames it into place only when every file succeeded. `--dry-run` writes only the report.
 - The report goes to `outputs/package_data/<timestamp>.json`. Refusals also produce a report and exit code 2.
@@ -98,12 +99,12 @@ The host test builds with plain gcc and again with ASan and UBSan. The C# test s
 
 **Verified in this repo:** the host tests above pass; the Horizon glue and the loader compile and link with no warnings; `check_all.py` passes; the installer and packager pass their synthetic tests, including installer order independence.
 
-**Assumed, to check on hardware:** the GL limits and extension list (derived from source, see above); the sideways pad layouts; the Android keycode values; the OBB layout; `IAMFISH_SWITCH_SHIM` being defined by the Switch build (nothing sets it yet).
+**Assumed, to check on hardware:** the GL limits and extension list (derived from source, see above); the sideways pad layouts; the Android keycode values; `IAMFISH_SWITCH_SHIM` being defined by the Switch build (nothing sets it yet).
 
-**Missing:** the audout pump and OpenSL subset; the Wwise study; the split-file reader (Android layer); the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console or emulator.
+**Missing:** the audout pump and OpenSL subset; the Wwise study; the split-file reader (Android layer); the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console; the pad inside the game.
 
 ## Contract requests
 
-- Android layer: convert `IamFishAndroidPad` into the Java `InputEvent` objects that Unity's Android input path reads (ADR 0007). Read `.partNNN` pieces and the `lib/` and `assets/` layout. Tolerate format 0 in `setBuffersGeometry`. Map `ANativeWindow` to the NWindow handle.
+- Android layer: read `.partNNN` pieces.
 - Build script: define `IAMFISH_SWITCH_SHIM` for Switch builds of the C# side.
 - Loader: already calls `iamfish_game_init` and resolves through `iamfish_game_exports`. Nothing further requested.

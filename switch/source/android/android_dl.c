@@ -79,6 +79,26 @@ static void *remember_library(const char *name)
     return handle_names[handle_count++];
 }
 
+/* The loader passes a LoaderPhdrInfo for each library. */
+static int has_name(const LoaderPhdrInfo *info, size_t size, void *data)
+{
+    const char *loaded = info->name;
+    (void)size;
+    return strcmp(base_name(loaded), (const char *)data) == 0;
+}
+
+/* Unity tries optional libraries, such as graphics debuggers, and uses whatever opens. */
+static void *open_loaded_library(const char *name)
+{
+    char message[ERROR_CAPACITY];
+    if (android_dl_iterate_phdr((void *)has_name, (void *)name) != 0) {
+        return remember_library(name);
+    }
+    snprintf(message, sizeof message, "dlopen failed: library \"%s\" not found", name);
+    set_error(message);
+    return NULL;
+}
+
 static void *open_system_name(const char *name, int *routed)
 {
     char message[ERROR_CAPACITY];
@@ -110,14 +130,24 @@ void *android_dlopen(const char *path, int flags)
     if (routed) {
         return handle;
     }
-    return remember_library(name);
+    return open_loaded_library(name);
+}
+
+/* Unity finds every GL function with dlsym on its own handle, where Android's linker sees libGLESv2. */
+static void *builtin_symbol(const char *name)
+{
+    void *symbol = iamfish_find_symbol(name);
+    if (symbol != NULL || iamfish_graphics_symbol == NULL) {
+        return symbol;
+    }
+    return iamfish_graphics_symbol(name);
 }
 
 static void *symbol_address(void *handle, const char *name)
 {
     uint64_t address = 0;
     if (handle == NULL || is_builtin(handle)) {
-        return iamfish_find_symbol(name);
+        return builtin_symbol(name);
     }
     if (loader_symbol_in_library == NULL) {
         return NULL;
@@ -170,5 +200,5 @@ int android_dl_iterate_phdr(void *callback, void *data)
     if (loader_iterate_phdr == NULL) {
         return 0;
     }
-    return loader_iterate_phdr((int (*)(const void *, size_t, void *))callback, data);
+    return loader_iterate_phdr((LoaderPhdrCallback)callback, data);
 }

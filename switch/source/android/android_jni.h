@@ -6,6 +6,7 @@
 #include "android_log.h"
 
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef uint8_t jboolean;
@@ -83,14 +84,31 @@ typedef struct {
     android_java_field_fn getter;
 } android_served_field;
 
-/* Object handles: index + 1 into a pool; NULL is the null reference. */
+/* Object handles: index + 1 into a pool; NULL is the null reference. A new object has one reference. */
 jobject android_jni_new_object(const char *class_name, const char *text);
+void android_jni_set_text(jobject object, const char *text);
+int android_jni_set_data(jobject object, const void *bytes, size_t size);
+void *android_jni_object_data(jobject object, size_t *size);
+jobject android_jni_new_object_list(const char *class_name, size_t count);
+size_t android_jni_list_count(jobject list);
+jobject android_jni_list_get(jobject list, size_t index);
+void android_jni_list_set(jobject list, size_t index, jobject item);
+int android_jni_list_add(jobject list, jobject item);
 const char *android_jni_object_class(jobject object);
 const char *android_jni_object_text(jobject object);
 jclass android_jni_find_class(const char *name);
-void android_jni_release_object(jobject object);
-void android_jni_pin_object(jobject object);
-void android_jni_release_local(jobject object);
+void android_jni_pin_object(jobject object); /* never freed */
+void android_jni_retain(jobject object);
+void android_jni_release(jobject object);
+
+/* Local references: android_jni_local records one, a frame frees all it recorded. */
+jobject android_jni_local(jobject object);
+void android_jni_delete_local(jobject object);
+int android_jni_push_frame(void);
+jobject android_jni_pop_frame(jobject result);
+
+/* The pending Java exception of this thread, as native code sees it. */
+void android_jni_throw(const char *class_name, const char *message);
 
 /* Served members, looked up by name and signature. */
 const android_served_method *android_jni_find_method(const char *name, const char *signature);
@@ -106,11 +124,13 @@ jvalue android_jni_invoke(jmethodID method, jobject self, const jvalue *args);
 int android_jni_register(const char *class_name, const JNINativeMethod *methods, jint count);
 void *android_jni_find_native(const char *class_name, const char *name, const char *signature);
 
+/* Slots of the array functions, bound by android_jni_env.c. */
+typedef void (*android_jni_bind_fn)(int index, void *function);
+void android_jni_bind_arrays(android_jni_bind_fn bind);
+
 /* Table construction (JNIEnv and JavaVM), and the start-up of the JNI objects. */
 void android_jni_init_tables(void);
 JNIEnv *android_jni_env(void);
 JavaVM *android_jni_vm(void);
-
-/* Logs a line once per key; used for unimplemented slots and unserved members. */
 
 #endif /* IAMFISH_ANDROID_JNI_H */

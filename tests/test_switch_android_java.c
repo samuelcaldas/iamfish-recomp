@@ -1,0 +1,231 @@
+/* Host checks for the Java classes the Switch layer imitates: references, arguments, exceptions,
+ * preferences, controller events, message queues and the calls back into Unity. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "android_boot.h"
+#include "android_input.h"
+#include "android_java.h"
+#include "android_java_proxy.h"
+#include "android_jni_calls.h"
+#include "android_package.h"
+#include "android_system_files.h"
+#include "game_bridge.h"
+
+#define POOL_SIZE 8192
+#define BRIDGE "bitter/jnibridge/JNIBridge"
+#define INVOKE "(JLjava/lang/Class;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"
+#define SLOT_FROM_REFLECTED_METHOD 7
+#define SLOT_GET_OBJECT_ELEMENT 173
+#define PREFERENCES "Landroid/content/SharedPreferences;"
+#define EDITOR "Landroid/content/SharedPreferences$Editor;"
+
+static int failures = 0;
+static volatile int messages = 0;
+static volatile int frames = 0;
+static volatile jlong frame_time = 0;
+
+#define CHECK(condition)                                                    \
+    do {                                                                    \
+        if (!(condition)) {                                                 \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+            failures++;                                                     \
+        }                                                                   \
+    } while (0)
+
+static jmethodID method(const char *name, const char *signature)
+{
+    const android_served_method *found = android_jni_find_method(name, signature);
+    CHECK(found != NULL);
+    return (jmethodID)found;
+}
+
+static void *slot(int index)
+{
+    return ((void *const *)*android_jni_env())[index];
+}
+
+static void test_references(void)
+{
+    jobject list = android_jni_new_object_list("java/util/ArrayList", 0);
+    jobject item = android_jni_new_object("java/lang/String", "item");
+    android_jni_list_add(list, item);
+    android_jni_release(item);
+    CHECK(strcmp(android_jni_object_text(item), "item") == 0); /* the list still holds it */
+    android_jni_release(list);
+    CHECK(android_jni_object_text(item) == NULL);
+}
+
+static void test_local_frames(void)
+{
+    int round = 0;
+    jobject kept = NULL;
+    for (round = 0; round < 3 * POOL_SIZE; round++) {
+        android_jni_push_frame();
+        CHECK(android_jni_local(android_jni_new_object("java/lang/Long", "1")) != NULL);
+        android_jni_pop_frame(NULL);
+    }
+    android_jni_push_frame();
+    kept = android_jni_local(android_jni_new_object("java/lang/String", "kept"));
+    android_jni_delete_local(android_jni_local(android_jni_new_object("java/lang/String", "gone")));
+    kept = android_jni_pop_frame(kept);
+    CHECK(strcmp(android_jni_object_text(kept), "kept") == 0);
+    android_jni_release(kept);
+    CHECK(android_jni_object_text(kept) == NULL);
+}
+
+static void test_exceptions_and_long(void)
+{
+    jobject number = java_boxed_long(9007199254740993LL); /* a double cannot hold it */
+    CHECK(android_jni_CallLongMethod(android_jni_env(), number, method("longValue", "()J")) == 9007199254740993LL);
+    android_jni_release(number);
+}
+
+static void test_preferences(void)
+{
+    JNIEnv *env = android_jni_env();
+    char stored[256];
+    jobject activity = android_boot_activity();
+    jobject name = android_jni_new_object("java/lang/String", "prefs");
+    jobject key = android_jni_new_object("java/lang/String", "volume");
+    jobject text_key = android_jni_new_object("java/lang/String", "name");
+    jobject text = android_jni_new_object("java/lang/String", "a=b\nc");
+    jobject store = android_jni_CallObjectMethod(env, activity, method("getSharedPreferences", "(Ljava/lang/String;I)" PREFERENCES), name, 0);
+    jobject editor = android_jni_CallObjectMethod(env, store, method("edit", "()" EDITOR));
+    CHECK(android_jni_CallIntMethod(env, store, method("getInt", "(Ljava/lang/String;I)I"), key, 7) == 7);
+    android_jni_CallObjectMethod(env, editor, method("putInt", "(Ljava/lang/String;I)" EDITOR), key, -42);
+    android_jni_CallObjectMethod(env, editor, method("putString", "(Ljava/lang/String;Ljava/lang/String;)" EDITOR), text_key, text);
+    CHECK(android_jni_CallBooleanMethod(env, editor, method("commit", "()Z")));
+    CHECK(iamfish_save_read("playerprefs.txt", stored, sizeof stored) > 0);
+    CHECK(android_jni_CallIntMethod(env, store, method("getInt", "(Ljava/lang/String;I)I"), key, 7) == -42);
+    CHECK(strcmp(android_jni_object_text(android_jni_CallObjectMethod(
+              env, store, method("getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), text_key, key)), "a=b\nc") == 0);
+}
+
+static int key_events = 0;
+static int motion_events = 0;
+
+static void count_event(jobject event)
+{
+    int is_key = strcmp(android_jni_object_class(event), "android/view/KeyEvent") == 0;
+    key_events += is_key;
+    motion_events += !is_key;
+}
+
+static void test_input(void)
+{
+    IamFishAndroidPad idle = {0};
+    IamFishAndroidPad pressed = {0};
+    android_input_send_changes(&idle, &idle, 1, count_event);
+    CHECK(key_events == 0 && motion_events == 0);
+    pressed.pressed_keycodes_mask = 1;
+    pressed.axis_x = 0.5f;
+    android_input_send_changes(&idle, &pressed, 2, count_event);
+    CHECK(key_events == 1 && motion_events == 1);
+}
+
+static void test_package_text(void)
+{
+    android_package package = {0};
+    android_package_parse("version_code=3\nunknown=1\nversion_name=1.1.1\nbuild_id=abc-1\n", &package);
+    CHECK(package.version_code == 3);
+    CHECK(strcmp(package.version_name, "1.1.1") == 0 && strcmp(package.build_id, "abc-1") == 0);
+}
+
+static void test_system_files(void)
+{
+    char root[] = "/tmp/iamfish-system-XXXXXX";
+    char path[128];
+    char text[256] = "";
+    FILE *file = NULL;
+    CHECK(mkdtemp(root) != NULL);
+    CHECK(android_system_files_write(root, 2048, 1024) == 0);
+    snprintf(path, sizeof path, "%s/system/proc/meminfo", root);
+    file = fopen(path, "rb");
+    CHECK(file != NULL && fread(text, 1, sizeof text - 1, file) > 0);
+    CHECK(strstr(text, "MemTotal:       2 kB") != NULL && strstr(text, "MemFree:        1 kB") != NULL);
+    if (file != NULL) {
+        fclose(file);
+    }
+}
+
+/* Stands for the native side: recognises the method as Unity does and reads its argument. */
+static jobject fake_invoke(JNIEnv *env, jobject self, jlong target, jclass interface_class, jobject reflected, jobject arguments)
+{
+    jmethodID id = ((jmethodID (*)(JNIEnv *, jobject))slot(SLOT_FROM_REFLECTED_METHOD))(env, reflected);
+    jobject argument = ((jobject (*)(JNIEnv *, jobject, jsize))slot(SLOT_GET_OBJECT_ELEMENT))(env, arguments, 0);
+    (void)self;
+    CHECK(target == 0x77);
+    if (id == method("handleMessage", "(Landroid/os/Message;)Z")) {
+        CHECK(interface_class == android_jni_find_class("android/os/Handler$Callback"));
+        CHECK(android_jni_GetIntField(env, argument, (jfieldID)android_jni_find_field("what", "I")) == 5);
+        messages++;
+    }
+    if (id == method("doFrame", "(J)V")) {
+        frame_time = android_jni_CallLongMethod(env, argument, method("longValue", "()J"));
+        frames++;
+    }
+    return NULL;
+}
+
+static void wait_for(volatile int *counter)
+{
+    int tries = 0;
+    while (*counter == 0 && tries++ < 2000) {
+        usleep(1000);
+    }
+    CHECK(*counter == 1);
+}
+
+static void test_message_queue(void)
+{
+    static const JNINativeMethod natives[] = {{"invoke", INVOKE, (void *)fake_invoke}};
+    JNIEnv *env = android_jni_env();
+    jclass bridge = android_jni_find_class(BRIDGE);
+    jobject name = android_jni_new_object("java/lang/String", "worker");
+    jobject proxy = NULL;
+    jobject thread = NULL;
+    jobject looper = NULL;
+    jobject handler = NULL;
+    jobject message = NULL;
+    jobject choreographer = NULL;
+    android_jni_register(BRIDGE, natives, 1);
+    proxy = android_jni_CallObjectMethod(env, bridge, method("newInterfaceProxy", "(J[Ljava/lang/Class;)Ljava/lang/Object;"), (jlong)0x77, NULL);
+    thread = android_jni_NewObject(env, android_jni_find_class("android/os/HandlerThread"), method("<init>", "(Ljava/lang/String;)V"), name);
+    android_jni_CallVoidMethod(env, thread, method("start", "()V"));
+    looper = android_jni_CallObjectMethod(env, thread, method("getLooper", "()Landroid/os/Looper;"));
+    handler = android_jni_NewObject(env, android_jni_find_class("android/os/Handler"),
+                                    method("<init>", "(Landroid/os/Looper;Landroid/os/Handler$Callback;)V"), looper, proxy);
+    message = android_jni_CallObjectMethod(env, handler, method("obtainMessage", "(I)Landroid/os/Message;"), 5);
+    android_jni_CallVoidMethod(env, message, method("sendToTarget", "()V"));
+    wait_for(&messages);
+    choreographer = android_jni_CallObjectMethod(env, bridge, method("getInstance", "()Landroid/view/Choreographer;"));
+    android_jni_CallVoidMethod(env, choreographer, method("postFrameCallback", "(Landroid/view/Choreographer$FrameCallback;)V"), proxy);
+    wait_for(&frames);
+    CHECK(frame_time > 0);
+    android_jni_CallVoidMethod(env, looper, method("quit", "()V"));
+    android_jni_CallVoidMethod(env, thread, method("join", "()V"));
+    CHECK(!android_jni_CallBooleanMethod(env, thread, method("isAlive", "()Z")));
+    android_jni_CallVoidMethod(env, bridge, method("disableInterfaceProxy", "(Ljava/lang/Object;)V"), proxy);
+    android_java_call_back(proxy, &(android_callback){"java/lang/Runnable", "run", "()V"}, NULL); /* would fail on target */
+}
+
+int main(void)
+{
+    android_jni_init_tables();
+    test_references();
+    test_local_frames();
+    test_exceptions_and_long();
+    test_preferences();
+    test_input();
+    test_package_text();
+    test_system_files();
+    test_message_queue();
+    if (failures == 0) {
+        puts("java host checks: all passed");
+    }
+    return failures != 0;
+}
