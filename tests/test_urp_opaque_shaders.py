@@ -168,9 +168,10 @@ class RelatedFamiliesTest(unittest.TestCase):
             self.assertIn(f'SAMPLE_TEXTURE2D(_lyr03{name}', top)
         self.assertIn('ZTest Equal', top)
 
-    def test_gles3_lighting_uses_full_precision_before_any_include(self):
+    def test_gles3_lighting_uses_full_precision(self):
         source = shader_source('ClearLit')
-        self.assertLess(source.index('#define half3 float3'), source.index('#include'))
+        self.assertLess(source.index('#define half3 float3'), source.index('ShaderLibrary/Lighting.hlsl'))
+        self.assertLess(source.index('#define PREFER_HALF 0'), source.index('#include'))
 
     def test_bowl_water_follows_the_simulated_surface(self):
         source = shader_source('BowlWater')
