@@ -1,5 +1,6 @@
 /* Host stand-ins for the functions the Android layer imports from the loader and the game.
  * Used only by the host drivers (test_switch_android_host.py); never linked into the .nro. */
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,9 +18,16 @@
 #define FAKE_SYMBOL_ADDRESS 0x1234u
 #define FAKE_PHDR_ANSWER 0
 
+size_t test_logged_characters = 0;
+
 void iamfish_log(const char *format, ...)
 {
-    (void)format;
+    char line[2048];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    test_logged_characters += strlen(line);
 }
 
 void *iamfish_find_symbol(const char *name)

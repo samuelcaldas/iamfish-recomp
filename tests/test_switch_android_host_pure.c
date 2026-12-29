@@ -89,6 +89,18 @@ static void test_stat_and_dirent_layout(void)
     CHECK(entry.d_reclen == sizeof entry);
 }
 
+extern size_t test_logged_characters;
+
+static void test_long_log_is_kept(void)
+{
+    char text[5000];
+    memset(text, 'x', sizeof text - 1);
+    text[sizeof text - 1] = '\0';
+    test_logged_characters = 0;
+    android_log_write(ANDROID_LOG_INFO, "tag", text);
+    CHECK(test_logged_characters >= sizeof text - 1);
+}
+
 static void test_log_line(void)
 {
     char line[64];
@@ -131,6 +143,7 @@ int main(void)
     test_errno_and_flags();
     test_stat_and_dirent_layout();
     test_log_line();
+    test_long_log_is_kept();
     test_dl_routing();
     test_phdr_passthrough();
     if (failures == 0) {

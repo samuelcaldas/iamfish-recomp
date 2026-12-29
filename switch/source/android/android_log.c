@@ -28,6 +28,7 @@ int android_format_log_line(char *out, size_t out_size, int priority, const char
 
 #define ONCE_CAPACITY 512
 #define LOG_LINE_CAPACITY 1024
+#define LOG_PIECE_CAPACITY 900
 
 static char *once_keys[ONCE_CAPACITY];
 static size_t once_count = 0;
@@ -73,14 +74,21 @@ static const char *log_text(char *buffer, size_t size, const char *format, va_li
     return buffer;
 }
 
+/* A long text, such as the timer list of the speed probe, becomes several lines: none of it is lost. */
 static void emit(int priority, const char *tag, const char *text)
 {
     char line[LOG_LINE_CAPACITY];
-    if (android_format_log_line(line, sizeof line, priority, tag, text) < 0) {
-        iamfish_log("log line too long for tag %s", tag);
-        return;
-    }
-    iamfish_log("%s", line);
+    char piece[LOG_PIECE_CAPACITY];
+    const char *rest = text != NULL ? text : "";
+    do {
+        snprintf(piece, sizeof piece, "%s", rest);
+        rest += strlen(piece);
+        if (android_format_log_line(line, sizeof line, priority, tag, piece) < 0) {
+            iamfish_log("log tag too long");
+            return;
+        }
+        iamfish_log("%s", line);
+    } while (*rest != '\0');
 }
 
 int android_log_vprint(int priority, const char *tag, const char *format, va_list args)
