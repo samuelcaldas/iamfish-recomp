@@ -13,6 +13,7 @@
 - [Specifications Index](specs/README.md): Feature and porting specifications (`docs/specs/`).
 - [Nintendo Switch Foundation](specs/switch-port/spec.md), [Plan](specs/switch-port/plan.md) and [Loader](specs/switch-port/loader.md): Read before any change under `switch/`.
 - [Android layer for the Switch port](specs/switch-port/android-layer.md): Read before changing `switch/source/android/` or the Android symbol gate.
+- [Touch, tilt and threads](specs/touch-and-tilt/spec.md): Read before changing the touch buttons, tilt steering, or the thread that draws.
 - [Button labels on Switch](specs/switch-port/button-labels.md): Read before changing the button names or pictures that the Switch edition shows.
 - [Switch game services](specs/switch-port/game-services.md): Read before changing `switch/source/game/`, the Switch C# runtime, its installer or the data packager (window, EGL, pad, saves, audio status, packaging).
 - [Game audio](specs/game-audio/spec.md), [Plan](specs/game-audio/plan.md): Read before changing sound, the Wwise stub or the bank converter.

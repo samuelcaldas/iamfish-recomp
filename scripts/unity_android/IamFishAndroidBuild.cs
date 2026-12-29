@@ -142,6 +142,7 @@ public static class IamFishAndroidBuild
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
         PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
+        PlayerSettings.SetMobileMTRendering(BuildTargetGroup.Android, true);
         PlayerSettings.colorSpace = ColorSpace.Linear;
         UseFullHdrLightmaps();
         PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;

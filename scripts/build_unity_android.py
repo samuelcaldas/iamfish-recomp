@@ -216,6 +216,15 @@ def install_labels(project: Path) -> None:
         raise PreconditionError(f"the Switch button labels could not be installed: {error}") from error
 
 
+def install_touch(project: Path) -> None:
+    """Touch and tilt controls beside the controllers, on phones and on the Switch screen."""
+    import install_touch_controls
+    try:
+        install_touch_controls.install_for_build(project)
+    except install_touch_controls.TouchError as error:
+        raise PreconditionError(f"the touch controls could not be installed: {error}") from error
+
+
 def install_depth(project: Path) -> None:
     """Exact depth far from the origin, which only OpenGL ES needs."""
     import install_precise_depth
@@ -377,6 +386,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     install_sound(project)
     install_effects(project)
     install_labels(project)
+    install_touch(project)
     install_depth(project)
     lightmaps = convert_lightmaps(project)
     settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))

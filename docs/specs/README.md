@@ -12,3 +12,4 @@
 | [Particle Fallback for Effects](effects-fallback/spec.md) | [Plan](effects-fallback/plan.md) | `approved` | Particle System versions of the 21 VFX Graph effects that draw something, from the original values and programs. |
 | [Linux PC Build Mode](linux-pc-build-mode.md) | — | `implemented` | Defaults Linux Standalone PC builds to Development Build, with `--release` as an explicit opt-out. |
 | [URP Graphics Settings and Texture Restoration](urp-graphics-settings-and-textures.md) | [588-blocker priorities](hdrp-urp-visual-remediation/blocker-prioritization.md) | `in progress` | Fixes Linux graphics-setting options and prioritizes visually confirmed URP environment/material defects with source-correct texture bindings. |
+| [Touch, Tilt and Threads](touch-and-tilt/spec.md) | [Plan](touch-and-tilt/plan.md) | `approved` | Touch buttons and tilt steering beside the normal controllers, and drawing on a thread of its own, on Android and Switch. |
