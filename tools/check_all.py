@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Run all static verification checks."""
+"""Run all static verification checks.
+
+The checks use the project .venv (requirements.txt) when it exists, whichever Python starts this file.
+"""
 
 from __future__ import annotations
 
@@ -8,15 +11,23 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+VENV_PYTHON = ROOT / ".venv" / "bin" / "python"
+
+
+def checks_python() -> str:
+    if VENV_PYTHON.is_file():
+        return str(VENV_PYTHON)
+    return sys.executable
 
 
 def main() -> int:
+    python = checks_python()
     checks = [
-        [sys.executable, "-m", "unittest", "tests.test_unity_storage"],
-        [sys.executable, str(ROOT / "tools" / "check_platform_header.py")],
-        [sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tests"),
+        [python, "-m", "unittest", "tests.test_unity_storage"],
+        [python, str(ROOT / "tools" / "check_platform_header.py")],
+        [python, "-m", "unittest", "discover", "-s", str(ROOT / "tests"),
          "-p", "test_urp_*.py"],
-        [sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tests"),
+        [python, "-m", "unittest", "discover", "-s", str(ROOT / "tests"),
          "-p", "test_switch*.py"],
     ]
     for cmd in checks:
