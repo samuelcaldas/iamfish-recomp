@@ -15,7 +15,7 @@ Arguments:
     --seconds N     stop the emulator after N seconds
     --shots LIST    seconds after launch at which a screenshot is taken
     --keys LIST     SECOND:KEY pairs of the emulator's keyboard pad (Z is A, X is B, arrows are the cross, W A S D the
-                    left stick, I J K L the right stick, Q and O the triggers). SECOND:KEY:HOLD holds it for HOLD seconds
+                    left stick, I J K L the right stick, Q and O the triggers, E and U L and R, C is X, V is Y, P is +, M is -). SECOND:KEY:HOLD holds it for HOLD seconds
     --arguments S   player arguments, written to switch/iamfish/arguments.txt for this run only
     --debug         also print the emulator's debug messages
 
@@ -83,6 +83,17 @@ def key_events(text: str) -> list[tuple[float, str]]:
     return events
 
 
+def bind_letters(config: Path) -> None:
+    """Put + and - on the P and M keys: the emulator does not recognise its own default keys for them."""
+    if not config.is_file():
+        return
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    for pad in settings.get("input_config", []):
+        pad["right_joycon"]["button_plus"] = "P"
+        pad["left_joycon"]["button_minus"] = "M"
+    config.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+
 def container_script(seconds: int, events: list[tuple[float, str]], debug: bool) -> str:
     """Shell run inside the container: virtual screen, emulator, timed keys and screenshots, stop."""
     flags = "--enable-gdb-stub" + (" --enable-debug-logs" if debug else "")
@@ -141,6 +152,7 @@ def main() -> int:
     out = ROOT / "outputs/switch_emulator" / datetime.now().strftime("%Y-%m-%d_%H%M%S")
     out.mkdir(parents=True)
     (RUNTIME / "emulator/sdcard").mkdir(parents=True, exist_ok=True)
+    bind_letters(RUNTIME / "emulator/Config.json")
     game_log = args.sd / GAME_LOG
     game_log.unlink(missing_ok=True)
     events = shot_events([int(shot) for shot in args.shots.split(",") if shot]) + key_events(args.keys)

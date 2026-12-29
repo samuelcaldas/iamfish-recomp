@@ -1,6 +1,8 @@
 """The Switch emulator runner: crash detection, container script and isolation."""
+import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -34,6 +36,17 @@ class RunEmulatorTest(unittest.TestCase):
     def test_key_text_cannot_carry_a_command(self):
         with self.assertRaises(ValueError):
             run_emulator.key_events("5:Z;id")
+
+    def test_plus_and_minus_get_letters_and_other_keys_stay(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "Config.json"
+            run_emulator.bind_letters(config)
+            self.assertFalse(config.exists())
+            config.write_text(json.dumps({"input_config": [{"left_joycon": {"button_minus": "Minus", "button_l": "E"},
+                                                            "right_joycon": {"button_plus": "Plus"}}]}))
+            run_emulator.bind_letters(config)
+            pad = json.loads(config.read_text())["input_config"][0]
+        self.assertEqual((pad["right_joycon"]["button_plus"], pad["left_joycon"]), ("P", {"button_minus": "M", "button_l": "E"}))
 
     def test_container_has_no_network_and_runs_as_the_user(self):
         command = run_emulator.docker_command(Path("/a.nro"), Path("/sd"), Path("/out"), "true")
