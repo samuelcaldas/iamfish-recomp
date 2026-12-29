@@ -1076,7 +1076,7 @@ def build_base_docker_run(
         "--rm",
         "--pull=never",
         "-v",
-        f"{storage.ROOT / 'tmp/unity'}:/tmp",
+        f"{storage.FAST / 'tmp/unity'}:/tmp",
         "--user",
         uid_gid,
         "-e",

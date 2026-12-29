@@ -16,6 +16,8 @@ def inventory():
     for name in (*s.SLOTS, "baseline"):
         print(name, json.dumps(s.read(s.PLAYERS / name)))
     print("Free GiB", round(shutil.disk_usage(s.VOLUME).free / s.GIB, 2))
+    if s.FAST.is_dir():
+        print("Free GiB, fast folder", round(shutil.disk_usage(s.FAST).free / s.GIB, 2))
 
 
 def promote():

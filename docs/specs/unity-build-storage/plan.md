@@ -20,8 +20,19 @@ python3 scripts/run_linux_probe.py --mode depth
 
 The Docker path requires the image to be present. The local Linux path uses bubblewrap and the licensed Unity Hub installation. The editor may still rewrite resources in the selected slot. Do not assume scripts-only compatibility for changes to a player.
 
+## Fast folder
+
+`~/iamfish-fast` holds the project, the caches and temporary files ([rule](spec.md#fast-folder-on-the-nvme-drive)). Moved on 2026-12-29 with `rsync -a`, which keeps file times, so Unity did not import unchanged assets again. A check after the copy found no difference.
+
+| Build | On the mechanical disks | On the NVMe drive |
+|---|---|---|
+| Android, 1,530 files imported (sound, effects), 7 scenes | not measured | 13 min (780 s) |
+| Android, 8 scenes, before sound and effects | 68 min (4,095 s) | |
+
+The two rows are not the same build, so the gain is approximate. To set the folder up again, copy the project to `~/iamfish-fast/unity_project`, the Library folders to `~/iamfish-fast/cache/unity/2020.3.9f1/{linux,android}`, and point the link `generated/unity_project` at the copy.
+
 ## Local editor prerequisites
 
 Use the Hub installation at `~/Unity/Hub/Editor/2020.3.9f1/Editor` with Linux playback support, a local Unity license, bubblewrap and prlimit. For a cold Library the combined compile command runs the Editor before Roslyn to populate URP assemblies.
 
-On OpenSSL 3 hosts, the bundled Roslyn runtime can require libssl.so.1.1 and libcrypto.so.1.1. This host uses Ubuntu focal-updates libssl1.1 version 1.1.1f-1ubuntu2.24, extracted with dpkg-deb into `~/source/iamfish-runtime/cache/compat/focal`. Verify the Ubuntu InRelease signatures and the package index and package SHA-256 before extraction. The editor process receives a read-only library mount and invariant .NET globalization. The host library search path remains unchanged.
+On OpenSSL 3 hosts, the bundled Roslyn runtime can require libssl.so.1.1 and libcrypto.so.1.1. This host uses Ubuntu focal-updates libssl1.1 version 1.1.1f-1ubuntu2.24, extracted with dpkg-deb into `~/iamfish-fast/cache/compat/focal`. Verify the Ubuntu InRelease signatures and the package index and package SHA-256 before extraction. The editor process receives a read-only library mount and invariant .NET globalization. The host library search path remains unchanged.

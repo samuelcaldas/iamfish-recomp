@@ -73,7 +73,7 @@ PC-only native DLLs that must be replaced with Android/Switch equivalents, recom
 Total packed PC data size is ~9.8 GB:
 - **Managers & Config**: `globalgamemanagers`, `globalgamemanagers.assets` (+ `.resS`), `resources.assets` (+ `.resS`), `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`.
 - **Scenes & Shared Assets**: `level0` through `level20` (with `.resS` streaming files) and `sharedassets0.assets` through `sharedassets20.assets` (with `.resS` / `.resource`).
-- **Extracted Unity `2020.3.9f1` Workspace (`generated/unity_project/` -> `/mnt/svn/iamfish_unity_project`, gitignored)**:
+- **Extracted Unity `2020.3.9f1` Workspace (`generated/unity_project/` -> `~/iamfish-fast/unity_project`, gitignored)**:
   - `scripts/extract_unity_project.py` (`AssetRipper 2.0.0`) recovered `Assets/`, `ProjectSettings/` (`m_EditorVersion: 2020.3.9f1`), `Packages/`, **21** scene files (`Bootstrap.unity`, `Gold_{1,2,3}_Master.unity`, `Flying_{1,2,3}_Master.unity`, `Piranha_{1,2,3}_Master.unity`, `Puffer_{1,2,3}_Master.unity`, `Aquarium_Master.unity`, `SpaceShuttle_Master.unity`, `GameIntro.unity`, `Cut_scene_reunion.unity`, `DefaultLoadingScreen.unity`, `MainMenuEnvironment.unity`, `MapScene.unity`, `UIPanels.unity`), `51` `.asmdef` files, and `5,808` initial `.cs` files.
   - `scripts/prepare_unity_project.py` remapped `114` UPM `m_Script` GUIDs (`14,534` refs across `642` YAML files), configured `Packages/manifest.json` (`20` UPM packages + `31` built-in modules), removed `31` UPM-replaced + `5` unused optional script folders, and retained `16` script directories (**3,376** `.cs` files: `2,983` active cross-platform/Editor + `393` Windows-only `Rewired_Windows`).
 - **StreamingAssets**:

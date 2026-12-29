@@ -5,7 +5,7 @@
 
 ## 1. Architecture & Pipeline Overview
 
-The port follows a two-phase pipeline inside gitignored `generated/unity_project/` (symlinked to `/mnt/svn/iamfish_unity_project` to preserve root NVMe headroom):
+The port follows a two-phase pipeline inside gitignored `generated/unity_project/` (symlinked to `~/iamfish-fast/unity_project` to preserve root NVMe headroom):
 
 1. **Phase 1 — Extraction, C# 8.0 Remediation & Verification (`scripts/`)**:
    - `scripts/extract_unity_project.py`: Builds/runs `iamfish-extract:latest` (`docker/Dockerfile.extract`, `AssetRipper 2.0.0`) in Docker context `docker-dev`, drives the container-local `AssetRipper.GUI.Free --headless` HTTP API (`CSharp8_0`, `Level2`, `Decompiled`), promotes `ExportedProject/*` into `generated/unity_project/`, and writes `generated/extraction-report.json`.

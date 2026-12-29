@@ -41,7 +41,7 @@ EDITOR = Path.home() / "Unity/Hub/Editor/2020.3.9f1/Editor"
 PLAYER = EDITOR / "Data/PlaybackEngines/AndroidPlayer"
 ROSLYN_DIR = EDITOR / "Data/Tools/Roslyn"
 NETSTANDARD = EDITOR / "Data/NetStandard"
-COMPAT_LIBS = storage.ROOT / "cache/compat/focal/usr/lib/x86_64-linux-gnu"
+COMPAT_LIBS = storage.FAST / "cache/compat/focal/usr/lib/x86_64-linux-gnu"
 
 
 def build_fake_editor(root: Path, ndk: str = "19.0.5232133", jdk: str = "1.8.0") -> Path:
@@ -246,12 +246,22 @@ class StorageTargetTests(unittest.TestCase):
         project = Path(tempfile.mkdtemp())
         import hashlib
         key = hashlib.sha256(str(project.resolve()).encode()).hexdigest()[:12]
-        self.assertEqual(storage.library(project), storage.ROOT / "cache/unity/2020.3.9f1" / key / "Library")
+        self.assertEqual(storage.library(project), storage.FAST / "cache/unity/2020.3.9f1" / key / "Library")
         self.assertEqual(storage.library(project, storage.LINUX_TARGET), storage.library(project))
 
     def test_android_library_is_separate_from_linux(self) -> None:
         project = Path(tempfile.mkdtemp())
         self.assertNotEqual(storage.library(project, storage.ANDROID_TARGET), storage.library(project))
+
+    def test_android_settings_bend_characters_on_the_processor(self) -> None:
+        project, target = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()) / "settings"
+        (project / "ProjectSettings").mkdir()
+        source = project / "ProjectSettings/ProjectSettings.asset"
+        source.write_text("PlayerSettings:\n  gpuSkinning: 1\n  other: 1\n")
+        with mock.patch.object(storage, "check"):
+            android.copy_project_settings(project, target)
+        self.assertEqual((target / "ProjectSettings.asset").read_text(), "PlayerSettings:\n  gpuSkinning: 0\n  other: 1\n")
+        self.assertIn("gpuSkinning: 1", source.read_text())
 
     def test_sandbox_binds_the_override_for_project_settings(self) -> None:
         project = Path(tempfile.mkdtemp())
@@ -260,7 +270,7 @@ class StorageTargetTests(unittest.TestCase):
         (project / "ProjectSettings").mkdir()
         logs = Path(tempfile.mkdtemp())
         managed = Path(tempfile.mkdtemp())
-        with mock.patch.object(storage, "ROOT", managed), \
+        with mock.patch.multiple(storage, ROOT=managed, FAST=managed), \
                 mock.patch.object(storage, "check", side_effect=lambda path, *a, **k: Path(path)):
             cmd = storage.local_prefix(project, overlay, logs, None, None, temp="android",
                                        overrides={"ProjectSettings": settings})
@@ -270,7 +280,7 @@ class StorageTargetTests(unittest.TestCase):
 
     def test_builds_share_one_signing_key_folder(self) -> None:
         managed, logs = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
-        with mock.patch.object(storage, "ROOT", managed), \
+        with mock.patch.multiple(storage, ROOT=managed, FAST=managed), \
                 mock.patch.object(storage, "check", side_effect=lambda path, *a, **k: Path(path)):
             android_cmd = storage.local_prefix(managed, managed, logs, temp="android")
             linux_cmd = storage.local_prefix(managed, managed, logs)

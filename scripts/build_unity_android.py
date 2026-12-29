@@ -179,7 +179,7 @@ def apply_texture_plan(project: Path) -> None:
 
 def convert_lightmaps(project: Path) -> Path:
     """Copies of the lightmaps in formats the GPU reads. The converter needs the packages of .venv."""
-    target = storage.check(storage.ROOT / "cache/android-lightmaps")
+    target = storage.check(storage.FAST / "cache/android-lightmaps")
     command = [str(ROOT / ".venv/bin/python"), str(ROOT / "scripts/convert_android_lightmaps.py"),
                "--assets", str(project / "Assets"), "--output", str(target)]
     if subprocess.run(command, check=False).returncode != 0:
@@ -211,7 +211,21 @@ def copy_project_settings(project: Path, target: Path) -> Path:
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(project / "ProjectSettings", target)
+    skin_on_processor(target / "ProjectSettings.asset")
     return target
+
+
+def skin_on_processor(settings: Path) -> None:
+    """Bend characters on the processor.
+
+    Unity does it in a compute shader on OpenGL ES, and the Switch emulator does not run the memory instructions
+    that the console's driver makes of it: every fish is invisible there.
+    """
+    text = settings.read_text(encoding="utf-8")
+    changed, count = re.subn(r"(?m)^(  gpuSkinning:) [01]$", r"\1 0", text)
+    if count != 1:
+        raise ValueError(f"no gpuSkinning setting in {settings}")
+    settings.write_text(changed, encoding="utf-8")
 
 
 def unity_flags(scenes: str) -> list[str]:

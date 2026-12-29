@@ -14,6 +14,10 @@ import uuid
 GIB = 1024 ** 3
 VOLUME = Path.home() / "source"
 ROOT = Path(os.environ.get("IAMFISH_STORAGE_ROOT") or VOLUME / "iamfish-runtime").expanduser()
+# Build data that Unity reads and writes in small pieces. The one folder allowed on the system drive, which is the fast one.
+FAST = Path(os.environ.get("IAMFISH_FAST_ROOT") or Path.home() / "iamfish-fast").expanduser()
+FAST_FREE_GIB = 60
+PROJECT = FAST / "unity_project"
 PLAYERS = ROOT / "builds/linux"
 CURRENT = PLAYERS / "current"
 LINK = Path(__file__).resolve().parents[1] / "generated/builds/linux"
@@ -34,7 +38,28 @@ def mounted():
     return VOLUME.is_mount() and VOLUME.stat().st_dev != Path("/").stat().st_dev
 
 
+def check_fast(path, heavy=False, extra=0):
+    """Accept a path of the fast folder. The system drive must keep FAST_FREE_GIB free."""
+    require(FAST.is_absolute() and FAST.name.startswith("iamfish-fast") and FAST.resolve() == FAST, f"Invalid fast folder: {FAST}")
+    require(path.resolve() == path and not path.is_symlink(), f"Unsafe managed path: {path}")
+    if heavy:
+        existing = next(parent for parent in (path, *path.parents) if parent.exists())
+        require_space(existing, FAST_FREE_GIB * GIB + extra)
+    return path
+
+
+def require_space(directory, minimum):
+    usage = shutil.disk_usage(directory)
+    percent = usage.used * 100 / (usage.used + usage.free)
+    if percent >= 85:
+        print(f"Storage warning: {directory} at {percent:.1f}%", file=sys.stderr)
+    require(percent < 90 and usage.free >= minimum,
+            f"Insufficient storage: {usage.free/GIB:.1f} GiB free, need {minimum/GIB:.1f} GiB and <90% used")
+
+
 def check(path, heavy=False, extra=0):
+    if Path(path).is_relative_to(FAST):
+        return check_fast(Path(path), heavy, extra)
     require(mounted(), f"Dedicated volume missing: {VOLUME}")
     require(ROOT.is_absolute() and ROOT.parent == VOLUME and ROOT.name.startswith("iamfish-runtime")
             and ROOT.resolve() == ROOT, f"Invalid managed root: {ROOT}")
@@ -45,13 +70,7 @@ def check(path, heavy=False, extra=0):
         parent = parent.parent
     require(parent.stat().st_dev == VOLUME.stat().st_dev, f"Unexpected device: {parent}")
     if heavy:
-        usage = shutil.disk_usage(parent)
-        minimum = max(30, int(os.getenv("IAMFISH_MIN_FREE_GIB", "30"))) * GIB + extra
-        percent = usage.used * 100 / (usage.used + usage.free)
-        if percent >= 85:
-            print(f"Storage warning: {parent} at {percent:.1f}%", file=sys.stderr)
-        require(percent < 90 and usage.free >= minimum,
-                f"Insufficient storage: {usage.free/GIB:.1f} GiB free, need {minimum/GIB:.1f} GiB and <90% used")
+        require_space(parent, max(30, int(os.getenv("IAMFISH_MIN_FREE_GIB", "30"))) * GIB + extra)
     return path
 
 
@@ -84,12 +103,17 @@ ANDROID_TARGET = "Android"
 
 
 def library(project, target=LINUX_TARGET):
-    """Managed Library per project and build target. Switching targets reimports everything, so each target gets its own."""
+    """Managed Library per project and build target. Switching targets reimports everything, so each target gets its own.
+
+    The main project has a fixed name, so that moving it does not lose the imported assets.
+    """
+    if project.resolve() == PROJECT:
+        return FAST / "cache/unity/2020.3.9f1" / ("linux" if target == LINUX_TARGET else target.lower()) / "Library"
     identity = str(project.resolve())
     if target != LINUX_TARGET:
         identity += "#" + target
     key = hashlib.sha256(identity.encode()).hexdigest()[:12]
-    return ROOT / "cache/unity/2020.3.9f1" / key / "Library"
+    return FAST / "cache/unity/2020.3.9f1" / key / "Library"
 
 
 EDITOR = Path.home() / "Unity/Hub/Editor/2020.3.9f1/Editor"
@@ -100,15 +124,15 @@ def preflight(project, cache, context, image, local=False, target=LINUX_TARGET, 
     check(cache, True, 0 if (cache / "PackageCache").is_dir() else 25 * GIB)
     check(cache.parent / "Temp")
     check(cache.parent / ".Library.initializing")
-    require(project.stat().st_dev != Path("/").stat().st_dev, "Project is on root disk")
+    require(project.is_relative_to(FAST) or project.stat().st_dev != Path("/").stat().st_dev, "Project is on root disk")
     require(shutil.disk_usage(project).free >= 12 * GIB, "Project volume has less than 12 GiB free")
     require(shutil.disk_usage("/").free >= 20 * GIB, "Root disk has less than 20 GiB free")
     if local:
         require(shutil.which("bwrap") and (EDITOR / "Unity").is_file()
                 and (EDITOR / "Data/PlaybackEngines" / support).is_dir(),
                 f"Local Unity 2020.3.9f1 with {support} and bwrap required")
-        check(ROOT / "tmp/local").mkdir(parents=True, exist_ok=True)
-        check(ROOT / "tmp/local/unity_home/.local/share/unity3d/Unity").mkdir(parents=True, exist_ok=True)
+        check(FAST / "tmp/local").mkdir(parents=True, exist_ok=True)
+        check(FAST / "tmp/local/unity_home/.local/share/unity3d/Unity").mkdir(parents=True, exist_ok=True)
         return
     endpoint = subprocess.check_output(["docker", "context", "inspect", context, "--format",
                                         "{{.Endpoints.docker.Host}}"], text=True).strip()
@@ -116,7 +140,7 @@ def preflight(project, cache, context, image, local=False, target=LINUX_TARGET, 
     result = subprocess.run(["docker", "--context", context, "image", "inspect", image],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     require(result.returncode == 0, f"Local image missing: {image}. Automatic pull disabled.")
-    check(ROOT / "tmp/unity").mkdir(parents=True, exist_ok=True)
+    check(FAST / "tmp/unity").mkdir(parents=True, exist_ok=True)
 
 
 def atomic_link(link, target):
@@ -272,8 +296,8 @@ def expire(apply=False):
 
 
 def player_environment():
-    cache = check(ROOT / "cache/player")
-    temp = check(ROOT / "tmp/player")
+    cache = check(FAST / "cache/player")
+    temp = check(FAST / "tmp/player")
     for path in (cache, temp):
         path.mkdir(parents=True, exist_ok=True)
     return {"XDG_CACHE_HOME": str(cache), "TMPDIR": str(temp),
@@ -289,7 +313,7 @@ def local_prefix(project, overlay, logs, license_file=None, output=None, origina
     `asset_copies` is a folder with changed copies of single files of Assets, shown in place of the originals.
     """
     overrides = overrides or {}
-    scratch = check(ROOT / "tmp" / temp)
+    scratch = check(FAST / "tmp" / temp)
     (scratch / "unity_home/.local/share/unity3d/Unity").mkdir(parents=True, exist_ok=True)
     cmd = [
         "prlimit", "--core=0", "--", "bwrap", "--die-with-parent", "--unshare-pid", "--clearenv",
@@ -306,7 +330,7 @@ def local_prefix(project, overlay, logs, license_file=None, output=None, origina
         "--bind", str(overlay), "/work/unity_project",
     ]
     # Unity 2020 Roslyn uses an older .NET runtime on hosts with OpenSSL 3.
-    compat = check(ROOT / "cache/compat/focal/usr/lib/x86_64-linux-gnu")
+    compat = check(FAST / "cache/compat/focal/usr/lib/x86_64-linux-gnu")
     if (compat / "libssl.so.1.1").is_file() and (compat / "libcrypto.so.1.1").is_file():
         cmd += ["--ro-bind", str(compat), "/opt/compat", "--setenv", "LD_LIBRARY_PATH", "/opt/compat"]
     resolver = Path("/etc/resolv.conf").resolve()

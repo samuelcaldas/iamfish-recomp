@@ -555,7 +555,7 @@ def build_unity_docker_command(
         "--rm",
         "--pull=never",
         "-v",
-        f"{storage.ROOT / 'tmp/unity'}:/tmp",
+        f"{storage.FAST / 'tmp/unity'}:/tmp",
         "--name",
         container_name,
         "--user",

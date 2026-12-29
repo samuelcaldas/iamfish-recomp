@@ -82,7 +82,7 @@ def main():
     args = parser.parse_args()
     if not args.license_file.is_file():
         parser.error(f'missing Unity license: {args.license_file}')
-    project = storage.check(storage.ROOT / 'cache/shader-check')
+    project = storage.check(storage.FAST / 'cache/shader-check')
     expected = prepare(project)
     log = LOGS / 'shader_compile.log'
     command = storage.local_prefix(project, project, LOGS, args.license_file, temp='shader-check') + [

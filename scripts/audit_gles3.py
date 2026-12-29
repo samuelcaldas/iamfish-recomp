@@ -37,7 +37,7 @@ HEIGHT_FOG = REPO / 'scripts/urp_fog/IamFishHeightFog.shader'
 CSHARP_SOURCE = REPO / 'scripts/urp_fog'
 GAME_SCRIPTS = ('IamFish', 'Scripts')
 URP_BUILTIN_SHADERS = inventory.URP_BUILTIN_SHADERS
-URP_PACKAGE = 'cache/unity/2020.3.9f1/de8b516596ea/Library/PackageCache/com.unity.render-pipelines.universal@10.5.0'
+URP_PACKAGE = 'cache/unity/2020.3.9f1/linux/Library/PackageCache/com.unity.render-pipelines.universal@10.5.0'
 ASSUMPTIONS = [
     'Texture units count distinct texture objects. Unity GLES3 combines each texture with its sampler, so a shared sampler saves nothing.',
     'Worst case: lightmaps, directional lightmaps and shadow masks are treated as reachable in every lit pass.',
@@ -153,7 +153,7 @@ def main():
     assets = args.assets or (DEFAULT_ASSETS if DEFAULT_ASSETS.is_dir() else None)
     if args.assets and not args.assets.is_dir():
         parser.error(f'missing Assets folder: {args.assets}')
-    package = args.urp_package or Path(os.environ.get('IAMFISH_URP_PACKAGE') or storage.ROOT / URP_PACKAGE)
+    package = args.urp_package or Path(os.environ.get('IAMFISH_URP_PACKAGE') or storage.FAST / URP_PACKAGE)
     if not package.is_dir():
         print(f'note: URP package not found at {package}; URP/Lit and Terrain/Lit are not audited')
         package = None

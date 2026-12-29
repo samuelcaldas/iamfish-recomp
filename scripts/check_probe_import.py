@@ -95,7 +95,7 @@ def main():
     if not args.license_file.is_file():
         parser.error(f'missing Unity license: {args.license_file}')
     names = args.probe or PROBES
-    project = storage.check(storage.ROOT / 'cache/shader-check')
+    project = storage.check(storage.FAST / 'cache/shader-check')
     prepare(project, names, [item.split('=') for item in args.set])
     command = storage.local_prefix(project, project, LOGS, args.license_file, temp='shader-check') + [
         '/opt/unity/Editor/Unity', '-batchmode', '-nographics', '-quit', '-projectPath', '/work/unity_project',

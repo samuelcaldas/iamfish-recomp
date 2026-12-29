@@ -19,6 +19,33 @@ class StorageTests(unittest.TestCase):
             with self.assertRaises(s.StorageError):
                 s.check(s.ROOT)
 
+    def test_fast_folder_keeps_space_for_the_system(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            fast = Path(tmp).resolve() / "iamfish-fast"
+            with patch.object(s, "FAST", fast), patch.object(s.shutil, "disk_usage") as usage:
+                usage.return_value = SimpleNamespace(free=59*s.GIB, used=50*s.GIB)
+                self.assertEqual(s.check(fast / "cache"), fast / "cache")
+                with self.assertRaises(s.StorageError):
+                    s.check(fast / "cache", True)
+                usage.return_value.free = 70*s.GIB
+                self.assertEqual(s.check(fast / "cache", True), fast / "cache")
+                with self.assertRaises(s.StorageError):
+                    s.check(fast / "cache", True, 25*s.GIB)
+
+    def test_fast_folder_rejects_links_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fast = Path(tmp).resolve() / "iamfish-fast"
+            fast.mkdir()
+            (fast / "cache").symlink_to(tmp)
+            with patch.object(s, "FAST", fast), self.assertRaises(s.StorageError):
+                s.check(fast / "cache/Library")
+
+    def test_main_project_library_has_a_fixed_name(self):
+        library = s.library(s.PROJECT)
+        self.assertEqual(library, s.FAST / "cache/unity/2020.3.9f1/linux/Library")
+        self.assertEqual(s.library(s.PROJECT, s.ANDROID_TARGET).parent.name, "android")
+
     def test_symlink_escape_is_rejected_before_writing(self):
         with tempfile.TemporaryDirectory() as tmp:
             volume = Path(tmp)
@@ -31,7 +58,7 @@ class StorageTests(unittest.TestCase):
                 self.assertFalse((volume / "Library").exists())
 
     def test_concurrent_editors_do_not_share_a_compiler_server_directory(self):
-        with tempfile.TemporaryDirectory() as root, patch.object(s, "ROOT", Path(root)), \
+        with tempfile.TemporaryDirectory() as root, patch.multiple(s, ROOT=Path(root), FAST=Path(root)), \
                 patch.object(s, "check", side_effect=lambda path: path):
             project = Path(root) / "project"
             mounts = []
