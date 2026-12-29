@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <switch.h>
 
+#include "android/android_signals_stress.h"
 #include "iamfish_exports.h"
 #include "loader/loader_log.h"
 #include "loader/loader_platform.h"
@@ -106,6 +107,10 @@ static int run_startup(void) {
     iamfish_log("main thread block at 0x%llx", (unsigned long long)iamfish_thread_pointer());
     if (check_data_folder() != 0 || check_libraries() != 0) {
         return -1;
+    }
+    if (android_signals_stress_asked()) {
+        android_signals_stress();
+        return 0; /* leaving at once closes the log */
     }
     if (start_libraries() != 0) {
         return -1;

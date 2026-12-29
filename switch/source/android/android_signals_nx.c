@@ -9,10 +9,14 @@
 #include "android_pthread.h"
 #include "android_signals.h"
 
-#define SKIPPED_STACK 256 /* the paused function may have data just below its stack pointer */
+/* The emulator reports a pause while the thread still runs up to its next check, so its stack may go on growing below
+ * the pointer it reported. Writing right there overwrites live data. */
+#define SKIPPED_STACK 0x4000
 #define STACK_ALIGNMENT 16
 #define DUMP_ATTEMPTS 1000
 #define DUMP_RETRY_NS 10000
+#define SETTLE_NS 50000
+#define SETTLE_ATTEMPTS 100
 
 extern void __malloc_lock(struct _reent *reent);
 extern void __malloc_unlock(struct _reent *reent);
@@ -42,6 +46,32 @@ static bool dump_registers(ThreadContext *registers, Thread *thread)
     return false;
 }
 
+static bool same_place(const ThreadContext *first, const ThreadContext *second)
+{
+    return first->sp == second->sp && first->pc.x == second->pc.x && first->lr == second->lr;
+}
+
+/* Two equal readings some time apart mean that the thread has stopped. */
+static bool dump_settled(ThreadContext *registers, Thread *thread)
+{
+    ThreadContext earlier;
+    int attempt = 0;
+    if (!dump_registers(registers, thread)) {
+        return false;
+    }
+    for (attempt = 0; attempt < SETTLE_ATTEMPTS; attempt++) {
+        earlier = *registers;
+        svcSleepThread(SETTLE_NS);
+        if (!dump_registers(registers, thread)) {
+            return false;
+        }
+        if (same_place(&earlier, registers)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void *pause_thread(void *thread)
 {
     android_thread *record = thread;
@@ -51,7 +81,7 @@ static void *pause_thread(void *thread)
         R_FAILED(threadPause(record->native))) {
         return NULL;
     }
-    if (!dump_registers(&registers, record->native)) {
+    if (!dump_settled(&registers, record->native)) {
         threadResume(record->native);
         return NULL;
     }
