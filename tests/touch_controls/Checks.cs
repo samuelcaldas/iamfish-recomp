@@ -35,20 +35,22 @@ internal static class Checks
         var layout = new TouchLayout(area, height);
         foreach (TouchButton button in TouchLayout.Buttons)
         {
-            Vector2 centre = layout.Centre(button);
+            Vector2 centre = layout.Centre(button, TouchPlace.Play);
             float radius = layout.Radius(button);
             Check(centre.x - radius >= area.xMin && centre.x + radius <= area.xMax && centre.y - radius >= area.yMin
                 && centre.y + radius <= area.yMax, button + " is inside the safe area");
             Check(layout.At(centre, TouchPlace.Play, true, true) == button, button + " answers at its centre");
             foreach (TouchButton other in TouchLayout.Buttons)
             {
-                Check(other == button || (centre - layout.Centre(other)).magnitude > radius + layout.Radius(other),
+                Check(other == button || (centre - layout.Centre(other, TouchPlace.Play)).magnitude > radius + layout.Radius(other),
                     button + " does not cover " + other);
             }
         }
-        Check(layout.At(layout.Centre(TouchButton.Up), TouchPlace.Film, true, true) == TouchButton.None, "a film has no swim button");
-        Check(layout.At(layout.Centre(TouchButton.Pause), TouchPlace.Film, true, true) == TouchButton.Pause, "a film can pause");
-        Check(layout.At(layout.Centre(TouchButton.Respawn), TouchPlace.Play, true, false) == TouchButton.None, "no respawn in the tutorial");
+        Check(layout.At(layout.Centre(TouchButton.Up, TouchPlace.Play), TouchPlace.Film, true, true) == TouchButton.None, "a film has no swim button");
+        Check(layout.At(layout.Centre(TouchButton.Pause, TouchPlace.Play), TouchPlace.Film, true, true) == TouchButton.Pause, "a film can pause");
+        Vector2 corner = layout.Centre(TouchButton.Pause, TouchPlace.Map);
+        Check(corner.x < area.center.x && layout.At(corner, TouchPlace.Map, true, true) == TouchButton.Pause, "the map can pause, away from the score");
+        Check(layout.At(layout.Centre(TouchButton.Respawn, TouchPlace.Play), TouchPlace.Play, true, false) == TouchButton.None, "no respawn in the tutorial");
         Check(!TouchLayout.IsShown(TouchButton.Tilt, TouchPlace.Play, false, true), "no tilt button without a sensor");
     }
 
@@ -59,7 +61,7 @@ internal static class Checks
         fingers.StartFrame();
         fingers.Land(0, new Vector2(200, 200), TouchButton.None, layout);
         fingers.Land(1, new Vector2(900, 400), TouchButton.None, layout);
-        fingers.Land(2, layout.Centre(TouchButton.Up), TouchButton.Up, layout);
+        fingers.Land(2, layout.Centre(TouchButton.Up, TouchPlace.Play), TouchButton.Up, layout);
         fingers.Land(3, new Vector2(300, 300), TouchButton.None, layout);
         Check(fingers.IsPressed(TouchButton.Up) && fingers.IsHeld(TouchButton.Up), "a button is pressed when the finger lands");
         fingers.StartFrame();

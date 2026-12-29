@@ -60,8 +60,8 @@ namespace IamFish.Touch
             foreach (TouchButton button in TouchLayout.Buttons)
             {
                 bool shown = TouchLayout.IsShown(button, place, canTilt, canRespawn);
-                Put(_buttons[button], shown, layout.Centre(button), layout.Radius(button), fingers.IsHeld(button) ? Held : Idle);
-                Put(_symbols[button], shown, layout.Centre(button), layout.Radius(button) * SymbolSize / 2f,
+                Put(_buttons[button], shown, layout.Centre(button, place), layout.Radius(button), fingers.IsHeld(button) ? Held : Idle);
+                Put(_symbols[button], shown, layout.Centre(button, place), layout.Radius(button) * SymbolSize / 2f,
                     button == TouchButton.Tilt && !tiltOn ? SymbolOff : Symbol);
             }
             Put(_stick, fingers.HoldsStick, fingers.Origin, layout.StickRadius, Idle);

@@ -6,6 +6,7 @@ namespace IamFish.Touch
     {
         Menu,
         Film,
+        Map,
         Play
     }
 
@@ -49,8 +50,13 @@ namespace IamFish.Touch
         public float Radius(TouchButton button) =>
             (button == TouchButton.Up || button == TouchButton.Down || button == TouchButton.Ability ? Large : Small) * _height;
 
-        public Vector2 Centre(TouchButton button)
+        public Vector2 Centre(TouchButton button, TouchPlace place)
         {
+            // The map shows the score in the right corner.
+            if (place == TouchPlace.Map)
+            {
+                button = TouchButton.Tilt;
+            }
             float large = (Large + Edge) * _height;
             float small = (Small + Edge) * _height;
             switch (button)
@@ -66,7 +72,7 @@ namespace IamFish.Touch
 
         public static bool IsShown(TouchButton button, TouchPlace place, bool canTilt, bool canRespawn)
         {
-            if (place == TouchPlace.Film)
+            if (place == TouchPlace.Film || place == TouchPlace.Map)
             {
                 return button == TouchButton.Pause;
             }
@@ -78,7 +84,7 @@ namespace IamFish.Touch
         {
             foreach (TouchButton button in Buttons)
             {
-                if (IsShown(button, place, canTilt, canRespawn) && (point - Centre(button)).magnitude < Radius(button) * Grace)
+                if (IsShown(button, place, canTilt, canRespawn) && (point - Centre(button, place)).magnitude < Radius(button) * Grace)
                 {
                     return button;
                 }

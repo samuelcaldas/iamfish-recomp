@@ -9,6 +9,7 @@ Status: approved. Asked by the user on 2026-12-29: "multithread otimizado", touc
 2. The left half of the screen is a stick that appears under the thumb. Dragging on the right half turns the camera. Both work at the same time as a button.
 3. The buttons appear with the first touch and go away when a controller is used. Nothing changes for a player who never touches the screen.
 4. A finger on the screen is never read as a mouse: steering does not turn the camera, and the Bossa mode keeps working.
+   The level map has only the pause button, at the top left, because the score is at the top right.
 5. The buttons stay inside the safe area of the screen.
 
 ### Tilt

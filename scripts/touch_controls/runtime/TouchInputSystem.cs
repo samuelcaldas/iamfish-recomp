@@ -1,6 +1,7 @@
 using IAmFish.Core.Bootstrap;
 using IAmFish.Core.Services;
 using IAmFish.Input;
+using Rewired;
 using UnityEngine;
 
 namespace IamFish.Touch
@@ -20,6 +21,16 @@ namespace IamFish.Touch
         {
             _controllers = controllers;
             _pad = TouchPad.Create();
+            IgnoreMouseOfTouchScreen();
+        }
+
+        /// <summary>Android reports a finger as a mouse too, whatever Unity is told, and the mouse turns the camera.</summary>
+        private static void IgnoreMouseOfTouchScreen()
+        {
+            if (Application.platform == RuntimePlatform.Android && UnityEngine.Input.touchSupported)
+            {
+                ReInput.controllers.Mouse.enabled = false;
+            }
         }
 
         public float MouseSensitivity
@@ -66,7 +77,7 @@ namespace IamFish.Touch
             || state.ButtonLbHeld || state.ButtonRbHeld || state.ButtonStart || state.ButtonBack
             || state.DpadUp || state.DpadDown || state.DpadLeft || state.DpadRight;
 
-        /// <summary>Menus are touched directly, so the pad belongs to play, and a film has only the pause button.</summary>
+        /// <summary>Menus are touched directly, so the pad belongs to play, and a film and the map have only the pause button.</summary>
         private static TouchPlace CurrentPlace()
         {
             Shell shell = Shell.Instance;
@@ -78,6 +89,10 @@ namespace IamFish.Touch
             if (shell.CutSceneService != null && shell.CutSceneService.Playing)
             {
                 return TouchPlace.Film;
+            }
+            if (shell.SceneManager.CurrentSceneType == Constants.SceneType.Map)
+            {
+                return TouchPlace.Map;
             }
             return shell.LevelService != null && shell.LevelService.HasFishManager && !shell.LevelService.IsLevelCompleted
                 ? TouchPlace.Play : TouchPlace.Menu;
