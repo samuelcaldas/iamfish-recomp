@@ -6,7 +6,7 @@ This sets out the memory budget for the Switch port in two modes. The numbers ar
 
 ## Verdict
 
-- **Full mode: fits the planned peak, with little headroom.** The largest planned scene (Flying_3_Master) peaks at 0.98 GB of textures, against a budget of about 3.2 GB. That leaves about 2.2 GB for meshes, GPU buffers, the IL2CPP heap and loader copies. None of those is measured yet.
+- **Full mode: fits the planned peak, with little headroom.** The largest planned scene (Flying_3_Master) peaks at about 1.73 GB of textures today, and 0.98 GB once its lightmaps are converted, against a budget of about 3.2 GB. Today that leaves about 1.5 GB for meshes, GPU buffers, the IL2CPP heap and loader copies. None of those is measured yet.
 - **Applet mode: not assessed.** No figure exists for it. Applet mode should not be assumed to work with the full-mode plan until it is measured.
 - **The unmeasured items decide the outcome.** Meshes, the IL2CPP heap, GPU allocations and the loader's copies of each library are all missing from the numbers.
 
@@ -15,7 +15,7 @@ This sets out the memory budget for the Switch port in two modes. The numbers ar
 | Input | Value | Source |
 |---|---|---|
 | Whole-game budget, full mode | about 3.2 GB | [GLES3 readiness](../hdrp-urp-visual-remediation/gles3-readiness.md), "Against the Switch budget" |
-| Largest planned scene peak, natives only | 0.98 GB (Flying_3_Master) | same, Android estimate |
+| Largest planned scene peak, natives only | 1.73 GB today, 0.98 GB with converted lightmaps (Flying_3_Master) | same, Android estimate |
 | Same scene, baseline (no plan) | 3.24 GB | same |
 | Piranha_3_Master, planned and baseline | 0.94 GB and 3.09 GB | same |
 | Natives total, planned and baseline | 1.55 GB and 3.71 GB | same |

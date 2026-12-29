@@ -52,10 +52,10 @@ Each of these facts must be checked with the GL log on a real console or in an e
 Not implemented beyond the ring buffer. `game_audio_ring.c` is a single-producer, single-consumer stereo int16 ring at 48 kHz, with dropped-frame and underrun counters, and it is host-tested. Still missing:
 
 - the audout pump, which would take 48 kHz stereo s16 buffers, reject other formats, and run on a thread;
-- an OpenSL ES subset for `libunity.so`, which `dlopen`s `libOpenSLES.so` and requests `SL_IID_*`. The Khronos headers are not on this host;
-- the Wwise study (count HIRC events and `.wem` format tags in `original/`). No estimate has been made.
+- the Java class `org.fmod.FMODAudioDevice`, which Unity uses when OpenSL ES is absent;
+- the sound itself, see [Game audio](../game-audio/spec.md).
 
-Context: `generated/unity_project/ProjectSettings/AudioManager.asset` sets `m_DisableAudio: 1`, so Unity audio may not be needed for this project. That has to be confirmed in a running build before choosing the audio route.
+The original game turns Unity audio off (`m_DisableAudio: 1`), because Wwise does the work there. [ADR 0008](../../adr/0008-game-audio-on-unity.md) turns it on.
 
 ## Saves
 
@@ -105,7 +105,7 @@ The host test builds with plain gcc and again with ASan and UBSan. The C# test s
 
 **Assumed, to check on hardware:** the GL limits and extension list (derived from source, see above); the sideways pad layouts; the Android keycode values; `IAMFISH_SWITCH_SHIM` being defined by the Switch build (nothing sets it yet).
 
-**Missing:** the audout pump and OpenSL subset; the Wwise study; the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console; swimming with the sticks in a level.
+**Missing:** the audout pump and the FMOD output class; the Rewired wiring (not needed by the chosen route); Unity compile of the patched `LocalPlatform.cs`; any run on a console; swimming with the sticks in a level.
 
 ## Contract requests
 
