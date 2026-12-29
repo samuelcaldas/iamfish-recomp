@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -56,6 +57,11 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(statuses['wwise_native_opt_in'], 'pending')
         self.assertEqual(statuses['android_plugin_meta'], 'not_applicable')
         self.assertEqual(exit_code(report), 1)
+
+    def test_installed_link_xml_is_valid_for_the_unity_linker(self):
+        install_android_runtime(self.root, apply=True)
+        link = next(self.root.rglob('link.xml'))
+        self.assertEqual(ElementTree.parse(link).getroot().tag, 'linker')
 
     def test_apply_is_idempotent(self):
         first = install_android_runtime(self.root, apply=True)

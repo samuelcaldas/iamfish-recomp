@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -142,6 +143,7 @@ public static class IamFishAndroidBuild
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
         PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
         PlayerSettings.colorSpace = ColorSpace.Linear;
+        UseFullHdrLightmaps();
         PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
         PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, PackageId);
         PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel24;
@@ -150,6 +152,23 @@ public static class IamFishAndroidBuild
         EditorUserBuildSettings.androidBuildSystem = AndroidBuildSystem.Gradle;
         EditorUserBuildSettings.androidBuildSubtarget = MobileTextureSubtarget.ASTC;
         EditorUserBuildSettings.development = true;
+    }
+
+    // The Android default stores lightmaps in a limited range, and the converted baked light is HDR.
+    // Unity 2020.3 keeps this setting internal, so it is reached by name and a missing name stops the build.
+    private static void UseFullHdrLightmaps()
+    {
+        const BindingFlags Internal = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+        MethodInfo set = typeof(PlayerSettings).GetMethod("SetLightmapEncodingQualityForPlatformGroup", Internal);
+        MethodInfo get = typeof(PlayerSettings).GetMethod("GetLightmapEncodingQualityForPlatformGroup", Internal);
+        if (set == null || get == null)
+        {
+            throw new MissingMethodException(nameof(PlayerSettings), "SetLightmapEncodingQualityForPlatformGroup");
+        }
+        object high = Enum.Parse(set.GetParameters()[1].ParameterType, "High");
+        set.Invoke(null, new[] { BuildTargetGroup.Android, high });
+        object current = get.Invoke(null, new object[] { BuildTargetGroup.Android });
+        Debug.Log($"[IamFishAndroidBuild] lightmap encoding={current}");
     }
 
     private static void LogStepMessages(BuildReport report, BuildResult result)

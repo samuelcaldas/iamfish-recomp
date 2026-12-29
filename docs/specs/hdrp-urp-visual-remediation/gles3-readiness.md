@@ -84,7 +84,7 @@ Each call site needs a `SystemInfo.supportsComputeShaders` guard with a CPU fall
 
 ## Lightmap encoding
 
-`generated/unity_project/ProjectSettings/ProjectSettings.asset` has `m_BuildTargetGroupLightmapEncodingQuality: []` (line 282), so Android uses the default. The default is RGBM, which decodes HDR lightmaps about 2 times too bright (assumed, from the URP `Lighting.hlsl` path: `UNITY_LIGHTMAP_FULL_HDR` is not defined unless the encoding is full HDR). Set the Android entry to the full-HDR quality. The enum value could not be confirmed from the Editor files available locally, so confirm it in the Editor.
+`generated/unity_project/ProjectSettings/ProjectSettings.asset` has `m_BuildTargetGroupLightmapEncodingQuality: []` (line 282), so Android uses the default. The default is RGBM, which decodes HDR lightmaps about 2 times too bright (assumed, from the URP `Lighting.hlsl` path: `UNITY_LIGHTMAP_FULL_HDR` is not defined unless the encoding is full HDR). `IamFishAndroidBuild.cs` sets the `High` quality by name during the build and logs the value read back.
 
 ## Textures
 
@@ -155,7 +155,7 @@ Not run: Unity Editor, any player build, `check_urp_shaders.py`, `check_probe_im
 
 ## Changes wanted in files this work does not own
 
-- Player settings (build owner): Android lightmap encoding to full HDR in `ProjectSettings.asset`. Android graphics APIs to OpenGL ES 3 only, with Vulkan removed from the Android list (`m_BuildTargetGraphicsAPIs`, around line 272).
+- Player settings: done by `scripts/unity_android/IamFishAndroidBuild.cs` at build time (full HDR lightmaps, OpenGL ES 3 only). Not seen on a device yet.
 - LensFlare (`urp_shaders`): one depth sample in the fragment stage.
 - Terrain (project shader): a Texture2DArray variant with constant masks.
 - Compute C# (23 files): a `supportsComputeShaders` guard with a fallback.

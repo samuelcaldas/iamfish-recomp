@@ -2,7 +2,7 @@
      Whole assemblies are kept on purpose for the first build: they hold types that are
      built by name (Type.GetType), by reflection (Newtonsoft, Rewired) or by serialized
      component names (Wwise triggers). Narrow these once the audit shows no reflection left.
-     Regenerate with: .venv/bin/python scripts/install_android_runtime.py --apply -->
+     Regenerate with the apply mode of scripts/install_android_runtime.py. -->
 <linker>
   <assembly fullname="Assembly-CSharp" preserve="all" />
   <assembly fullname="IAF.Wwise" preserve="all" />
