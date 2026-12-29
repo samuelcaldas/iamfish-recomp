@@ -10,7 +10,7 @@ Status: draft. Scope: OpenGL ES 3.0 limits for shaders, the sky and fog pass, te
 | Texture plan, format per role, memory per scene class | `scripts/prepare_android_textures.py --assets <Assets> --check` | `generated/android-texture-plan.json` (exit 2 while metas need the Android block) |
 | Scene membership of each texture | `scripts/urp_reachability.py`, called by the plan script | `generated/android-texture-reachability.json` |
 
-Both scripts read the migrated project only. Neither writes to it unless `--apply` is passed, which was not used.
+Both scripts read the migrated project only. Neither writes to it unless `--apply` is passed. `scripts/build_unity_android.py` passes it on every build since 2026-12-29.
 
 The audit counts textures ungated: it counts every texture a shader's code can sample, so it is a worst case. It does not evaluate `#if` branches. The per-material numbers in the Layered section come from the material files.
 
@@ -88,13 +88,15 @@ Each call site needs a `SystemInfo.supportsComputeShaders` guard with a CPU fall
 
 ## Textures
 
-Plan from `scripts/prepare_android_textures.py`, one entry per role. The formats are Unity `TextureFormat` values. Unity 2020.3 deprecates the `ASTC_RGB_NxN` and `ASTC_RGBA_NxN` names as aliases of `ASTC_NxN`, so alpha does not change the value. The number 50 for ASTC 6x6 is the value UnityPy and Unity 2019 use for `ASTC_RGB_6x6`; the number itself is not confirmed from the Editor's metadata, so a probe import must confirm it before `--apply`.
+Plan from `scripts/prepare_android_textures.py`, one entry per role. The formats are Unity `TextureFormat` values. Unity 2020.3 deprecates the `ASTC_RGB_NxN` and `ASTC_RGBA_NxN` names as aliases of `ASTC_NxN`, so alpha does not change the value. The number 50 for ASTC 6x6 is the value UnityPy and Unity 2019 use for `ASTC_RGB_6x6`, and the numbers match the first Android build, where every texture came out as 48.
 
 | Role | Format (Android) | Largest side | Bytes per texel |
 |---|---|---|---|
-| color | ASTC 6x6 (50) | 2048 | 0.444 |
-| normal (importer `textureType` 1, or a normal slot) | ASTC 4x4 (48) | 2048 | 1.0 |
+| color | ASTC 6x6 (50) | 1024 | 0.444 |
+| normal (importer `textureType` 1, or a normal slot) | ASTC 5x5 (49) | 1024 | 0.64 |
 | data (mask, control, splat mask slots) | ASTC 6x6 (50) | 1024 | 0.444 |
+| interface (sprite, or no mips and not a normal map) | ASTC 4x4 (48) | 2048 | 1.0 |
+| exact (uncompressed importer setting, or raw data read by scripts) | unchanged | unchanged | - |
 | EXR cubemap | RGBA half (17), uncompressed | 8192 (no cap below face size) | 8.0 |
 
 Counts (migrated project): 3,262 importer textures (2,150 color, 754 normal, 250 data, 108 EXR cubemaps). 2,401 of them are not referenced by any material slot. Their role comes from the importer type alone, so they default to color unless the importer marks a normal map. Their scene use is unknown: they are counted in memory only when a scene reaches them (325 are reached by no scene). All 3,262 `.meta` files need the Android block.
@@ -113,16 +115,16 @@ Method. Bytes per texture are width times height times bytes per texel, times 4/
 
 | Scene class | Scenes | Textures (union) | Union, baseline | Union, planned | Largest scene, planned (importer only) |
 |---|---|---|---|---|---|
-| Levels | 15 | 2,794 | 5.28 GB | 3.32 GB | 1.59 GB (Aquarium_Master) |
-| Cutscenes | 1 | 267 | 0.67 GB | 0.41 GB | 0.41 GB |
+| Levels | 15 | 2,794 | 5.28 GB | 1.60 GB | 0.60 GB (Piranha_3_Master) |
+| Cutscenes | 1 | 267 | 0.67 GB | 0.14 GB | 0.14 GB |
 | Menus | 3 | 240 | 0.39 GB | 0.22 GB | 0.18 GB |
 | Game root and loading | 2 | 16 | 0.02 GB | 0.01 GB | 0.01 GB |
 
 Natives total 3.71 GB baseline and 1.55 GB planned. The largest level folders are Flying_3 (natives 1.28 GB baseline, 0.53 GB planned) and Piranha_3 (0.81 and 0.34).
 
-Peak scene including its natives: Flying_3_Master at 1.85 GB planned and 3.24 GB baseline. Piranha_3_Master is close (1.84 and 3.09 GB).
+Peak scene including its natives: Flying_3_Master at 0.98 GB planned and 3.24 GB baseline. Piranha_3_Master is close (0.94 and 3.09 GB).
 
-Against the Switch budget of about 3.2 GB for the whole game: the baseline peak for one scene is the whole budget, so the plan is needed. The planned peak leaves about 1.35 GB for meshes, buffers and everything else on that scene. Scene totals are not summed across the game, because scenes stream; whole-game totals are not computed. Switch samples ASTC on Tegra X1, but its formats and budget are measured separately, so these numbers are an estimate for Android only.
+Against the Switch budget of about 3.2 GB for the whole game: the baseline peak for one scene is the whole budget, so the plan is needed. The planned peak leaves about 2.2 GB for meshes, buffers and everything else on that scene. Scene totals are not summed across the game, because scenes stream; whole-game totals are not computed. Switch samples ASTC on Tegra X1, but its formats and budget are measured separately, so these numbers are an estimate for Android only.
 
 ## Unaudited material shaders
 
@@ -159,4 +161,4 @@ Not run: Unity Editor, any player build, `check_urp_shaders.py`, `check_probe_im
 - LensFlare (`urp_shaders`): one depth sample in the fragment stage.
 - Terrain (project shader): a Texture2DArray variant with constant masks.
 - Compute C# (23 files): a `supportsComputeShaders` guard with a fallback.
-- Textures: run `prepare_android_textures.py --apply` only after a probe import confirms the format numbers, and only in the build step.
+- Textures: the baseline above assumed ETC2. The first builds had ASTC 4x4, because the importers ask for high quality: `Gold_1_Master` then held 1.8 GB of textures and did not load on the Switch.

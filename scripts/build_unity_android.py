@@ -9,7 +9,8 @@ Purpose:
     2. Build (default): runs `scripts/unity_android/IamFishAndroidBuild.cs` headlessly in the bubblewrap
        sandbox. The shared project gets the same changes as the Linux build (URP migration, Editor
        scripts). Android player settings go to a copy of ProjectSettings, so the Linux build is unaffected.
-       The runtime fixes of `scripts/install_android_runtime.py` are applied on every build.
+       The runtime fixes of `scripts/install_android_runtime.py` and the texture plan of
+       `scripts/prepare_android_textures.py` are applied on every build.
        Output: `<output-root>/<run-id>/IAmFish.apk` and `IAmFish.main.obb`. On success,
        `<output-root>/current` points at the run.
 
@@ -169,6 +170,13 @@ def install_runtime_fixes(project: Path) -> None:
         raise PreconditionError(f"Android runtime fixes could not be applied: {', '.join(failed)}")
 
 
+def apply_texture_plan(project: Path) -> None:
+    """Write the Android size and format of every texture. Without them one level fills the memory of the Switch."""
+    import prepare_android_textures
+    if prepare_android_textures.main(["--assets", str(project / "Assets"), "--apply"]) != 0:
+        raise PreconditionError("the Android texture plan could not be applied")
+
+
 def copy_project_settings(project: Path, target: Path) -> Path:
     """Copy ProjectSettings for this build only, so Android settings never reach the shared project."""
     storage.check(target)
@@ -289,6 +297,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, dict
     remove_unwritable_script_assembly_cache(cache)
     install_android_scripts(project)
     install_runtime_fixes(project)
+    apply_texture_plan(project)
     discard_compiled_scripts(cache)
     require_writable_settings(project)
     return overlay, settings, migration

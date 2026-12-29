@@ -11,8 +11,7 @@ from android_texture_policy import POLICY
 BASELINE_RGB_BPT = BYTES_PER_TEXEL['ETC2_RGB']
 BASELINE_RGBA_BPT = BYTES_PER_TEXEL['ETC2_RGBA8']
 HDR_CUBE_BPT = BYTES_PER_TEXEL['RGBAHalf']
-PLANNED_BPT = {'color': POLICY['color']['bytes_per_texel'], 'normal': POLICY['normal']['bytes_per_texel'],
-               'data': POLICY['data']['bytes_per_texel']}
+PLANNED_BPT = {role: policy['bytes_per_texel'] for role, policy in POLICY.items()}
 
 
 def baseline_bytes(item):

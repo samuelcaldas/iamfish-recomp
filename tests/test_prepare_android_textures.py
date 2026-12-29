@@ -75,13 +75,34 @@ class MetaPatch(unittest.TestCase):
     def test_alpha_does_not_change_the_astc_value(self):
         self.assertEqual(policy.format_for('color', True), policy.format_for('color', False))
         self.assertEqual(policy.format_for('color', True), 50)
-        self.assertEqual(policy.format_for('normal', False), 48)
+        self.assertEqual(policy.format_for('normal', False), 49)
 
     def test_hdr_cubes_are_planned_as_rgba_half(self):
         self.assertEqual(policy.format_for('hdr_cube', False), 17)
 
     def test_cubes_are_not_capped_below_their_size(self):
         self.assertGreaterEqual(policy.POLICY['hdr_cube']['max_size'], 768)
+
+
+class FixedRoles(unittest.TestCase):
+    @staticmethod
+    def meta(**values):
+        settings = {'enableMipMap': 1, 'isReadable': 0, 'textureType': 0, 'textureCompression': 2, 'textureFormat': 12}
+        return ''.join(f'  {name}: {value}\n' for name, value in {**settings, **values}.items())
+
+    def test_scenery_is_decided_by_its_material(self):
+        self.assertIsNone(inventory.fixed_role(self.meta()))
+
+    def test_font_atlas_and_data_read_by_scripts_stay_exact(self):
+        self.assertEqual(inventory.fixed_role(self.meta(textureCompression=0)), 'exact')
+        self.assertEqual(inventory.fixed_role(self.meta(isReadable=1, textureFormat=62)), 'exact')
+        self.assertIsNone(inventory.fixed_role(self.meta(isReadable=1)))
+
+    def test_interface_keeps_its_size(self):
+        self.assertEqual(inventory.fixed_role(self.meta(textureType=8)), 'interface')
+        self.assertEqual(inventory.fixed_role(self.meta(enableMipMap=0)), 'interface')
+        self.assertIsNone(inventory.fixed_role(self.meta(enableMipMap=0, textureType=1)))
+        self.assertEqual(policy.POLICY['interface']['max_size'], 2048)
 
 
 class Budget(unittest.TestCase):

@@ -11,6 +11,9 @@ from pathlib import Path
 MATERIAL_SLOT = re.compile(r'- ([A-Za-z_]\w*):\n\s+m_Texture:\s*\{[^}]*guid:\s*([0-9a-fA-F]{32})')
 TEXTURE_TYPE = re.compile(r'(?m)^  textureType: (\d+)$')
 NORMAL_MAP_TYPE = '1'
+SPRITE_TYPE = '8'
+# Original formats without compression: Alpha8, RGB24, RGBA32, RG16, R8.
+RAW_FORMATS = {'1', '3', '4', '62', '63'}
 SHAPE = re.compile(r'(?m)^  textureShape: (\d+)$')
 MIPMAPS = re.compile(r'(?m)^    enableMipMap: (\d)$')
 META_GUID = re.compile(r'(?m)^guid:\s*([0-9a-fA-F]{32})\s*$')
@@ -87,6 +90,23 @@ def slot_roles(assets):
     return {guid: _role_from_slot_names(names) for guid, names in slots.items()}
 
 
+def setting(text, name):
+    """First value of an importer setting, as text, or '' when it is absent."""
+    match = re.search(rf'(?m)^\s+{name}: (-?\d+)$', text)
+    return match[1] if match else ''
+
+
+def fixed_role(text):
+    """'exact' or 'interface' when the importer settings alone decide the role, else None."""
+    raw_and_read = setting(text, 'isReadable') == '1' and setting(text, 'textureFormat') in RAW_FORMATS
+    if setting(text, 'textureCompression') == '0' or raw_and_read:
+        return 'exact'
+    is_normal = setting(text, 'textureType') == NORMAL_MAP_TYPE
+    if setting(text, 'textureType') == SPRITE_TYPE or (setting(text, 'enableMipMap') == '0' and not is_normal):
+        return 'interface'
+    return None
+
+
 def role_of(texture_type, slot_role):
     """Normal when the importer says normal map or a slot says so; data from slots; otherwise color."""
     if texture_type == NORMAL_MAP_TYPE or slot_role == 'normal':
@@ -109,7 +129,7 @@ def importer_textures(assets, roles):
         shape = SHAPE.search(text)
         cube = shape is not None and shape[1] == '2'
         texture_type = TEXTURE_TYPE.search(text)
-        role = 'hdr_cube' if cube and image.suffix == '.exr' else role_of(
+        role = 'hdr_cube' if cube and image.suffix == '.exr' else fixed_role(text) or role_of(
             texture_type[1] if texture_type else None, roles.get(guid[1].lower()))
         mip = MIPMAPS.search(text)
         items.append({'asset': image.relative_to(assets).as_posix(), 'meta': meta.relative_to(assets).as_posix(),

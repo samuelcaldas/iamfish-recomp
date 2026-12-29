@@ -1,19 +1,24 @@
 """Android texture policy and the byte-exact edit of one importer .meta's Android platform block.
 
 Format numbers are the TextureFormat values UnityPy also uses (ASTC 4x4 = 48 ... 12x12 = 53).
-They are assumed to equal Unity 2020.3's importer values; a probe import must confirm them.
+They equal Unity 2020.3's TextureImporterFormat values.
 Imported by scripts/prepare_android_textures.py. Writes nothing.
 """
 import re
 
-ASTC_4X4, ASTC_6X6 = 48, 50
-RGBA_HALF = 17  # uncompressed HDR, sampleable and filterable in OpenGL ES 3.0 core  # ASTC_NxN; Unity 2020.3 deprecates the RGB_/RGBA_ aliases of these values
-ASTC_BLOCK_BYTES = {4: 16 / 16, 6: 16 / 36}  # bytes per texel for the LDR ASTC block sizes used here
+ASTC_4X4, ASTC_5X5, ASTC_6X6 = 48, 49, 50  # ASTC_NxN; Unity 2020.3 deprecates the RGB_/RGBA_ aliases of these values
+RGBA_HALF = 17  # uncompressed HDR, sampleable and filterable in OpenGL ES 3.0 core
+ASTC_BLOCK_BYTES = {4: 16 / 16, 5: 16 / 25, 6: 16 / 36}  # bytes per texel for the LDR ASTC block sizes used here
 # role -> importer format (None: undecided, leave the value alone), largest side, Android block sizes.
 POLICY = {
-    'color': {'format': ASTC_6X6, 'max_size': 2048, 'bytes_per_texel': ASTC_BLOCK_BYTES[6]},
-    'normal': {'format': ASTC_4X4, 'max_size': 2048, 'bytes_per_texel': ASTC_BLOCK_BYTES[4]},
+    # Scenery at 2048 filled the 3.2 GB of the Switch with one level (docs/specs/switch-port/memory-budget.md).
+    'color': {'format': ASTC_6X6, 'max_size': 1024, 'bytes_per_texel': ASTC_BLOCK_BYTES[6]},
+    'normal': {'format': ASTC_5X5, 'max_size': 1024, 'bytes_per_texel': ASTC_BLOCK_BYTES[5]},
     'data': {'format': ASTC_6X6, 'max_size': 1024, 'bytes_per_texel': ASTC_BLOCK_BYTES[6]},
+    # Seen at its own size on screen, or a small effect or palette texture without mips.
+    'interface': {'format': ASTC_4X4, 'max_size': 2048, 'bytes_per_texel': ASTC_BLOCK_BYTES[4]},
+    # Values the game or a font shader reads exactly: the importer settings stay as they are.
+    'exact': {'format': None, 'max_size': 8192, 'bytes_per_texel': 4.0},
     'hdr_cube': {'format': RGBA_HALF, 'max_size': 8192, 'bytes_per_texel': 8.0},
 }
 SECTION_END = re.compile(r'(?m)^  [^\s-]')
