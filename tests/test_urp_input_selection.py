@@ -47,6 +47,20 @@ class PlayerInputSelectionPatchTests(unittest.TestCase):
             self.assertIn("!EventSystem.current.currentSelectedGameObject.activeInHierarchy", patched)
             self.assertFalse(patch_player_input_selection(path))
 
+    def test_dialog_takes_the_selection_from_the_panel_behind_it(self):
+        older_patch = (
+            "\t\tpublic void SetDefaultSelectableGameobjectForScene(GameObject selectable)\n"
+            "\t\t\t\t !EventSystem.current.currentSelectedGameObject.activeInHierarchy))\n"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "PlayerInputService.cs"
+            path.write_text(older_patch, encoding="utf-8")
+            self.assertTrue(patch_player_input_selection(path))
+            patched = path.read_text(encoding="utf-8")
+            self.assertEqual(patched.count("private static bool IsBehindPanelOf"), 1)
+            self.assertIn("activeInHierarchy ||\n\t\t\t\t IsBehindPanelOf(selectable)))", patched)
+            self.assertFalse(patch_player_input_selection(path))
+
     def test_cutscene_pause_selects_skip_button_on_show_and_after_transition(self):
         source = (
             "using IAmFish.Core.Bootstrap;\n"

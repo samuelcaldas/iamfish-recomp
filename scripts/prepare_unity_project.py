@@ -793,6 +793,16 @@ def patch_graphics_settings_options(path: Path) -> bool:
     return write_text_if_changed(path, text)
 
 
+PANEL_SELECTION_CHECK = (
+    "\t\t/// <summary>A panel left visible behind a dialog must not keep the selection, or Enter presses its button again.</summary>\n"
+    "\t\tprivate static bool IsBehindPanelOf(GameObject selectable)\n"
+    "\t\t{\n"
+    "\t\t\taPanel panel = selectable != null ? selectable.GetComponentInParent<aPanel>() : null;\n"
+    "\t\t\treturn panel != null && !EventSystem.current.currentSelectedGameObject.transform.IsChildOf(panel.transform);\n"
+    "\t\t}\n\n"
+)
+
+
 def patch_player_input_selection(path: Path) -> bool:
     """Keep keyboard navigation usable when Rewired classifies keyboard as MouseKeyboard."""
     return fix_text_replacements(
@@ -823,10 +833,20 @@ def patch_player_input_selection(path: Path) -> bool:
                 "\t\t\tif (EventSystem.current != null &&\n"
                 "\t\t\t\t(CurrentControllerType != ControllerGeneralization.MouseKeyboard ||\n"
                 "\t\t\t\t EventSystem.current.currentSelectedGameObject == null ||\n"
-                "\t\t\t\t !EventSystem.current.currentSelectedGameObject.activeInHierarchy))\n"
+                "\t\t\t\t !EventSystem.current.currentSelectedGameObject.activeInHierarchy ||\n"
+                "\t\t\t\t IsBehindPanelOf(selectable)))\n"
                 "\t\t\t{\n"
                 "\t\t\t\tEventSystem.current.SetSelectedGameObject(selectable);\n"
                 "\t\t\t}\n",
+            ),
+            (  # projects prepared before the panel check
+                "\t\t\t\t !EventSystem.current.currentSelectedGameObject.activeInHierarchy))\n",
+                "\t\t\t\t !EventSystem.current.currentSelectedGameObject.activeInHierarchy ||\n"
+                "\t\t\t\t IsBehindPanelOf(selectable)))\n",
+            ),
+            (
+                "\t\tpublic void SetDefaultSelectableGameobjectForScene(GameObject selectable)\n",
+                PANEL_SELECTION_CHECK + "\t\tpublic void SetDefaultSelectableGameobjectForScene(GameObject selectable)\n",
             ),
         ],
     )
