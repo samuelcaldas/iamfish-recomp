@@ -268,9 +268,13 @@ def bowl_water_shader():
     shader = opaque_shader(
         'BowlWater', ['_WaterHeight', '_WaterNormals'], {'_WaterHeight': 'white', '_WaterNormals': 'white'},
         {'_Color': '(1,0.9685534,0.9685534,0)', '_FluidExtents': ZERO, '_FluidBoundsOffset': ZERO},
-        {'_Smoothness': 1, '_VehicleTop': 0}, read('bowl_water'), functions=wave,
+        {'_Smoothness': 1, '_VehicleTop': 0, '_SurfaceStencilRef': 0, '_SurfaceStencilComp': 8, '_SurfaceStencilPass': 0,
+         '_SurfaceZFail': 0}, read('bowl_water'), functions=wave,
         vertex=read('bowl_water_vertex'), defines=PREMULTIPLY, compose='lit.a = surface.alpha;')
-    shader = shader.replace('Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite]', 'Blend One OneMinusSrcAlpha ZWrite Off', 1)
+    stencil = ('\n            Stencil { Ref [_SurfaceStencilRef] Comp [_SurfaceStencilComp] Pass [_SurfaceStencilPass]'
+               ' ZFail [_SurfaceZFail] }')
+    shader = shader.replace('Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite]',
+                            'Blend One OneMinusSrcAlpha ZWrite Off' + stencil, 1)
     return without_shadow(shader)
 
 

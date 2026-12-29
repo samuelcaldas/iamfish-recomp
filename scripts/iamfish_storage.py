@@ -315,6 +315,12 @@ def local_prefix(project, overlay, logs, license_file=None, output=None, origina
         cmd += ["--ro-bind", str(license_file), "/tmp/unity_home/.local/share/unity3d/Unity/Unity_lic.ulf"]
     if output:
         cmd += ["--bind", str(output), "/work/build_out"]
+    if temp == "android":
+        # Gradle signs with ~/.android/debug.keystore and Java reads the home folder from /etc/passwd.
+        # A kept folder gives every build the same key, so an update installs over the last build.
+        signing = check(ROOT / "android-home")
+        signing.mkdir(parents=True, exist_ok=True)
+        cmd += ["--bind", str(signing), str(Path.home() / ".android"), "--bind", str(signing), "/tmp/unity_home/.android"]
     if original and original.is_dir():
         cmd += ["--ro-bind", str(original), "/work/original"]
     for name in ("Assets", "Packages", "ProjectSettings", "UserSettings"):

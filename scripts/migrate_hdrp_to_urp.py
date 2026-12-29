@@ -413,6 +413,21 @@ def _ensure_keyword(lines: list[str], keyword: str, enabled: bool) -> None:
             return
 
 
+def _order_vehicle_water(lines: list[str]) -> None:
+    """Draw the walls before the surface: back (stencil 128), front (64), then what tests for them.
+
+    The surface is a quad larger than the bowl, and only the stencil of the walls cuts it to shape.
+    """
+    comparison = _property_scalar(lines, "m_Floats", "_SurfaceStencilComp") or "8"
+    value = (_property_scalar(lines, "m_Floats", "_SurfaceStencilRef")
+             or _property_scalar(lines, "m_Floats", "_CustomStencilWriteValue"))
+    queue = 2991
+    if float(comparison) == 8:
+        queue = 2989 if float(value or 0) == 128 else 2990
+    index = next(i for i, line in enumerate(lines) if line.startswith("  m_CustomRenderQueue:"))
+    lines[index] = f"  m_CustomRenderQueue: {queue}"
+
+
 def _disable_pass(lines: list[str], light_mode: str, disabled: bool) -> None:
     """Skip a shader pass on one material. Unity stores the light mode in capitals."""
     index = next((i for i, line in enumerate(lines) if line.startswith("  disabledShaderPasses:")), None)
@@ -692,6 +707,8 @@ def migrate_material(path, assets, reference, changes):
                 for name in ("_ENABLELYR01", "_ENABLLYR02", "_ENABLELYR03")]
         _ensure_keyword(lines, "_UPPER_LAYERS_ON", any(used))
         _disable_pass(lines, "UNIVERSALFORWARDONLY", not any(used[1:]))
+    if target_shader_guid in (SHADERS["BowlWater"], SHADERS["StencilOnly"]):
+        _order_vehicle_water(lines)
     _ensure_keyword(lines, "_SURFACE_TYPE_TRANSPARENT", surface in ("1", "1.0"))
     _ensure_keyword(lines, "_ALPHATEST_ON", alpha_clip in ("1", "1.0"))
     _ensure_keyword(lines, "_NORMALMAP", bool(bump_map and _block_has_texture(lines, bump_map)))

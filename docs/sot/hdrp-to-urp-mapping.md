@@ -40,7 +40,7 @@ This document describes automated conversion and remaining visual work; it is **
 | `DjLaser` (2), `DjLaser_glare`, `vfx_ocean_sparkle`, `StinkLines`, `AtmosphereHDRP` (1 each) | `IAmFish/Laser`, `LaserGlow`, `Sparkle`, `Stink`, `Atmosphere` | Same module, on the unlit template |
 | Transparent `HDRP/Lit`, `WaterDepthTestLit` and `ZeroGeeWater` | `IAmFish/ClearLit` | Reflections are added in full over the authored opacity. The cut at the level water surface is not ported. |
 | Water inside vehicles (`Arbitrary Water Graph`) | `IAmFish/BowlWater` | Follows the simulated height, normals and tint. The simulation upload runs on the CPU ([`scripts/urp_vehicle_water.py`](../../scripts/urp_vehicle_water.py)), so no compute shader is needed. |
-| `arbitrary_water_graph_unlit-stencilonly` | `IAmFish/StencilOnly` | Draws no color, as in the original. |
+| `arbitrary_water_graph_unlit-stencilonly` | `IAmFish/StencilOnly` | Draws no color. Marks the stencil that cuts the water surface to the shape of the vehicle. |
 | `Simple-Lit-TransparentFX` (8) | `IAmFish/Plastic` | Specular is kept at full strength over the authored opacity. |
 | `ParticleUnlitSoft` (9), `HDRP/Unlit` (5), `fx_twinkle_lights` (4) | `IAmFish/ParticleUnlit`, `Unlit`, `Twinkle` | Built from `Unlit.shader.in`. Colour cancels the camera's post exposure; emission follows it by its exposure weight. |
 | `HDRP/TerrainLit` (3 materials, 19 terrains) | `Universal Render Pipeline/Terrain/Lit` | Rebound. They had been given plain `URP/Lit`, which ignores terrain layers. |

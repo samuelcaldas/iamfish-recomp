@@ -14,6 +14,15 @@ Shader "IAmFish/FAMILY"
         Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" }
         Cull [_Cull]
         HLSLINCLUDE
+        // 16-bit math makes the highlight of very smooth glass and bubbles cover whole panes on GLES.
+        #if defined(SHADER_API_GLES3)
+        #define half float
+        #define half2 float2
+        #define half3 float3
+        #define half4 float4
+        #define half3x3 float3x3
+        #define half4x4 float4x4
+        #endif
         #pragma target 3.5
         // DEFINES
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"

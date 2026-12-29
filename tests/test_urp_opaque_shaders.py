@@ -168,9 +168,15 @@ class RelatedFamiliesTest(unittest.TestCase):
             self.assertIn(f'SAMPLE_TEXTURE2D(_lyr03{name}', top)
         self.assertIn('ZTest Equal', top)
 
+    def test_gles3_lighting_uses_full_precision_before_any_include(self):
+        source = shader_source('ClearLit')
+        self.assertLess(source.index('#define half3 float3'), source.index('#include'))
+
     def test_bowl_water_follows_the_simulated_surface(self):
         source = shader_source('BowlWater')
         self.assertIn('Blend One OneMinusSrcAlpha ZWrite Off', source)
+        self.assertIn('Stencil { Ref [_SurfaceStencilRef] Comp [_SurfaceStencilComp]', source)
+        self.assertIn('Comp Always Pass Replace', shader_source('StencilOnly'))
         self.assertIn('clip(middle + (height * 2 - 1) * _FluidExtents.y - i.world.y)', source)
         self.assertIn('a.position.y = (height + a.position.y) * 2 * _FluidExtents.y', source)
 

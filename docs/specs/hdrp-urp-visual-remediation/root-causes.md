@@ -155,6 +155,7 @@ Not ported, one material each: `pbr_trickling_water` (wet and liquid layers), `P
 | Clear glass has opacity 0 and shows only through reflections added on top. `URP/Lit` hides them or turns milky | HDRP/Lit and `WaterDepthTestLit` transparents | Fixed in code: family `ClearLit` |
 | `WaterSurfaceCompute.compute` was extracted as empty functions, so the height and normal textures of the water inside vehicles stayed at zero | Every vehicle with water | Fixed in code: `scripts/urp_vehicle_water.py` fills both on the CPU from the C# simulation |
 | The bowl-water shader redrew the scene behind it and ignored the height, normals, extents and tint the script sends | Every vehicle with water | Fixed in code: `BowlWater` follows the original program |
+| The water surface is a quad larger than the bowl. The original cuts it with a stencil written by the water walls, and `StencilOnly` and `BowlWater` ignored it | Every bowl seen from outside: a flat square crossed the glass (Puffer_1) | Fixed in code: stencil states of the original shader, and queues 2989 (back wall), 2990 (front wall), 2991 (surface) |
 
 The layer `Human` (544 eye gloss renderers) is also skipped by the cameras, but the original had no pass for it, so it stays hidden.
 

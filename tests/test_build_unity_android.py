@@ -268,6 +268,15 @@ class StorageTargetTests(unittest.TestCase):
         self.assertIn(str(settings), binds)
         self.assertNotIn(str(project / "ProjectSettings"), binds)
 
+    def test_builds_share_one_signing_key_folder(self) -> None:
+        managed, logs = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        with mock.patch.object(storage, "ROOT", managed), \
+                mock.patch.object(storage, "check", side_effect=lambda path, *a, **k: Path(path)):
+            android_cmd = storage.local_prefix(managed, managed, logs, temp="android")
+            linux_cmd = storage.local_prefix(managed, managed, logs)
+        self.assertIn(str(Path.home() / ".android"), android_cmd)
+        self.assertNotIn(str(Path.home() / ".android"), linux_cmd)
+
 
 class EditorContractTests(unittest.TestCase):
     """The Python side and the editor class must agree on names, paths and the log tag."""
