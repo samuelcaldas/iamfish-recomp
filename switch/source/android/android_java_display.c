@@ -24,12 +24,6 @@ JAVA_METHOD(get_modes)
     return java_object(android_jni_new_object_list("[Landroid/view/Display$Mode;", 0));
 }
 
-JAVA_METHOD(get_ranges)
-{
-    JAVA_UNUSED();
-    return java_object(android_jni_new_object_list("java/util/List", 0));
-}
-
 JAVA_METHOD(get_external_cache)
 {
     JAVA_UNUSED();
@@ -49,7 +43,6 @@ static const android_served_method METHODS[] = {
     {"getStreamVolume", "(I)I", 0, get_volume},
     {"setThreadPriority", "(II)V", 1, do_nothing},
     {"isSustainedPerformanceModeSupported", "()Z", 0, answer_no},
-    {"getMotionRanges", "()Ljava/util/List;", 0, get_ranges},
     {"getExternalCacheDir", "()Ljava/io/File;", 0, get_external_cache},
     {"getLaunchURL", "()Ljava/lang/String;", 0, answer_null},
     {"hideSoftInput", "()V", 0, do_nothing},

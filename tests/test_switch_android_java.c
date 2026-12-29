@@ -128,6 +128,26 @@ static void test_input(void)
     CHECK(key_events == 1 && motion_events == 1);
 }
 
+/* Unity reads the axes from this list, keeps those of a joystick, and leaves every other stick at zero. */
+static void test_controller_lists_its_axes(void)
+{
+    static const jint EXPECTED[] = {0, 1, 11, 14, 15, 16, 17, 18};
+    JNIEnv *env = android_jni_env();
+    jobject device = android_jni_new_object("android/view/InputDevice", "pad");
+    jobject list = android_jni_CallObjectMethod(env, device, method("getMotionRanges", "()Ljava/util/List;"));
+    jobject each = android_jni_CallObjectMethod(env, list, method("iterator", "()Ljava/util/Iterator;"));
+    size_t count = 0;
+    while (android_jni_CallBooleanMethod(env, each, method("hasNext", "()Z"))) {
+        jobject range = android_jni_CallObjectMethod(env, each, method("next", "()Ljava/lang/Object;"));
+        CHECK(strcmp(android_jni_object_class(range), "android/view/InputDevice$MotionRange") == 0);
+        CHECK(android_jni_CallIntMethod(env, range, method("getAxis", "()I")) == EXPECTED[count]);
+        CHECK((android_jni_CallIntMethod(env, range, method("getSource", "()I")) & 0x10) != 0);
+        count++;
+    }
+    CHECK(count == 8);
+    CHECK(android_jni_CallObjectMethod(env, device, method("getMotionRange", "(I)Landroid/view/InputDevice$MotionRange;"), 12) == NULL);
+}
+
 static void test_package_text(void)
 {
     android_package package = {0};
@@ -323,6 +343,7 @@ int main(void)
     test_exceptions_and_long();
     test_preferences();
     test_input();
+    test_controller_lists_its_axes();
     test_package_text();
     test_player_arguments();
     test_system_files();

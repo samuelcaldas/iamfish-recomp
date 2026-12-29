@@ -58,6 +58,9 @@ static float axis_value(const IamFishAndroidPad *pad, jint axis)
     }
 }
 
+/* What Unity needs to know of each axis. It ignores every axis that the controller does not list. */
+static const jint AXES[] = {AXIS_X, AXIS_Y, AXIS_Z, AXIS_RZ, AXIS_HAT_X, AXIS_HAT_Y, AXIS_LTRIGGER, AXIS_RTRIGGER};
+
 static void send_event(const char *class_name, const android_input_event *data, android_input_sink sink)
 {
     jobject event = android_jni_new_object(class_name, NULL);
@@ -69,7 +72,6 @@ static void send_event(const char *class_name, const android_input_event *data, 
 
 static int axes_differ(const IamFishAndroidPad *left, const IamFishAndroidPad *right)
 {
-    static const jint AXES[] = {AXIS_X, AXIS_Y, AXIS_Z, AXIS_RZ, AXIS_LTRIGGER, AXIS_RTRIGGER, AXIS_HAT_X, AXIS_HAT_Y};
     size_t index = 0;
     for (index = 0; index < ANDROID_COUNT(AXES); index++) {
         if (axis_value(left, AXES[index]) != axis_value(right, AXES[index])) {
@@ -129,6 +131,52 @@ JAVA_METHOD(get_false) { JAVA_UNUSED(); return java_bool(0); }
 JAVA_METHOD(get_null) { JAVA_UNUSED(); return java_object(NULL); }
 JAVA_METHOD(do_nothing) { JAVA_UNUSED(); return java_nothing(); }
 
+static jobject motion_range(jint axis)
+{
+    jobject range = android_jni_new_object("android/view/InputDevice$MotionRange", NULL);
+    android_jni_set_data(range, &axis, sizeof axis);
+    return range;
+}
+
+static jint range_axis(jobject range)
+{
+    size_t size = 0;
+    const jint *axis = android_jni_object_data(range, &size);
+    return axis != NULL && size == sizeof *axis ? *axis : AXIS_X;
+}
+
+static int is_trigger(jint axis) { return axis == AXIS_LTRIGGER || axis == AXIS_RTRIGGER; }
+
+JAVA_METHOD(get_motion_ranges)
+{
+    jobject list = android_jni_new_object_list("java/util/List", ANDROID_COUNT(AXES));
+    size_t index = 0;
+    JAVA_UNUSED();
+    for (index = 0; index < ANDROID_COUNT(AXES); index++) {
+        jobject range = motion_range(AXES[index]);
+        android_jni_list_set(list, index, range);
+        android_jni_release(range);
+    }
+    return java_object(list);
+}
+
+JAVA_METHOD(get_motion_range)
+{
+    size_t index = 0;
+    (void)self;
+    for (index = 0; index < ANDROID_COUNT(AXES); index++) {
+        if (AXES[index] == args[0].i) {
+            return java_object(motion_range(AXES[index]));
+        }
+    }
+    return java_object(NULL);
+}
+
+JAVA_METHOD(get_range_axis) { (void)args; return java_int(range_axis(self)); }
+JAVA_METHOD(get_range_min) { (void)args; return java_float(is_trigger(range_axis(self)) ? 0.0f : -1.0f); }
+JAVA_METHOD(get_range_max) { JAVA_UNUSED(); return java_float(1.0f); }
+JAVA_METHOD(get_range_size) { (void)args; return java_float(is_trigger(range_axis(self)) ? 1.0f : 2.0f); }
+
 JAVA_METHOD(obtain_copy)
 {
     jobject copy = android_jni_new_object("android/view/MotionEvent", NULL);
@@ -152,7 +200,15 @@ static const android_served_method METHODS[] = {
     {"getSources", "()I", 0, get_sources},
     {"getSource", "()I", 0, get_source},
     {"isVirtual", "()Z", 0, get_false},
-    {"getMotionRange", "(I)Landroid/view/InputDevice$MotionRange;", 0, get_null},
+    {"getMotionRange", "(I)Landroid/view/InputDevice$MotionRange;", 0, get_motion_range},
+    {"getMotionRange", "(II)Landroid/view/InputDevice$MotionRange;", 0, get_motion_range},
+    {"getMotionRanges", "()Ljava/util/List;", 0, get_motion_ranges},
+    {"getAxis", "()I", 0, get_range_axis},
+    {"getMin", "()F", 0, get_range_min},
+    {"getMax", "()F", 0, get_range_max},
+    {"getRange", "()F", 0, get_range_size},
+    {"getFlat", "()F", 0, get_zero_float},
+    {"getFuzz", "()F", 0, get_zero_float},
     {"getKeyCharacterMap", "()Landroid/view/KeyCharacterMap;", 0, get_null},
     {"registerInputDeviceListener",
      "(Landroid/hardware/input/InputManager$InputDeviceListener;Landroid/os/Handler;)V", 0, do_nothing},
