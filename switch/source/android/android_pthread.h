@@ -60,6 +60,7 @@ int android_pthread_create(android_thread **out, const bionic_pthread_attr *attr
 int android_pthread_join(android_thread *record, void **result);
 int android_pthread_detach(android_thread *record);
 void android_pthread_exit(void *value);
+int android_pthread_setname(android_thread *record, const char *name); /* also picks the cores of the thread */
 int android_pthread_equal(android_thread *left, android_thread *right);
 int android_pthread_attr_init(bionic_pthread_attr *attr);
 int android_pthread_attr_destroy(bionic_pthread_attr *attr);

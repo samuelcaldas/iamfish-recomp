@@ -6,6 +6,8 @@
 #include "android_java.h"
 
 #define DEVICE_ID 1
+#define TOUCH_DEVICE_ID 2
+#define TOUCH_DEVICE_NAME "Touch screen"
 /* Rewired picks the button map by this name. An Xbox 360 pad sends its Back button as the BACK key, which the game's
  * keyboard map also reads as pause and B. The map of this pad is the same, but takes Back from BUTTON_SELECT. */
 #define DEVICE_NAME "Razer Serval"
@@ -13,6 +15,10 @@
 #define DEVICE_PRODUCT 0x0900
 #define SOURCE_GAMEPAD 0x00000401
 #define SOURCE_JOYSTICK 0x01000010
+#define SOURCE_TOUCH_SCREEN 0x00001002
+#define TOOL_TYPE_FINGER 1
+#define ACTION_MASK 0xff
+#define ACTION_INDEX_SHIFT 8
 #define ACTION_DOWN 0
 #define ACTION_UP 1
 #define ACTION_MOVE 2
@@ -72,6 +78,11 @@ static void send_event(const char *class_name, const android_input_event *data, 
     android_jni_release(event);
 }
 
+void android_input_send_motion(const android_input_event *data, android_input_sink sink)
+{
+    send_event("android/view/MotionEvent", data, sink);
+}
+
 static int axes_differ(const IamFishAndroidPad *left, const IamFishAndroidPad *right)
 {
     size_t index = 0;
@@ -87,7 +98,7 @@ void android_input_send_changes(const IamFishAndroidPad *previous, const IamFish
                                 android_input_sink sink)
 {
     uint32_t changed = previous->pressed_keycodes_mask ^ current->pressed_keycodes_mask;
-    android_input_event event = {ACTION_MOVE, 0, time_ms, *current};
+    android_input_event event = {.action = ACTION_MOVE, .time_ms = time_ms, .pad = *current};
     int slot = 0;
     if (axes_differ(previous, current)) {
         send_event("android/view/MotionEvent", &event, sink);
@@ -110,23 +121,83 @@ JAVA_METHOD(get_device_ids)
     return java_object(array);
 }
 
-static jobject controller(void) { return android_jni_new_object("android/view/InputDevice", DEVICE_NAME); }
+/* The touch screen is not in the list of devices, where Rewired looks for controllers. */
+static jobject device(int is_touch)
+{
+    return android_jni_new_object("android/view/InputDevice", is_touch ? TOUCH_DEVICE_NAME : DEVICE_NAME);
+}
 
-JAVA_METHOD(get_device) { JAVA_UNUSED(); return java_object(controller()); }
-JAVA_METHOD(get_device_id) { JAVA_UNUSED(); return java_int(DEVICE_ID); }
+static int is_touch_device(jobject self)
+{
+    const char *name = android_jni_object_text(self);
+    return name != NULL && strcmp(name, TOUCH_DEVICE_NAME) == 0;
+}
+
+static int is_touch(jobject self) { return event_of(self)->is_touch || is_touch_device(self); }
+
+/* The finger that a method asks for by index. */
+static const IamFishTouchPoint *finger(jobject self, jint index)
+{
+    static const IamFishTouchPoint none;
+    const IamFishTouchState *touch = &event_of(self)->touch;
+    return index >= 0 && index < touch->count ? &touch->points[index] : &none;
+}
+
+JAVA_METHOD(get_device) { (void)self; return java_object(device(args[0].i == TOUCH_DEVICE_ID)); }
+JAVA_METHOD(get_event_device) { (void)args; return java_object(device(is_touch(self))); }
+JAVA_METHOD(get_device_id) { (void)args; return java_int(is_touch(self) ? TOUCH_DEVICE_ID : DEVICE_ID); }
 JAVA_METHOD(get_name) { (void)args; return java_object(java_string(android_jni_object_text(self))); }
 JAVA_METHOD(get_descriptor) { JAVA_UNUSED(); return java_object(java_string("iamfish-pad-1")); }
 JAVA_METHOD(get_vendor) { JAVA_UNUSED(); return java_int(DEVICE_VENDOR); }
 JAVA_METHOD(get_product) { JAVA_UNUSED(); return java_int(DEVICE_PRODUCT); }
-JAVA_METHOD(get_sources) { JAVA_UNUSED(); return java_int(SOURCE_GAMEPAD | SOURCE_JOYSTICK); }
-JAVA_METHOD(get_source) { (void)args; return java_int(is_key(self) ? SOURCE_GAMEPAD : SOURCE_JOYSTICK); }
+
+JAVA_METHOD(get_sources)
+{
+    (void)args;
+    return java_int(is_touch_device(self) ? SOURCE_TOUCH_SCREEN : SOURCE_GAMEPAD | SOURCE_JOYSTICK);
+}
+
+JAVA_METHOD(get_source)
+{
+    (void)args;
+    if (event_of(self)->is_touch) {
+        return java_int(SOURCE_TOUCH_SCREEN);
+    }
+    return java_int(is_key(self) ? SOURCE_GAMEPAD : SOURCE_JOYSTICK);
+}
+
 JAVA_METHOD(get_action) { (void)args; return java_int(event_of(self)->action); }
+JAVA_METHOD(get_action_masked) { (void)args; return java_int(event_of(self)->action & ACTION_MASK); }
+JAVA_METHOD(get_action_index) { (void)args; return java_int(event_of(self)->action >> ACTION_INDEX_SHIFT); }
 JAVA_METHOD(get_keycode) { (void)args; return java_int(event_of(self)->keycode); }
 JAVA_METHOD(get_event_time) { (void)args; return java_long(event_of(self)->time_ms); }
-JAVA_METHOD(get_axis) { return java_float(axis_value(&event_of(self)->pad, args[0].i)); }
-JAVA_METHOD(get_x) { (void)args; return java_float(event_of(self)->pad.axis_x); }
-JAVA_METHOD(get_y) { (void)args; return java_float(event_of(self)->pad.axis_y); }
-JAVA_METHOD(get_one) { JAVA_UNUSED(); return java_int(1); }
+JAVA_METHOD(get_x)
+{
+    return java_float(is_touch(self) ? finger(self, args[0].i)->x : event_of(self)->pad.axis_x);
+}
+
+JAVA_METHOD(get_y)
+{
+    return java_float(is_touch(self) ? finger(self, args[0].i)->y : event_of(self)->pad.axis_y);
+}
+
+static float event_axis(jobject self, jint axis, jint index)
+{
+    if (!is_touch(self)) {
+        return axis_value(&event_of(self)->pad, axis);
+    }
+    if (axis == AXIS_X) {
+        return finger(self, index)->x;
+    }
+    return axis == AXIS_Y ? finger(self, index)->y : 0.0f;
+}
+
+JAVA_METHOD(get_axis) { return java_float(event_axis(self, args[0].i, 0)); }
+JAVA_METHOD(get_axis_of_finger) { return java_float(event_axis(self, args[0].i, args[1].i)); }
+JAVA_METHOD(get_pointer_count) { (void)args; return java_int(is_touch(self) ? event_of(self)->touch.count : 1); }
+JAVA_METHOD(get_pointer_id) { return java_int(finger(self, args[0].i)->id); }
+JAVA_METHOD(get_tool_type) { (void)args; return java_int(is_touch(self) ? TOOL_TYPE_FINGER : 0); }
+JAVA_METHOD(get_pressure) { (void)args; return java_float(is_touch(self) ? 1.0f : 0.0f); }
 JAVA_METHOD(get_zero) { JAVA_UNUSED(); return java_int(0); }
 JAVA_METHOD(get_zero_float) { JAVA_UNUSED(); return java_float(0.0f); }
 JAVA_METHOD(get_false) { JAVA_UNUSED(); return java_bool(0); }
@@ -192,7 +263,7 @@ static const android_served_method METHODS[] = {
     {"getInputDeviceIds", "()[I", 0, get_device_ids},
     {"getDevice", "(I)Landroid/view/InputDevice;", 1, get_device},
     {"getInputDevice", "(I)Landroid/view/InputDevice;", 0, get_device},
-    {"getDevice", "()Landroid/view/InputDevice;", 0, get_device},
+    {"getDevice", "()Landroid/view/InputDevice;", 0, get_event_device},
     {"getId", "()I", 0, get_device_id},
     {"getDeviceId", "()I", 0, get_device_id},
     {"getName", "()Ljava/lang/String;", 0, get_name},
@@ -215,8 +286,8 @@ static const android_served_method METHODS[] = {
     {"registerInputDeviceListener",
      "(Landroid/hardware/input/InputManager$InputDeviceListener;Landroid/os/Handler;)V", 0, do_nothing},
     {"getAction", "()I", 0, get_action},
-    {"getActionMasked", "()I", 0, get_action},
-    {"getActionIndex", "()I", 0, get_zero},
+    {"getActionMasked", "()I", 0, get_action_masked},
+    {"getActionIndex", "()I", 0, get_action_index},
     {"getKeyCode", "()I", 0, get_keycode},
     {"getMetaState", "()I", 0, get_zero},
     {"getRepeatCount", "()I", 0, get_zero},
@@ -226,14 +297,14 @@ static const android_served_method METHODS[] = {
     {"getCharacters", "()Ljava/lang/String;", 0, get_null},
     {"getEventTime", "()J", 0, get_event_time},
     {"getAxisValue", "(I)F", 0, get_axis},
-    {"getAxisValue", "(II)F", 0, get_axis},
+    {"getAxisValue", "(II)F", 0, get_axis_of_finger},
     {"getHistorySize", "()I", 0, get_zero},
-    {"getPointerCount", "()I", 0, get_one},
-    {"getPointerId", "(I)I", 0, get_zero},
-    {"getToolType", "(I)I", 0, get_zero},
+    {"getPointerCount", "()I", 0, get_pointer_count},
+    {"getPointerId", "(I)I", 0, get_pointer_id},
+    {"getToolType", "(I)I", 0, get_tool_type},
     {"getX", "(I)F", 0, get_x},
     {"getY", "(I)F", 0, get_y},
-    {"getPressure", "(I)F", 0, get_zero_float},
+    {"getPressure", "(I)F", 0, get_pressure},
     {"obtain", "(Landroid/view/MotionEvent;)Landroid/view/MotionEvent;", 1, obtain_copy},
     {"recycle", "()V", 0, do_nothing},
 };

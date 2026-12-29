@@ -69,6 +69,23 @@ typedef struct {
 int iamfish_pad_read(int32_t player, IamFishPadState *out);
 int iamfish_pad_rumble(int32_t player, float amp_low, float amp_high);
 
+/* The fingers on the touch screen, in pixels of the picture from its top left corner. */
+#define IAMFISH_TOUCH_MAX_POINTS 10
+typedef struct {
+    int32_t id;
+    float x;
+    float y;
+} IamFishTouchPoint;
+
+typedef struct {
+    int32_t count;
+    IamFishTouchPoint points[IAMFISH_TOUCH_MAX_POINTS];
+} IamFishTouchState;
+
+/* Return 0 on success, -1 when the hardware gives nothing. pull is gravity in g: x right, y top, z out of the screen. */
+int iamfish_touch_read(IamFishTouchState *out);
+int iamfish_motion_read(float pull[3]);
+
 /* Save ABI. Names are file names only; the module refuses separators and "..". Return bytes or -1. */
 int32_t iamfish_save_read(const char *name, void *buffer, size_t capacity);
 int32_t iamfish_save_write(const char *name, const void *data, size_t length);

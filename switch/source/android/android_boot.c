@@ -3,6 +3,7 @@
 
 #include "android_boot.h"
 #include "android_input.h"
+#include "android_touch.h"
 #include "android_jni.h"
 #include "android_log.h"
 #include "android_parts.h"
@@ -94,18 +95,34 @@ static void log_presses(const IamFishAndroidPad *previous, const IamFishAndroidP
     }
 }
 
+static jlong now_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (jlong)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static void send_touches(void)
+{
+    static IamFishTouchState previous;
+    IamFishTouchState current = {0};
+    if (iamfish_touch_read(&current) != 0) {
+        current.count = 0;
+    }
+    android_touch_send_changes(&previous, &current, now_ms(), inject_event);
+    previous = current;
+}
+
 static void send_pad(void)
 {
     static IamFishAndroidPad previous;
     IamFishAndroidPad current;
     IamFishPadState state = {0};
-    struct timespec now;
     if (iamfish_pad_read(0, &state) != 0) {
         state = (IamFishPadState){0};
     }
     game_pad_android_convert(&state, &current);
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    android_input_send_changes(&previous, &current, (jlong)now.tv_sec * 1000 + now.tv_nsec / 1000000, inject_event);
+    android_input_send_changes(&previous, &current, now_ms(), inject_event);
     log_presses(&previous, &current);
     previous = current;
 }
@@ -114,6 +131,7 @@ static void send_pad(void)
 int iamfish_android_render_frame(void)
 {
     send_pad();
+    send_touches();
     return (call_player("nativeRender", "()Z", NULL, 0) & 0xff) != 0;
 }
 

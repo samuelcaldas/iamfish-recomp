@@ -18,6 +18,7 @@
 #define BIONIC_SC_CLK_TCK 6
 #define BIONIC_SC_PAGESIZE 39
 #define BIONIC_SC_PAGE_SIZE 40
+#define PRCTL_SET_NAME 15
 #define BIONIC_SC_NPROCESSORS_CONF 96
 #define BIONIC_SC_NPROCESSORS_ONLN 97
 #define BIONIC_SC_PHYS_PAGES 98
@@ -120,9 +121,18 @@ int android_getrusage(int who, void *usage)
     return not_supported("getrusage");
 }
 
+/* Unity names its threads through this call. */
 int android_prctl(int option, ...)
 {
-    (void)option;
+    va_list args;
+    const char *name = NULL;
+    if (option != PRCTL_SET_NAME) {
+        return 0;
+    }
+    va_start(args, option);
+    name = va_arg(args, const char *);
+    va_end(args);
+    android_pthread_setname(android_pthread_self(), name);
     return 0;
 }
 

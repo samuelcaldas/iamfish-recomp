@@ -1,4 +1,4 @@
-/* Pure EGL state. Plain statics: the EGL wrapper calls these from the thread that owns the binding. */
+/* Pure EGL state. The EGL wrapper guards the tables, because Unity draws on a thread of its own. */
 #include "game_egl.h"
 #include <stddef.h>
 

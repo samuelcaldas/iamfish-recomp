@@ -15,6 +15,9 @@
 #include "iamfish_exports.h"
 #include <stdio.h>
 #include <string.h>
+#include <switch.h>
+
+static Mutex g_tables; /* guards the tables of game_egl.c */
 
 #define WRAP_MAX_ATTRIBS 64
 
@@ -70,7 +73,9 @@ EGLSurface iamfish_egl_create_pbuffer_surface(EGLDisplay dpy, EGLConfig config, 
     GameEglFakeSurface *fake;
     (void)dpy;
     (void)config;
+    mutexLock(&g_tables);
     fake = game_egl_fake_alloc(dimension_attribute(attrib_list, EGL_WIDTH, 1), dimension_attribute(attrib_list, EGL_HEIGHT, 1));
+    mutexUnlock(&g_tables);
     if (fake == NULL) {
         return EGL_NO_SURFACE;
     }
@@ -89,7 +94,9 @@ EGLSurface iamfish_egl_create_window_surface(EGLDisplay dpy, EGLConfig config, N
 
 EGLBoolean iamfish_egl_destroy_surface(EGLDisplay dpy, EGLSurface surface) {
     if (is_fake(surface)) {
+        mutexLock(&g_tables);
         game_egl_fake_release(surface);
+        mutexUnlock(&g_tables);
         return EGL_TRUE;
     }
     return eglDestroySurface(dpy, surface);
@@ -97,16 +104,36 @@ EGLBoolean iamfish_egl_destroy_surface(EGLDisplay dpy, EGLSurface surface) {
 
 void game_gl_log_once(void);
 
+static int held_by_another(EGLContext ctx, uintptr_t thread) {
+    int held;
+    mutexLock(&g_tables);
+    held = ctx != EGL_NO_CONTEXT && game_egl_binding_check(ctx, thread) != 0;
+    mutexUnlock(&g_tables);
+    return held;
+}
+
+/* The first changes of thread: the main thread must let go of the context before the drawing thread takes it. */
+static void remember_binding(uintptr_t thread, EGLContext ctx, EGLSurface draw, EGLSurface read) {
+    static int left = 12;
+    mutexLock(&g_tables);
+    game_egl_binding_set(thread, ctx == EGL_NO_CONTEXT ? NULL : ctx, draw, read);
+    mutexUnlock(&g_tables);
+    if (left > 0) {
+        left--;
+        iamfish_log("egl: thread 0x%lx on core %u has context %p", (unsigned long)thread, svcGetCurrentProcessorNumber(), ctx);
+    }
+}
+
 EGLBoolean iamfish_egl_make_current(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx) {
     uintptr_t thread = current_thread();
     EGLBoolean ok;
-    if (ctx != EGL_NO_CONTEXT && game_egl_binding_check(ctx, thread) != 0) {
+    if (held_by_another(ctx, thread)) {
         /* Mesa refuses this with EGL_BAD_ACCESS; the call records the error for eglGetError. */
         return eglMakeCurrent(dpy, real_surface(draw), real_surface(read), ctx);
     }
     ok = eglMakeCurrent(dpy, real_surface(draw), real_surface(read), ctx);
     if (ok == EGL_TRUE) {
-        game_egl_binding_set(thread, ctx == EGL_NO_CONTEXT ? NULL : ctx, draw, read);
+        remember_binding(thread, ctx, draw, read);
         if (ctx != EGL_NO_CONTEXT) {
             game_gl_log_once();
         }

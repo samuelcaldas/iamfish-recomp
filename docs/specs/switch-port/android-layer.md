@@ -111,7 +111,7 @@ Assumed, not verified on a device:
 - Nothing has run on a console. In the emulator (2026-12-29) the game reaches its main menu with the picture correct and no crash.
 
 ## Risks
-- Float and double returns: stubs return integer 0. `ASensor_getResolution` returns a float and is therefore unreliable (sensors are absent anyway).
+- Float and double returns: stubs return integer 0.
 - `mprotect` only decides whether memory exists. Read-only and execute rights are not enforced.
 - Newlib `strerror` and `perror` messages are newlib's, not bionic's.
 - Stat nanosecond fields are zero; directory entry types are unknown.
@@ -124,6 +124,7 @@ Assumed, not verified on a device:
 ## Threads and memory
 - Each thread finds its record through a thread-local pointer. The main thread and threads made by other modules get a record of their own.
 - Every thread, the main one included, runs at priority `0x3B`, the only one Horizon time-slices, so a spinning worker cannot hold a core. A main thread with a higher priority froze the game: it waited on a spin lock by yielding, and Horizon never yields to a lower priority, so the owner of the lock did not run.
+- Unity names its threads with `prctl(PR_SET_NAME)`, and the name decides the cores (`android_thread_cores.c`): the drawing thread (`UnityGfx...`) has core 1 for itself, job threads (`Job....`) prefer core 2 and may use the main core 0, and all others start on core 2. Without this the drawing thread shared a core with the job threads.
 - A finished detached thread is reclaimed when the next thread starts. Key destructors run at thread exit.
 - Semaphores live inside the caller's `sem_t`, so their number is not limited. `pthread_once` may be nested.
 - Static recursive mutexes are recognised by their bionic initial value.
@@ -146,3 +147,11 @@ Rewired chooses a button map by the name of the controller. The layer first said
 ## The controller lists its axes
 
 Unity ignores each axis that `InputDevice.getMotionRanges` does not list. The layer lists both sticks, both triggers and the directional cross (`android_java_input.c`). Tested in the emulator on 2026-12-29 with `-iamfish-player-probe`: the game receives both sticks, A, B, X, Y, L, R, ZL, ZR and `+`. The right stick turns the camera, ZR and ZL choose the control mode in the pause menu.
+
+## Touch screen and accelerometer
+
+Part of [Touch, Tilt and Threads](../touch-and-tilt/spec.md).
+
+- `game_touch_nx.c` reads the fingers and gravity with libnx. `android_touch.c` turns two sets of fingers into the events that Android would send: one for each finger that leaves or lands, one move for the others. They come from device 2, which is not in the list of devices, so Rewired does not take the screen for a controller.
+- `android_sensors.c` answers the `ASensor` functions with one accelerometer at about 60 samples a second. The console gives the pull of gravity in g and Android the push against it in m/s2, so the sign changes. The axes come from descriptions of the hardware and are not proven on a console.
+- Tested on the host by `tests/test_switch_android_devices.c`.

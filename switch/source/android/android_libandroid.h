@@ -1,4 +1,4 @@
-/* libandroid entry points: ALooper, ANativeWindow and the sensor API (absent on Switch). */
+/* libandroid entry points: ALooper, ANativeWindow (the sensor API is in android_sensors.h). */
 #ifndef IAMFISH_ANDROID_LIBANDROID_H
 #define IAMFISH_ANDROID_LIBANDROID_H
 

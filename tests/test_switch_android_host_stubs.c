@@ -113,3 +113,18 @@ int iamfish_pad_read(int32_t player, IamFishPadState *out)
     (void)out;
     return -1;
 }
+
+IamFishTouchState host_touch;
+float host_pull[3];
+
+int iamfish_touch_read(IamFishTouchState *out)
+{
+    *out = host_touch;
+    return 0;
+}
+
+int iamfish_motion_read(float pull[3])
+{
+    memcpy(pull, host_pull, sizeof host_pull);
+    return 0;
+}

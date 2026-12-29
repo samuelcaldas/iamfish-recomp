@@ -1,5 +1,5 @@
-/* Threads, attributes, thread-specific keys and pthread_once. Threads run on the three game
- * cores (0 to 2), round-robin. A finished detached thread is reclaimed when the next one starts. */
+/* Threads, attributes, thread-specific keys and pthread_once. The name that a
+ * thread gets decides its cores (android_thread_cores.h). A finished detached thread is reclaimed when the next one starts. */
 #include <stdlib.h>
 #include <malloc.h>
 #include <string.h>
@@ -8,6 +8,7 @@
 #include "android_hooks.h"
 #include "iamfish_exports.h"
 #include "android_pthread.h"
+#include "android_thread_cores.h"
 
 #define ONCE_RUNNING 1
 #define ONCE_DONE 2
@@ -17,7 +18,6 @@ static android_thread thread_pool[ANDROID_MAX_PTHREADS];
 static __thread android_thread *current_record;
 static __thread android_thread foreign_record; /* main thread and threads made outside this layer */
 static __thread android_thread *impersonated; /* whose signal handler runs on this thread */
-static unsigned next_core = 0;
 static Mutex table_lock;
 
 typedef struct {
@@ -143,13 +143,35 @@ static size_t requested_stack(const bionic_pthread_attr *attr)
     return attr->stack_size;
 }
 
-static int start_native_thread(android_thread *record, int core)
+static void choose_cores(Thread *thread, const char *name)
+{
+    android_core_choice choice = android_cores_for_thread(name);
+    Result result = svcSetThreadCoreMask(thread->handle, choice.preferred, choice.mask);
+    if (R_FAILED(result) || name != NULL) {
+        iamfish_log("pthread: %s prefers core %d of mask 0x%x, result 0x%x", name != NULL ? name : "unnamed",
+                    choice.preferred, (unsigned)choice.mask, result);
+    }
+}
+
+int android_pthread_setname(android_thread *record, const char *name)
+{
+    if (record == NULL || name == NULL) {
+        return ANDROID_ERR_INVAL;
+    }
+    if (record != &foreign_record) {
+        choose_cores(&record->handle, name);
+    }
+    return 0;
+}
+
+static int start_native_thread(android_thread *record)
 {
     Result created = threadCreate(&record->handle, thread_entry, record, record->stack,
-                                  record->stack_size, ANDROID_THREAD_PRIORITY, core);
+                                  record->stack_size, ANDROID_THREAD_PRIORITY, ANDROID_CORE_REST);
     if (R_FAILED(created)) {
         return ANDROID_ERR_AGAIN;
     }
+    choose_cores(&record->handle, NULL);
     if (R_FAILED(threadStart(&record->handle))) {
         threadClose(&record->handle);
         return ANDROID_ERR_AGAIN;
@@ -179,7 +201,7 @@ int android_pthread_create(android_thread **out, const bionic_pthread_attr *attr
     record->attributes = attr != NULL ? attr->flags : 0u;
     *out = record; /* the new thread may read its own id at once */
     status = record->stack != NULL
-        ? start_native_thread(record, (int)(__atomic_fetch_add(&next_core, 1, __ATOMIC_RELAXED) % ANDROID_GAME_CORES))
+        ? start_native_thread(record)
         : ANDROID_ERR_AGAIN;
     if (status != 0) {
         free(record->stack);

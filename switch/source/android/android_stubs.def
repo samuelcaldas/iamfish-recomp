@@ -51,23 +51,6 @@ ANDROID_STUB(openlog)
 ANDROID_STUB(closelog)
 ANDROID_STUB(syslog)
 
-/* Threads that Unity names but cannot inspect */
+/* Threads that Unity cannot inspect */
 ANDROID_STUB_ERR(pthread_getcpuclockid)
-ANDROID_STUB(pthread_setname_np)
 
-/* Sensors: Switch has none, so the manager is NULL and queries report nothing */
-ANDROID_STUB(ASensorManager_getInstance)
-ANDROID_STUB(ASensorManager_getDefaultSensor)
-ANDROID_STUB(ASensorManager_createEventQueue)
-ANDROID_STUB(ASensorManager_destroyEventQueue)
-ANDROID_STUB(ASensorManager_getSensorList)
-ANDROID_STUB_ERR(ASensorEventQueue_enableSensor)
-ANDROID_STUB_ERR(ASensorEventQueue_disableSensor)
-ANDROID_STUB_ERR(ASensorEventQueue_getEvents)
-ANDROID_STUB(ASensorEventQueue_hasEvents)
-ANDROID_STUB(ASensorEventQueue_setEventRate)
-ANDROID_STUB(ASensor_getMinDelay)
-ANDROID_STUB(ASensor_getName)
-ANDROID_STUB(ASensor_getResolution)
-ANDROID_STUB(ASensor_getType)
-ANDROID_STUB(ASensor_getVendor)

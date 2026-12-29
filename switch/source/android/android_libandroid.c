@@ -1,5 +1,5 @@
-/* The looper is a single-thread event queue; Unity only waits on it, so polling sleeps for the
- * timeout and reports a timeout. The native window comes from the game module. */
+/* The looper is a single-thread event queue with one source, the accelerometer. Without a sample, polling sleeps
+ * for the timeout and reports a timeout. The native window comes from the game module. */
 #include <stdint.h>
 
 #include <switch.h>
@@ -7,6 +7,7 @@
 #include "android_config.h"
 #include "android_hooks.h"
 #include "android_libandroid.h"
+#include "android_sensors.h"
 
 #define LOOPER_POLL_TIMEOUT (-3)
 #define LOOPER_TOKEN ((void *)&looper_token)
@@ -34,9 +35,13 @@ void *android_alooper_for_thread(void)
 
 int android_alooper_poll_all(int timeout_ms, int *out_fd, int *out_events, void **out_data)
 {
+    int ident = 0;
+    int ready = android_sensor_poll(&ident, out_data);
     (void)out_fd;
     (void)out_events;
-    (void)out_data;
+    if (ready != 0) {
+        return ready == ANDROID_LOOPER_CALLBACK ? ready : ident;
+    }
     wait_for(timeout_ms);
     return LOOPER_POLL_TIMEOUT;
 }

@@ -4,6 +4,8 @@
 #include "game_display.h"
 #include "iamfish_exports.h"
 
+#include "game_touch_nx.h"
+
 void game_pad_nx_install(void);
 
 static int mount_sdmc(void) {
@@ -25,6 +27,7 @@ int iamfish_game_init(void) {
         return -1;
     }
     game_pad_nx_install();
+    game_touch_nx_install();
     iamfish_log("game: initialized with data root %s", IAMFISH_DATA_ROOT);
     return 0;
 }

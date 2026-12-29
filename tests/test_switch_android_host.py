@@ -45,11 +45,14 @@ PURE_SOURCES = [
     "android_package.c",
     "android_parts.c",
     "android_paths.c",
+    "android_sensors.c",
     "android_stat.c",
     "android_system_files.c",
+    "android_thread_cores.c",
+    "android_touch.c",
     "android_vm.c",
 ]
-DRIVERS = ["android_host_pure", "android_host_jni", "android_java", "android_vm"]
+DRIVERS = ["android_host_pure", "android_host_jni", "android_java", "android_vm", "android_devices"]
 
 
 def host_compiler() -> str | None:
