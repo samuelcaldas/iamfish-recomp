@@ -16,6 +16,7 @@
 static android_thread thread_pool[ANDROID_MAX_PTHREADS];
 static __thread android_thread *current_record;
 static __thread android_thread foreign_record; /* main thread and threads made outside this layer */
+static __thread android_thread *impersonated; /* whose signal handler runs on this thread */
 static unsigned next_core = 0;
 static Mutex table_lock;
 
@@ -28,7 +29,19 @@ static key_entry key_table[ANDROID_MAX_KEYS];
 
 android_thread *android_pthread_self(void)
 {
-    return current_record != NULL ? current_record : &foreign_record;
+    if (impersonated != NULL) {
+        return impersonated;
+    }
+    if (current_record != NULL) {
+        return current_record;
+    }
+    foreign_record.native = threadGetSelf();
+    return &foreign_record;
+}
+
+void android_pthread_act_as(android_thread *record)
+{
+    impersonated = record;
 }
 
 int *android_errno_slot(void)
@@ -161,6 +174,7 @@ int android_pthread_create(android_thread **out, const bionic_pthread_attr *attr
     record->stack = memalign(ANDROID_PAGE_SIZE, size);
     record->stack_size = size;
     record->start = start;
+    record->native = &record->handle;
     record->arg = arg;
     record->attributes = attr != NULL ? attr->flags : 0u;
     *out = record; /* the new thread may read its own id at once */

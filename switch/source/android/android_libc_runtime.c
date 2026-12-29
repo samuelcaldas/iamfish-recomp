@@ -1,7 +1,6 @@
 /* C library functions that only the C# runtime (libil2cpp) imports: read-write locks, stack
- * bounds for the garbage collector, signal sets and small system queries. Horizon has no
- * signals, so android_pthread_kill fails and says so; see "Garbage collector" in
- * docs/specs/switch-port/android-layer.md. */
+ * bounds for the garbage collector, signal sets and small system queries. Signals are delivered
+ * by android_signals.c. */
 #include <errno.h>
 #include <malloc.h>
 #include <string.h>
@@ -97,23 +96,6 @@ int android_pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*c
     return 0;
 }
 
-int android_pthread_kill(android_thread *record, int signal)
-{
-    if (signal == 0) {
-        return 0;
-    }
-    iamfish_log("pthread_kill: signal %d to %p is not supported, the garbage collector will stop", signal,
-                (void *)record);
-    return ANDROID_ERR_NOSYS;
-}
-
-int android_sigsuspend(const uint64_t *mask)
-{
-    (void)mask;
-    iamfish_log("sigsuspend: not supported");
-    return fail(ANDROID_ERR_NOSYS);
-}
-
 int android_pthread_sigmask(int how, const uint64_t *set, uint64_t *old)
 {
     (void)how;
@@ -146,13 +128,6 @@ int android_sigdelset(uint64_t *set, int signal)
     }
     *set &= ~(1ULL << (signal - 1));
     return 0;
-}
-
-void *android_signal(int signal, void *handler)
-{
-    (void)signal;
-    (void)handler;
-    return NULL;
 }
 
 int android_clock_getres(int clock_id, struct timespec *resolution)

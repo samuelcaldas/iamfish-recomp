@@ -8,6 +8,7 @@
 #include <switch.h>
 
 #include "android_bionic.h"
+#include "android_signals.h"
 
 #define ANDROID_ERR_AGAIN 11
 #define ANDROID_ERR_NOSYS 38
@@ -39,10 +40,15 @@ typedef struct android_thread {
     int finished;
     void *specific[ANDROID_MAX_KEYS];
     int errno_value; /* bionic errno of this thread */
+    Thread *native; /* the libnx thread; for the main thread it is not `handle` */
+    android_signal_state signals;
 } android_thread;
 
 /* Returns the record of the calling thread; the main thread has its own record. */
 android_thread *android_pthread_self(void);
+
+/* Makes android_pthread_self answer as another thread while its signal handler runs here. NULL ends it. */
+void android_pthread_act_as(android_thread *record);
 
 /* Used by the mutex and condition code to track the owner of a recursive lock. */
 uint64_t android_thread_token(void);

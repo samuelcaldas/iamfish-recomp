@@ -198,14 +198,6 @@ int android_sigemptyset(void *set)
     return 0;
 }
 
-int android_sigaction(int signal, const void *action, void *old)
-{
-    (void)signal;
-    (void)action;
-    (void)old;
-    return 0;
-}
-
 int android_sigaltstack(const void *stack, void *old)
 {
     (void)stack;

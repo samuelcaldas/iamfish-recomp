@@ -68,7 +68,6 @@ long android_syscall(long number, ...);
 int android_sched_getaffinity(int pid, size_t size, void *mask);
 int android_sched_setaffinity(int pid, size_t size, const void *mask);
 int android_sigemptyset(void *set);
-int android_sigaction(int signal, const void *action, void *old);
 int android_sigaltstack(const void *stack, void *old);
 int android_raise(int signal);
 void android_fd_set_check(int fd, void *set, size_t size);
@@ -96,5 +95,9 @@ const char *android_gai_strerror(int code);
 int *android_errno_location(void);
 void android_stack_chk_fail(void);
 void android_set_abort_message(const char *message);
+
+/* The lock of the mapping table. The holder may take it again. */
+void android_mappings_lock(void);
+void android_mappings_unlock(void);
 
 #endif /* IAMFISH_ANDROID_LIBC_H */

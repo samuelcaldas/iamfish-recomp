@@ -24,7 +24,17 @@ typedef struct {
 } mapping_record;
 
 static mapping_record mappings[ANDROID_MAX_MAPPINGS];
-static Mutex mappings_lock;
+static RMutex mappings_lock;
+
+void android_mappings_lock(void)
+{
+    rmutexLock(&mappings_lock);
+}
+
+void android_mappings_unlock(void)
+{
+    rmutexUnlock(&mappings_lock);
+}
 
 static int fail(int error)
 {
@@ -88,9 +98,9 @@ static void *map_locked(size_t length)
 static void *anonymous_map(size_t length)
 {
     void *memory = NULL;
-    mutexLock(&mappings_lock);
+    android_mappings_lock();
     memory = map_locked(length);
-    mutexUnlock(&mappings_lock);
+    android_mappings_unlock();
     if (memory == BIONIC_MAP_FAILED) {
         fail(ERR_NOMEM);
     }
@@ -138,9 +148,9 @@ static int unmap_locked(const void *address, size_t length)
 int android_munmap(void *address, size_t length)
 {
     int error = 0;
-    mutexLock(&mappings_lock);
+    android_mappings_lock();
     error = unmap_locked(address, round_to_page(length));
-    mutexUnlock(&mappings_lock);
+    android_mappings_unlock();
     return error != 0 ? fail(error) : 0;
 }
 

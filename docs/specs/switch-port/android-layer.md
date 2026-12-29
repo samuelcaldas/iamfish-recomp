@@ -53,16 +53,17 @@ Export table convention: `{"symbol", (const void *)address}` in `.inc` or `.c` t
 ## C# runtime (libil2cpp)
 The first APK (2026-12-29) gave the real `libil2cpp.so` and a third library, `lib_burst_generated.so`. Together they need 55 names that libunity does not use. They are in `android_libc_runtime.[ch]` and `android_exports_runtime.inc`. Check them with `scripts/switch/audit_symbols.py --built-libs DIR`, where `DIR` holds the `.so` files of the APK. The gate shows that a name exists, not that it behaves correctly.
 
-### Garbage collector (open, blocks the first boot)
-The collector (`bdwgc/pthread_stop_world.c`) stops the other threads with `pthread_kill`. Each stopped thread runs a signal handler that stores its stack pointer, posts a semaphore and waits in `sigsuspend`. Horizon has no signals, so `android_pthread_kill` returns an error today and the collector will abort at the first collection with more than one thread.
+### Garbage collector
+The collector (`bdwgc/pthread_stop_world.c`) stops the other threads with `pthread_kill`. Each stopped thread runs a signal handler that stores its stack pointer, posts a semaphore and waits in `sigsuspend`. Horizon has no signals, so the layer imitates them:
 
-Planned replacement:
-1. `sigaction` keeps the handler for each signal.
-2. For the suspend signal, `android_pthread_kill` pauses the target with `threadPause` and reads its registers with `threadDumpContext`.
-3. The caller writes those registers below the target's stack pointer, so that the collector finds references held only in registers. It then runs the handler there, with `pthread_self` answering as the target.
-4. When the handler reaches `sigsuspend`, control returns to the caller. The restart signal lets the handler finish and calls `threadResume`.
+1. `sigaction` keeps the handler of each signal (`android_signals.c`).
+2. `android_pthread_kill` pauses the target with `threadPause`, reads its registers with `threadDumpContext` and writes them below the target's stack pointer, where the collector finds references held only in registers (`android_signals_nx.c`).
+3. The handler runs on the target's stack but on the sender's thread, with `pthread_self` answering as the target (`android_stack_switch.c`).
+4. In `sigsuspend`, control returns to the sender and the target stays paused. The restart signal lets the handler finish, and `threadResume` follows.
 
-Risk to test: a thread paused while it holds the lock of the handler's semaphore would block the caller.
+The sender holds the locks of `malloc` and of the mapping table until every thread is running again, because the collector maps memory while the others are paused. Code that runs in that window must not log.
+
+Tested: `tests/test_switch_signals.py` builds Unity's own collector for AArch64 and runs it over this code under qemu, with six threads that hold their data only in local variables. Not tested: the libnx part (`android_signals_nx.c`), which only compiles so far. The official kernel does not report `x0` to `x18` of a thread inside a system call; the compiler already treats them as lost there.
 
 ## Verified and assumed
 Verified:
