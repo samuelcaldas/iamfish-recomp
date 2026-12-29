@@ -28,6 +28,8 @@ PROPERTY_LOOP, PROPERTY_ATTENUATION, PROPERTY_OUTPUT_BUS = 58, 70, 24
 ACTION_DELAY, ACTION_FADE, ACTION_PROBABILITY = 15, 16, 17
 SCALE_DECIBEL, ACCUMULATE_MULTIPLY, GAME_PARAMETER = 2, 3, 0
 SPATIAL_MODE_BITS, ATTENUATION_BIT = 3, 8
+KEEP_OLD_BIT, WHOLE_GAME_BIT = 1, 4
+BUILT_IN_DISTANCE = 1
 
 
 def curve(node: Node) -> dict:
@@ -75,6 +77,23 @@ def positioning(node: Node) -> dict:
             "panned": bool(bits & SPATIAL_MODE_BITS), "attenuated": bool(bits & ATTENUATION_BIT)}
 
 
+def limit_fields(node: Node) -> dict:
+    """How many copies may sound at once, for each object or in the whole game."""
+    settings_node = xml.child(node, "AdvSettingsParams")
+    if settings_node is None:
+        return {}
+    bits = xml.integer(settings_node, "byBitVector")
+    return {"limit": xml.integer(settings_node, "u16MaxNumInstance"), "keepOld": bool(bits & KEEP_OLD_BIT),
+            "wholeGame": bool(bits & WHOLE_GAME_BIT)}
+
+
+def ducks(node: Node) -> list[dict]:
+    """Buses that become quieter while this bus sounds."""
+    return [{"bus": xml.integer(item, "BusID"), "volume": xml.number(item, "DuckVolume"),
+             "fadeOut": xml.number(item, "FadeOutTime"), "fadeIn": xml.number(item, "FadeInTime")}
+            for item in node.iter("object") if item.get("name") == "AkDuckInfo"]
+
+
 def random_fields(node: Node) -> dict:
     items = [part for part in node.iter("object") if part.get("name") == "AkPlaylistItem"]
     return {"children": [xml.integer(item, "ulPlayID") for item in items],
@@ -89,7 +108,7 @@ def switch_fields(node: Node) -> dict:
     cases = [(xml.integer(item, "ulSwitchID"), child) for item in packages for child in xml.values(item, "NodeID")]
     return {"group": xml.integer(node, "ulGroupID"), "defaultCase": xml.integer(node, "ulDefaultSwitch"),
             "cases": [case for case, _ in cases], "children": [child for _, child in cases],
-            "follows": bool(xml.integer(node, "bIsContinuousValidation"))}
+            "follows": bool(xml.integer(node, "bIsContinuousValidation")), "usesState": xml.integer(node, "eGroupType") == 1}
 
 
 def music_switch_fields(node: Node) -> dict:
@@ -99,7 +118,7 @@ def music_switch_fields(node: Node) -> dict:
     pairs = list(zip(xml.values(node, "key")[1:], xml.values(node, "audioNodeId")))
     pairs = [(key, child) for key, child in pairs if child]
     return {"group": groups[0], "cases": [key for key, _ in pairs], "children": [child for _, child in pairs],
-            "defaultCase": 0, "follows": True}
+            "defaultCase": 0, "follows": True, "usesState": True}
 
 
 def layer_fields(node: Node) -> dict:
@@ -144,7 +163,8 @@ def common_fields(node: Node, state_values: dict[int, dict], skipped: set[str]) 
               "parent": xml.integer(node, "DirectParentID"), "bus": xml.integer(node, "OverrideBusId"),
               "loop": int(values.get(PROPERTY_LOOP, 1)), "attenuation": int(values.get(PROPERTY_ATTENUATION, 0)),
               "volumeRange": list(offsets.get(xml.VOLUME, ())), "pitchRange": list(offsets.get(xml.PITCH, ())),
-              "curves": curves(node, skipped), "states": states(node, state_values), **positioning(node)}
+              "curves": curves(node, skipped), "states": states(node, state_values), "ducks": ducks(node),
+              **limit_fields(node), **positioning(node)}
     add_properties(fields, values)
     fields["volume"] = fields.get("volume", 0.0) + values.get(PROPERTY_OUTPUT_BUS, 0.0)
     return fields
@@ -193,7 +213,8 @@ def settings(root: Node, bank: bytes) -> dict:
     chunk = xml.child(root, "GlobalSettingsChunk")
     parameters = [{"id": xml.integer(item, "RTPC_ID"), "value": xml.number(item, "fValue"),
                    "ramp": xml.integer(item, "rampType"), "up": xml.number(item, "fRampUp"),
-                   "down": xml.number(item, "fRampDown")} for item in xml.child(chunk, "pRTPCMgr")
+                   "down": xml.number(item, "fRampDown"),
+                   "distance": xml.integer(item, "eBindToBuiltInParam") == BUILT_IN_DISTANCE} for item in xml.child(chunk, "pRTPCMgr")
                   if xml.field(item, "RTPC_ID")]
     switches = []
     for item in xml.child(chunk, "pItems"):
