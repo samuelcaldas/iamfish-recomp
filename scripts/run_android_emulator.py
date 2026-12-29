@@ -15,7 +15,11 @@ Arguments:
     --build DIR      folder with IAmFish.apk and IAmFish.main.obb (default: runtime builds/android/current)
     --shots LIST     seconds after launch at which a screenshot is taken
     --press LIST     seconds after launch at which the controller's A button is pressed
+    --serial ID      use this connected phone instead of the emulator. Nothing else may choose a phone: without this
+                     option the script talks to emulators only. On a phone only the game's own log is read, the
+                     phone's log is not cleared, and pictures are taken only while the game is in front
     --skip-install   run the version already installed
+    --arguments S    player arguments, such as -iamfish-player-probe
     --scenes LIST    open these scenes directly with the game's smoke runner, which quits at the end. Frames
                      are saved all the time, since each scene stays only a few seconds.
 
@@ -33,6 +37,7 @@ import collections
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -57,6 +62,21 @@ def adb(*args: str, check: bool = True, binary: bool = False):
     return done.stdout
 
 
+def emulator_serial() -> str:
+    """The running emulator, or the name that the first one gets. Never a phone, even if it is the only device."""
+    lines = adb("devices", check=False).splitlines()[1:]
+    names = [line.split()[0] for line in lines if line.startswith("emulator-")]
+    return names[0] if names else "emulator-5554"
+
+
+def on_phone() -> bool:
+    return not os.environ.get("ANDROID_SERIAL", "emulator-").startswith("emulator-")
+
+
+def in_front() -> bool:
+    return PACKAGE in adb("shell", "dumpsys activity activities | grep topResumedActivity", check=False)
+
+
 def booted() -> bool:
     return adb("shell", "getprop", "sys.boot_completed", check=False).strip() == "1"
 
@@ -75,9 +95,20 @@ def start_emulator(output: Path) -> None:
         time.sleep(3)
 
 
+def install_data_on_phone(obb: Path) -> None:
+    target = f"/sdcard/Android/obb/{PACKAGE}/{OBB_NAME}"
+    adb("shell", "mkdir", "-p", f"/sdcard/Android/obb/{PACKAGE}")
+    adb("push", str(obb), target)
+    if int(adb("shell", "stat", "-c", "%s", target)) != obb.stat().st_size:
+        raise RuntimeError("the game data did not arrive whole on the phone")
+
+
 def install(build: Path) -> None:
     obb = build / "IAmFish.main.obb"
     adb("install", "-r", "-g", str(build / "IAmFish.apk"))
+    if on_phone():
+        install_data_on_phone(obb)
+        return
     adb("root")
     adb("wait-for-device")
     adb("push", str(obb), "/data/local/tmp/game.obb")
@@ -98,6 +129,9 @@ def timed_shots(output: Path, shots: list[int], presses: list[int]) -> None:
     started = time.monotonic()
     for second, press in sorted([(shot, False) for shot in shots] + [(press, True) for press in presses]):
         time.sleep(max(0.0, second - (time.monotonic() - started)))
+        if on_phone() and not in_front():
+            print(f"second {second}: the game is not in front, skipped", file=sys.stderr)
+            continue
         if press:
             adb("shell", "input", "gamepad", "keyevent", "KEYCODE_BUTTON_A")
             continue
@@ -114,14 +148,21 @@ def frames_until_exit(output: Path, limit: int = 600) -> None:
         time.sleep(0.4)
 
 
-def run(output: Path, shots: list[int], scenes: str, presses: list[int]) -> bool:
+def run(output: Path, shots: list[int], scenes: str, presses: list[int], arguments: str = "") -> bool:
     """Launch the game and take the screenshots. Returns whether it ended as expected."""
     extra = f" -e unity '-iamfish-smoke-test -iamfish-smoke-scenes={scenes}'" if scenes else ""
+    if arguments and not scenes:
+        extra = f" -e unity {shlex.quote(arguments)}"
     adb("shell", "am", "force-stop", PACKAGE)
-    adb("logcat", "-G", "16M")
-    adb("logcat", "-c", check=False)
+    command = ["adb", "logcat", "-v", "time"]
+    if on_phone():
+        owner = re.search(r"uid:(\d+)", adb("shell", "pm", "list", "packages", "-U", PACKAGE))[1]
+        command += ["-T", "1", f"--uid={owner}"]
+    else:
+        adb("logcat", "-G", "16M")
+        adb("logcat", "-c", check=False)
     with (output / "logcat.txt").open("w") as log:
-        logger = subprocess.Popen(["adb", "logcat", "-v", "time"], stdout=log, stderr=log)
+        logger = subprocess.Popen(command, stdout=log, stderr=log)
         try:
             adb("shell", f"am start -n {ACTIVITY}{extra}")
             if scenes:
@@ -154,6 +195,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--build", type=Path, default=DEFAULT_BUILD)
     parser.add_argument("--shots", default="30,60,120")
     parser.add_argument("--press", default="")
+    parser.add_argument("--serial", default="")
+    parser.add_argument("--arguments", default="")
     parser.add_argument("--skip-install", action="store_true")
     parser.add_argument("--scenes", default="")
     return parser.parse_args(argv)
@@ -164,10 +207,12 @@ def main(argv: list[str] | None = None) -> int:
     shots = sorted(int(value) for value in args.shots.split(","))
     output = ROOT / "outputs/android_emulator" / datetime.now().strftime("%Y-%m-%d_%H%M%S")
     output.mkdir(parents=True)
-    start_emulator(output)
+    os.environ["ANDROID_SERIAL"] = args.serial or emulator_serial()
+    if not args.serial:
+        start_emulator(output)
     if not args.skip_install:
         install(args.build)
-    finished = run(output, shots, args.scenes, [int(value) for value in args.press.split(",") if value])
+    finished = run(output, shots, args.scenes, [int(value) for value in args.press.split(",") if value], args.arguments)
     report = summarize((output / "logcat.txt").read_text(errors="replace"), finished)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=1)[:4000])

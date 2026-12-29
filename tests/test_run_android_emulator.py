@@ -47,5 +47,12 @@ class PressTests(unittest.TestCase):
         self.assertEqual(calls, ['screencap', 'input', 'screencap'])
 
 
+class DeviceTests(unittest.TestCase):
+    def test_a_connected_phone_is_never_chosen(self):
+        for listing in ('List of devices attached\nRQC123\tdevice\n', 'List\nRQC123\tdevice\nemulator-5556\tdevice\n'):
+            with mock.patch.object(runner, 'adb', lambda *_command, **_options: listing):
+                self.assertTrue(runner.emulator_serial().startswith('emulator-'))
+
+
 if __name__ == '__main__':
     unittest.main()

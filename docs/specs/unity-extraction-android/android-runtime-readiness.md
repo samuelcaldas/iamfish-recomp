@@ -93,3 +93,12 @@ ADR 0003 names `iamfish_switch_bridge` but no code exists for it. The findings b
 - **`scripts/build_unity_linux.py`:** no change. The Linux build still runs Rewired as Windows (pre-existing, outside Android scope).
 
 Pre-existing issues found and left alone: the Linux player also reports Windows to Rewired (blocker 2's cause); `Assets/Editor` defines Linux build helpers (no Android change needed).
+
+## First run on a phone (2026-12-29)
+
+Galaxy S23 (SM-S911B, Adreno 740, Android 17), build with eight scenes. Run it with `scripts/run_android_emulator.py --serial ID`; without `--serial` the script talks to emulators only.
+
+- Works: start, menu in the phone's language, new game, the opening film, and the aquarium where play begins. Sound plays (peaks 0.10 to 0.27). No crash and no exception.
+- Speed: 100 to 120 frames per second in the menus, mostly 40 to 60 in the opening, 21 to 22 in the aquarium. The cause of the drop was not looked for.
+- Memory: 2.3 GB in total, 1.4 GB of it graphics.
+- Open: the game has no touch controls, so moving the fish needs a gamepad (movement was not tested). The control hints in the aquarium are drawn as white shapes that hide their text. The glass and the shelf at the back are too bright.
