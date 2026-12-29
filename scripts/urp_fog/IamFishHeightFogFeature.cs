@@ -318,7 +318,7 @@ namespace IamFish.Rendering
                         }
                     }
                     float skyGain = sky == 0 ? 1f : SkyGain(sky, hdri, gradient, physical);
-                    TraceEnvironment(data.cameraData, env, fog, sky, enabled, skyGain);
+                    TraceEnvironment(data.cameraData, env, fog, sky, enabled, skyGain, SunState(data.lightData, this.sky.Ambient));
                     if (enabled || sky != 0 || debugMode != 0)
                     {
                         var desc = data.cameraData.cameraTargetDescriptor;
@@ -405,8 +405,20 @@ namespace IamFish.Rendering
                 return disableHeightFogForDiagnostics.Value;
             }
 
+            /// <summary>The light that the sky follows and the mean sky it gave: zero in both explains a black sky.</summary>
+            private static string SunState(LightData lights, Vector4 ambient)
+            {
+                if (!Debug.isDebugBuild) return "";
+                string mean = "skyMean=" + ((Vector3)ambient).ToString("F3");
+                if (lights.mainLightIndex < 0) return "sun=none " + mean;
+                VisibleLight light = lights.visibleLights[lights.mainLightIndex];
+                string name = light.light != null ? light.light.name : "?";
+                return string.Format(CultureInfo.InvariantCulture, "sun={0} height={1:0.00} strength={2:0.00} {3}",
+                    name, -light.localToWorldMatrix.GetColumn(2).y, light.finalColor.maxColorComponent, mean);
+            }
+
             private static void TraceEnvironment(CameraData cameraData, IamFishEnvironment env,
-                IamFishHeightFog fog, int sky, bool fogEnabled, float skyGain)
+                IamFishHeightFog fog, int sky, bool fogEnabled, float skyGain, string sun)
             {
                 if (!Debug.isDebugBuild) return;
 
@@ -417,12 +429,12 @@ namespace IamFish.Rendering
                     "scene={0} camera={1} skyType={2} envActive={3} fogActive={4} fogEnabled={5} " +
                     "colorMode={6} meanFreePath={7:0.0} baseHeight={8:0.0} maximumHeight={9:0.0} " +
                     "maxFogDistance={10:0.0} volumetric={11} tint={12} color={13} albedo={14} " +
-                    "anisotropy={15:0.00} depthReversedZ={16} skyGain={17:0.000}",
+                    "anisotropy={15:0.00} depthReversedZ={16} skyGain={17:0.000} {18}",
                     scene, camera.name, sky, env.active, fog.active, fogEnabled, fog.colorMode.value,
                     fog.meanFreePath.value, fog.baseHeight.value, fog.maximumHeight.value,
                     fog.maxFogDistance.value, fog.enableVolumetricFog.value,
                     fog.tint.value.ToString("F2"), fog.color.value.ToString("F2"),
-                    fog.albedo.value.ToString("F2"), fog.anisotropy.value, SystemInfo.usesReversedZBuffer, skyGain);
+                    fog.albedo.value.ToString("F2"), fog.anisotropy.value, SystemInfo.usesReversedZBuffer, skyGain, sun);
                 if (values == lastTraceKey && Time.unscaledTime - lastTraceTime < 5f) return;
 
                 string position = camera.transform.position.ToString("F1");

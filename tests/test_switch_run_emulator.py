@@ -23,6 +23,13 @@ class RunEmulatorTest(unittest.TestCase):
         self.assertIn("shot_10.png", script)
         self.assertNotIn("shot_55.png", script)
 
+    def test_later_steps_wait_for_the_game_log_and_quote_its_text(self):
+        script = run_emulator.container_script(30, [], False, "it's $(id)", run_emulator.shot_events([4], "shot_then_"))
+        self.assertIn("grep -qF -- 'it'\"'\"'s $(id)' /data/sdcard/switch/iamfish/iamfish.log", script)
+        self.assertLess(script.index("touch /out/text_found"), script.index("until_second 4; import"))
+        self.assertIn("until_second 9\n", script)
+        self.assertNotIn("until_second 30", script)
+
     def test_the_thread_dump_is_not_a_crash(self):
         self.assertEqual(run_emulator.crash_lines("GDB client connected\nInvalid memory access at 0x3C2F"), [])
         self.assertEqual(len(run_emulator.crash_lines("Invalid memory access at 0x1\nGDB client connected")), 1)

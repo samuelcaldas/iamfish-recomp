@@ -7,7 +7,7 @@ Purpose:
 
 Usage:
     .venv/bin/python scripts/switch/run_emulator.py [--nro FILE] [--sd DIR] [--seconds 60] [--shots 10,30,55]
-        [--keys 240:Z,250:Down] [--arguments "-iamfish-smoke-test -iamfish-smoke-scenes=Gold_1_Master"]
+        [--keys 240:Z,250:Down] [--after TEXT --then-shots 5,20 --then-keys 10:p] [--arguments "-iamfish-smoke-test -iamfish-smoke-scenes=Gold_1_Master"]
 
 Arguments:
     --nro FILE      homebrew to run (default: build/switch/iamfish.nro)
@@ -16,6 +16,9 @@ Arguments:
     --shots LIST    seconds after launch at which a screenshot is taken
     --keys LIST     SECOND:KEY pairs of the emulator's keyboard pad (Z is A, X is B, arrows are the cross, W A S D the
                     left stick, I J K L the right stick, Q and O the triggers, E and U L and R, C is X, V is Y, P is +, M is -). SECOND:KEY:HOLD holds it for HOLD seconds
+    --after TEXT    wait for this text in the game log, at most until --seconds, then do --then-shots and --then-keys.
+                    Loading times change by minutes between runs, so use this for anything inside a level
+    --then-shots, --then-keys   as --shots and --keys, with seconds counted from that line. The run ends 5 s after the last
     --arguments S   player arguments, written to switch/iamfish/arguments.txt for this run only
     --debug         also print the emulator's debug messages
 
@@ -65,8 +68,19 @@ def crash_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if CRASH.search(line)]
 
 
-def shot_events(shots: list[int]) -> list[tuple[float, str]]:
-    return [(shot, f"import -window root /out/shot_{shot}.png || true") for shot in shots]
+def shot_events(shots: list[int], prefix: str = "shot_") -> list[tuple[float, str]]:
+    return [(shot, f"import -window root /out/{prefix}{shot}.png || true") for shot in shots]
+
+
+def steps_after(text: str, events: list[tuple[float, str]], limit: int) -> list[str]:
+    """Shell lines that wait for a text in the game log and then run events counted from that moment."""
+    if not text:
+        return []
+    found = f"grep -qF -- {shlex.quote(text)} /data/sdcard/{GAME_LOG}"
+    last = max((moment for moment, _ in events), default=0)
+    return [f'while ! {found} && [ $(( $(date +%s) - ${{start%.*}} )) -lt {limit} ]; do sleep 1; done',
+            f"{found} && touch /out/text_found", "start=$(date +%s.%N)",
+            *(f"until_second {moment}; {command}" for moment, command in sorted(events)), f"until_second {last + 5}"]
 
 
 def key_events(text: str) -> list[tuple[float, str]]:
@@ -94,7 +108,8 @@ def bind_letters(config: Path) -> None:
     config.write_text(json.dumps(settings, indent=2), encoding="utf-8")
 
 
-def container_script(seconds: int, events: list[tuple[float, str]], debug: bool) -> str:
+def container_script(seconds: int, events: list[tuple[float, str]], debug: bool, text: str = "",
+                     later: list[tuple[float, str]] | None = None) -> str:
     """Shell run inside the container: virtual screen, emulator, timed keys and screenshots, stop."""
     flags = "--enable-gdb-stub" + (" --enable-debug-logs" if debug else "")
     lines = [
@@ -107,7 +122,7 @@ def container_script(seconds: int, events: list[tuple[float, str]], debug: bool)
     ]
     for moment, command in sorted(event for event in events if event[0] < seconds):
         lines.append(f"until_second {moment}; {command}")
-    lines.append(f"until_second {seconds}")
+    lines.extend(steps_after(text, later or [], seconds) or [f"until_second {seconds}"])
     lines.append("kill -0 $game 2>/dev/null && echo alive >/out/alive")
     lines.append('[ -e /out/alive ] && timeout 60 gdb-multiarch -batch -ex "set architecture aarch64" '
                  '-ex "target remote :55555" -x /app/dump_threads.py >/out/threads.raw 2>&1')
@@ -132,6 +147,10 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
 
 
+def whole_numbers(text: str) -> list[int]:
+    return [int(item) for item in text.split(",") if item]
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the Switch .nro in the emulator.")
     parser.add_argument("--nro", type=Path, default=ROOT / "build/switch/iamfish.nro")
@@ -139,6 +158,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--shots", default="10,30,55")
     parser.add_argument("--keys", default="")
+    parser.add_argument("--after", default="")
+    parser.add_argument("--then-shots", default="")
+    parser.add_argument("--then-keys", default="")
     parser.add_argument("--arguments", default="")
     parser.add_argument("--debug", action="store_true")
     return parser.parse_args()
@@ -155,14 +177,16 @@ def main() -> int:
     bind_letters(RUNTIME / "emulator/Config.json")
     game_log = args.sd / GAME_LOG
     game_log.unlink(missing_ok=True)
-    events = shot_events([int(shot) for shot in args.shots.split(",") if shot]) + key_events(args.keys)
-    script = container_script(args.seconds, events, args.debug)
+    events = shot_events(whole_numbers(args.shots)) + key_events(args.keys)
+    later = shot_events(whole_numbers(args.then_shots), "shot_then_") + key_events(args.then_keys)
+    script = container_script(args.seconds, events, args.debug, args.after, later)
+    longest = args.seconds + int(max((moment for moment, _ in later), default=0))
     arguments = args.sd / ARGUMENTS
     arguments.write_text(args.arguments, encoding="utf-8")
     command = docker_command(args.nro.resolve(), args.sd.resolve(), out, script)
     print(f"[run_emulator] {shlex.join(command[:6])} ... ({args.seconds} s)")
     try:
-        subprocess.run(command, check=False, timeout=args.seconds + 120)
+        subprocess.run(command, check=False, timeout=longest + 120)
     finally:
         arguments.unlink(missing_ok=True)
 
@@ -182,7 +206,8 @@ def main() -> int:
         (out / "threads.txt").write_text(named, encoding="utf-8")
     report = {"nro": str(args.nro), "alive_at_end": (out / "alive").exists(),
               "game_log_lines": len(game_text.splitlines()), "crashes": crashes[:20]}
-    report["passed"] = bool(game_text) and not crashes and report["alive_at_end"]
+    report["text_found"] = not args.after or (out / "text_found").exists()
+    report["passed"] = bool(game_text) and not crashes and report["alive_at_end"] and report["text_found"]
     (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"[run_emulator] passed={report['passed']} alive={report['alive_at_end']} "
           f"game log lines={report['game_log_lines']} crashes={len(crashes)}\n[run_emulator] {out}")
