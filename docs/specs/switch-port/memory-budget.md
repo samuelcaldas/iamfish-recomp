@@ -59,4 +59,6 @@ Until these readings exist, the verdict above is an estimate.
 
 ## Lightmaps in BC6H and BC7
 
-The project stores lightmaps in BC6H and BC7. Phones do not read these formats, so Unity expands them there. The Switch GPU reads them, and `switch-mesa` offers `GL_EXT_texture_compression_bptc`, but Unity only looks for the desktop name. `game_gl_names.c` gives it that name, so no converter is needed on Switch. Android phones still need one.
+The project stores lightmaps in BC6H and BC7. Phones do not read these formats, so Unity expands them there. The Switch GPU reads them, and `switch-mesa` offers `GL_EXT_texture_compression_bptc`, but Unity only looks for the desktop name. `game_gl_names.c` gives it that name.
+
+Status: the driver offers the format (emulator log, 2026-12-29). Not verified yet: that Unity then keeps the lightmaps compressed. Until a level run shows it, the converter stays on the list for Switch too. Android phones need it in any case.
