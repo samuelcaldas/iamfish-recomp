@@ -28,7 +28,7 @@ namespace IamFish.Effects
             "PlayerLoop", "BehaviourUpdate", "LateBehaviourUpdate", "FixedBehaviourUpdate", "Physics.Processing",
             "Physics.Simulate", "Animators.Update", "DirectorUpdateAnimationBegin", "ParticleSystem.Update",
             "MeshSkinning.Update", "Inl_UniversalRenderPipeline.RenderSingleCamera", "CullScriptable", "CullSendEvents",
-            "RenderLoop.DrawSRPBatcher", "RenderLoop.Draw", "Shadows.Draw", "Gfx.WaitForPresentOnGfxThread",
+            "SRPBatcher.Flush", "SRPBRender.ApplyShader", "StdRender.ApplyShader", "RenderLoop.Draw", "Shadows.Draw", "Gfx.WaitForPresentOnGfxThread",
             "Gfx.WaitForRenderThread", "UGUI.Rendering.UpdateBatches", "GC.Collect", "CoroutinesDelayedCalls"
         };
         private static readonly string[] Counters =
