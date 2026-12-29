@@ -184,14 +184,6 @@ class FogInstallerTests(unittest.TestCase):
         self.assertIn('ColorGradingMode.HighDynamicRange', (root / 'scripts/prepare_unity_project.py').read_text())
 
 
-class SkyReflectionTests(unittest.TestCase):
-    def test_reflections_cancel_the_platform_decode_factor(self):
-        source = (Path(__file__).resolve().parents[1] / 'scripts/urp_fog/IamFishSky.cs').read_text()
-        self.assertIn('ReflectionProbe.defaultTextureHDRDecodeValues.x', source)
-        self.assertIn('Upload(ref reflection, "IamFishSkyReflection", 1 / decodeScale)', source)
-        self.assertIn('Upload(ref cube, "IamFishSky", 1)', source)
-
-
 class SkyModelTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('dotnet'), 'needs the dotnet SDK')
     def test_game_model_matches_the_model_checked_against_the_original_probes(self):

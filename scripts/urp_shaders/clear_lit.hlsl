@@ -16,6 +16,6 @@ surface.emission = 0;
 bool preserveSpecular = _EnableBlendModePreserveSpecularLighting != 0;
 surface.transmittance = base.a; // real opacity, for the composition after lighting
 surface.alpha = preserveSpecular ? base.a : 1;
-half3 coatNormal = NormalizeNormalPerPixel(TransformTangentToWorld(half3(0, 0, 1), frame));
+half3 coatNormal = SafeNormalize(TransformTangentToWorld(half3(0, 0, 1), frame));
 half coatFresnel = 0.04 + 0.96 * Pow4(1 - saturate(dot(coatNormal, view))) * (1 - saturate(dot(coatNormal, view)));
 surface.emission = GlossyEnvironmentReflection(reflect(-view, coatNormal), 0.01, surface.occlusion) * coatFresnel * _CoatMask;

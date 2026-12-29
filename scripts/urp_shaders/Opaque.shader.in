@@ -151,7 +151,8 @@ Shader "IAmFish/FAMILY"
                 SurfaceValues surface = (SurfaceValues)0;
                 surface.alpha = 1;
                 ReadSurface(i, frame, data.viewDirectionWS, surface);
-                data.normalWS = NormalizeNormalPerPixel(TransformTangentToWorld(surface.normalTS, frame));
+                // Not NormalizeNormalPerPixel: on mobile targets it returns the vector as it is, and lighting scales with its length.
+                data.normalWS = SafeNormalize(TransformTangentToWorld(surface.normalTS, frame));
                 data.shadowCoord = TransformWorldToShadowCoord(i.world);
                 data.bakedGI = SAMPLE_GI(i.lightmapUV, i.vertexSH, data.normalWS) * lerp(1, _IamFishIndirect.x, _IamFishIndirect.w);
                 if (_IamFishIndirect.z > 0 && distance(i.world, _WorldSpaceCameraPos) > _IamFishIndirect.z)

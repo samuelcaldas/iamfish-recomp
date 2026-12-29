@@ -165,10 +165,10 @@ Two faults of the P4 player, both fixed: the tone pass read a texture Unity neve
 
 | Cause | Reach | State |
 |---|---|---|
-| The exported VFX Graph shaders are stubs that paint white. Vulkan collapses their empty vertices, but OpenGL ES reads undefined positions. Hiding `vfx_BreadSparkle` alone removes the white triangles of the intro | 41 shaders, 985 components, 17 scenes | Fixed in code: `scripts/urp_effect_placeholders.py` makes them draw nothing until each fallback exists (ADR 0005) |
-| Unity multiplies the default reflection by a decode factor on mobile targets, and the sky cubemap is already in full range. Suspected cause of the white bubbles | Every surface outside a reflection probe | `IamFishSky` gives reflections a copy divided by the factor and logs it (`reflection decode scale`); to be confirmed on the next build |
+| The exported VFX Graph shaders are stubs that paint white. Vulkan collapses their empty vertices, but OpenGL ES reads undefined positions. Hiding `vfx_BreadSparkle` alone removes the white triangles of the intro | 41 shaders, 985 components, 17 scenes | Fixed and seen on the emulator: `scripts/urp_effect_placeholders.py` makes them draw nothing until each fallback exists (ADR 0005) |
+| URP's `NormalizeNormalPerPixel` skips the normalization on mobile targets unless the shader declares `_NORMALMAP`, and the ported shaders do not. Light then scales with the length of the normal, up to 5 times on the bubbles, which turned white | Every ported shader with a normal map, on Android and Switch | Fixed in code: the shaders call `SafeNormalize` |
 
-Ruled out by test: 16-bit lighting math, the aquarium glass, the water surface, and the fog, lighting and sky passes.
+Ruled out by test: 16-bit lighting math, the aquarium glass, the water surface, the fog, lighting and sky passes, the reflection decode factor (it is 1), and missing particle tangents.
 
 ## Player log
 

@@ -168,6 +168,10 @@ class RelatedFamiliesTest(unittest.TestCase):
             self.assertIn(f'SAMPLE_TEXTURE2D(_lyr03{name}', top)
         self.assertIn('ZTest Equal', top)
 
+    def test_normals_have_unit_length_on_every_target(self):
+        for name in SHADERS:
+            self.assertNotIn('= NormalizeNormalPerPixel(', shader_source(name), name)
+
     def test_bowl_water_follows_the_simulated_surface(self):
         source = shader_source('BowlWater')
         self.assertIn('Blend One OneMinusSrcAlpha ZWrite Off', source)

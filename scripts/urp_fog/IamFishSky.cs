@@ -18,8 +18,7 @@ namespace IamFish.Rendering
 
         private const int RaysPerFrame = 128;
         private readonly Color[][] pixels = new Color[Faces][];
-        private Cubemap cube, reflection;
-        private float decodeScale = 1;
+        private Cubemap cube;
         private Look shown, pending;
         private IamFishSkyModel model;
         private Look modelled;
@@ -56,7 +55,6 @@ namespace IamFish.Rendering
 
         public void Update(Look look, int activeScene, Material material)
         {
-            if (cube != null) MatchReflectionDecoding();
             bool first = cube == null || scene != activeScene;
             if (first || (nextFace == Faces && !look.IsNear(shown))) Begin(look);
             if (nextFace == Faces) return;
@@ -71,9 +69,7 @@ namespace IamFish.Rendering
         public void Release()
         {
             CoreUtils.Destroy(cube);
-            CoreUtils.Destroy(reflection);
-            cube = reflection = null;
-            decodeScale = 1;
+            cube = null;
         }
 
         private void Begin(Look look)
@@ -146,7 +142,10 @@ namespace IamFish.Rendering
 
         private void Publish()
         {
-            Upload(ref cube, "IamFishSky", 1);
+            if (cube == null)
+                cube = new Cubemap(Size, TextureFormat.RGBAHalf, true) { name = "IamFishSky", hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Trilinear };
+            for (int face = 0; face < Faces; face++) cube.SetPixels(pixels[face], (CubemapFace)face);
+            cube.Apply(true);
             shown = pending;
             var ambient = Project();
             Ambient = new Vector4(ambient[0, 0], ambient[1, 0], ambient[2, 0], 1);
@@ -154,41 +153,8 @@ namespace IamFish.Rendering
             RenderSettings.ambientProbe = ambient;
             RenderSettings.ambientIntensity = 1;
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
-            BindReflection();
+            RenderSettings.customReflection = cube;
             RenderSettings.reflectionIntensity = 1;
-            MatchReflectionDecoding();
-        }
-
-        private void Upload(ref Cubemap target, string name, float scale)
-        {
-            if (target == null)
-                target = new Cubemap(Size, TextureFormat.RGBAHalf, true) { name = name, hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Trilinear };
-            for (int face = 0; face < Faces; face++)
-            {
-                var colours = pixels[face];
-                if (scale != 1) colours = System.Array.ConvertAll(colours, c => new Color(c.r * scale, c.g * scale, c.b * scale, c.a));
-                target.SetPixels(colours, (CubemapFace)face);
-            }
-            target.Apply(true);
-        }
-
-        /// <summary>
-        /// Mobile targets multiply reflections by a decode factor meant for low range textures. This cubemap is
-        /// already in full range, so reflections get a copy divided by that factor. The sky pass reads the original.
-        /// </summary>
-        private void BindReflection()
-        {
-            if (decodeScale != 1) Upload(ref reflection, "IamFishSkyReflection", 1 / decodeScale);
-            RenderSettings.customReflection = decodeScale == 1 ? cube : reflection;
-        }
-
-        private void MatchReflectionDecoding()
-        {
-            float scale = ReflectionProbe.defaultTextureHDRDecodeValues.x;
-            if (scale <= 0 || Mathf.Abs(scale - decodeScale) < 0.001f || nextFace < Faces) return;
-            Debug.Log("[IamFishSky] reflection decode scale=" + scale);
-            decodeScale = scale;
-            BindReflection();
         }
 
         /// <summary>Project onto Unity's ambient basis, whose value is irradiance divided by pi.</summary>
