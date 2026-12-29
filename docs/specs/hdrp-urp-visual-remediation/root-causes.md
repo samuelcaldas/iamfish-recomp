@@ -175,5 +175,6 @@ Two faults of the P4 player, both fixed: the tone pass read a texture Unity neve
 | `scripts/urp_diagnostics/census_conversion_loss.py` | `generated/conversion-loss.json` |
 | `scripts/urp_diagnostics/census_compiled_out_scripts.py` | `generated/compiled-out-scripts.json` |
 | `scripts/urp_diagnostics/census_hidden_transparents.py` | `generated/hidden-transparents.json` |
+| `scripts/urp_diagnostics/hide_android_renderers.py` (hides objects in the OBB already on the emulator, no build) | `outputs/hide_android_renderers/<timestamp>.json` |
 | `scripts/urp_diagnostics/extract_original_shaders.py` | `generated/original_shaders/` |
 | `scripts/urp_diagnostics/exposure_experiment.py` | patched player in `--output` |
