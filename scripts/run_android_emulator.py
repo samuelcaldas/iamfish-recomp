@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Install and run the Android build on the local emulator, then save the log and screenshots.
+
+Purpose:
+    Runtime gate for the APK without a phone. Needs a `google_apis` x86_64 image of Android 11, which
+    translates ARM64 code. GLES3 runs on the host GPU, so speed and driver limits differ from a device.
+    `adb push` reports success but writes nothing in Android/obb on Android 11, so the OBB is copied as
+    root and its size is checked.
+
+Usage:
+    .venv/bin/python scripts/run_android_emulator.py [--build DIR] [--shots 30,60,120] [--skip-install]
+    .venv/bin/python scripts/run_android_emulator.py --scenes MainMenuEnvironment,Gold_1_Master
+
+Arguments:
+    --build DIR      folder with IAmFish.apk and IAmFish.main.obb (default: runtime builds/android/current)
+    --shots LIST     seconds after launch at which a screenshot is taken
+    --skip-install   run the version already installed
+    --scenes LIST    open these scenes directly with the game's smoke runner, which quits at the end. Frames
+                     are saved all the time, since each scene stays only a few seconds. The smoke summary
+                     reports graphicsOk=False on Android because it expects Vulkan.
+
+Environment:
+    ANDROID_SDK_ROOT  default ~/Android/Sdk (holds emulator/ and the AVD named `iamfish`)
+
+Output:
+    outputs/android_emulator/<timestamp>/{logcat.txt,shot_<s>.png or frame_<n>.png,report.json}; exit 1 on a crash, an
+    unmounted OBB or any managed exception.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = "com.example.iamfishport"
+ACTIVITY = f"{PACKAGE}/com.unity3d.player.UnityPlayerActivity"
+AVD = "iamfish"
+DEFAULT_BUILD = Path.home() / "source/iamfish-runtime/builds/android/current"
+OBB_DIR = f"/data/media/0/Android/obb/{PACKAGE}"
+OBB_NAME = f"main.1.{PACKAGE}.obb"
+EXCEPTION = re.compile(r"E/Unity\s*\(\s*\d+\): (\w*(?:Exception|Error): .*)")
+CRASH = re.compile(r"Fatal signal|FATAL EXCEPTION|has died|CRASH")
+
+
+def adb(*args: str, check: bool = True, binary: bool = False):
+    done = subprocess.run(["adb", *args], capture_output=True, text=not binary, check=False)
+    if check and done.returncode != 0:
+        raise RuntimeError(f"adb {' '.join(args)} failed: {done.stderr or done.stdout}")
+    return done.stdout
+
+
+def booted() -> bool:
+    return adb("shell", "getprop", "sys.boot_completed", check=False).strip() == "1"
+
+
+def start_emulator(output: Path) -> None:
+    if booted():
+        return
+    sdk = Path(os.environ.get("ANDROID_SDK_ROOT", Path.home() / "Android/Sdk"))
+    with (output / "emulator.log").open("w") as log:
+        subprocess.Popen([str(sdk / "emulator/emulator"), "-avd", AVD, "-gpu", "host", "-no-audio", "-no-boot-anim",
+                          "-no-snapshot", "-no-window"], stdout=log, stderr=log, start_new_session=True)
+    deadline = time.monotonic() + 240
+    while not booted():
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"emulator did not boot; see {output / 'emulator.log'}")
+        time.sleep(3)
+
+
+def install(build: Path) -> None:
+    obb = build / "IAmFish.main.obb"
+    adb("install", "-r", "-g", str(build / "IAmFish.apk"))
+    adb("root")
+    adb("wait-for-device")
+    adb("push", str(obb), "/data/local/tmp/game.obb")
+    owner = adb("shell", "stat", "-c", "%u", f"/data/data/{PACKAGE}").strip()
+    target = f"{OBB_DIR}/{OBB_NAME}"
+    adb("shell", f"mkdir -p {OBB_DIR} && mv /data/local/tmp/game.obb {target} && "
+                 f"chown -R {owner}:ext_obb_rw {OBB_DIR} && chmod 660 {target} && restorecon -R {OBB_DIR}")
+    size = int(adb("shell", "stat", "-c", "%s", target))
+    if size != obb.stat().st_size:
+        raise RuntimeError(f"OBB on the device has {size} bytes, expected {obb.stat().st_size}")
+
+
+def alive() -> bool:
+    return bool(adb("shell", "pidof", PACKAGE, check=False).strip())
+
+
+def timed_shots(output: Path, shots: list[int]) -> None:
+    started = time.monotonic()
+    for second in shots:
+        time.sleep(max(0.0, second - (time.monotonic() - started)))
+        (output / f"shot_{second}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+
+
+def frames_until_exit(output: Path, limit: int = 600) -> None:
+    deadline = time.monotonic() + limit
+    number = 0
+    time.sleep(3)
+    while alive() and time.monotonic() < deadline:
+        number += 1
+        (output / f"frame_{number:03d}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+        time.sleep(0.4)
+
+
+def run(output: Path, shots: list[int], scenes: str) -> bool:
+    """Launch the game and take the screenshots. Returns whether it ended as expected."""
+    extra = f" -e unity '-iamfish-smoke-test -iamfish-smoke-scenes={scenes}'" if scenes else ""
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("logcat", "-G", "16M")
+    adb("logcat", "-c", check=False)
+    with (output / "logcat.txt").open("w") as log:
+        logger = subprocess.Popen(["adb", "logcat", "-v", "time"], stdout=log, stderr=log)
+        try:
+            adb("shell", f"am start -n {ACTIVITY}{extra}")
+            if scenes:
+                frames_until_exit(output)
+                return "[SmokeTest] SUMMARY" in (output / "logcat.txt").read_text(errors="replace")
+            timed_shots(output, shots)
+            return alive()
+        finally:
+            logger.terminate()
+            logger.wait()
+
+
+def before_exit(text: str) -> str:
+    """Drop what follows the smoke summary: closing the player crashes in the ARM translator."""
+    return text.partition("[SmokeTest] SUMMARY")[0]
+
+
+def summarize(text: str, alive: bool) -> dict:
+    text = before_exit(text)
+    exceptions = collections.Counter(match.strip() for match in EXCEPTION.findall(text))
+    crashes = [line for line in text.splitlines() if CRASH.search(line) and PACKAGE in line]
+    mounted = OBB_NAME in text
+    passed = alive and mounted and not exceptions and not crashes
+    return {"status": "PASSED" if passed else "FAILED", "alive": alive, "obb_mounted": mounted,
+            "crashes": crashes[:20], "exceptions": dict(exceptions.most_common(40))}
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run the Android build on the local emulator.")
+    parser.add_argument("--build", type=Path, default=DEFAULT_BUILD)
+    parser.add_argument("--shots", default="30,60,120")
+    parser.add_argument("--skip-install", action="store_true")
+    parser.add_argument("--scenes", default="")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    shots = sorted(int(value) for value in args.shots.split(","))
+    output = ROOT / "outputs/android_emulator" / datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    output.mkdir(parents=True)
+    start_emulator(output)
+    if not args.skip_install:
+        install(args.build)
+    finished = run(output, shots, args.scenes)
+    report = summarize((output / "logcat.txt").read_text(errors="replace"), finished)
+    (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report, indent=1)[:4000])
+    print(output)
+    return 0 if report["status"] == "PASSED" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
