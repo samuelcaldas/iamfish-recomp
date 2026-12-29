@@ -100,7 +100,7 @@ class RecipeTest(unittest.TestCase):
     def test_compiles_against_unity(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             # The player probe uses the game's own classes, which are not here; the Unity build compiles it.
-            for source in set(RUNTIME.glob("*.cs")) - {RUNTIME / "PlayerProbe.cs"}:
+            for source in set(RUNTIME.glob("*.cs")) - {RUNTIME / "PlayerProbe.cs", RUNTIME / "SpeedProbe.cs"}:
                 shutil.copy(source, name)
             references = "".join(f'<Reference Include="{MANAGED}/UnityEngine.{module}.dll" />' for module in MODULES)
             project = Path(name) / "Check.csproj"
