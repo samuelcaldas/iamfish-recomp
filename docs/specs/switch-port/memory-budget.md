@@ -39,7 +39,9 @@ The emulator gives the game 3274 MiB, as full mode does. The partial Android bui
 | Main menu shown | 1.1 GiB |
 | Loading `Gold_1_Master` | above 3.2 GiB, the load fails |
 
-`scripts/switch/census_textures.py` reads what the packaged data asks for: `Gold_1_Master` alone holds 891 MiB of textures and 348 MiB of meshes, without the assets it shares with other scenes. The texture plan of the [GLES3 readiness](../hdrp-urp-visual-remediation/gles3-readiness.md) is therefore required for the Switch.
+`scripts/switch/census_textures.py` reads what the packaged data asks for: `Gold_1_Master` alone held 891 MiB of textures and 348 MiB of meshes, without the assets it shares with other scenes. The texture plan of the [GLES3 readiness](../hdrp-urp-visual-remediation/gles3-readiness.md) is therefore required for the Switch.
+
+With the texture plan applied (build `d8f1ee3130434df88f4b3d8e2ba4a6b2`), `Gold_1_Master` holds 243 MiB of textures and 348 MiB of meshes, loads, and the game uses 2,551 to 2,852 MiB of 3,274 in that level. Meshes leave little to gain: most already use half precision, and only 125 MiB of the project's 3,155 MiB keep a second copy for scripts.
 
 ## What is still unmeasured
 

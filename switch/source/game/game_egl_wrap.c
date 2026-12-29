@@ -6,6 +6,7 @@
 #include "game_egl.h"
 #include <GLES3/gl3.h>
 #include "game_egl_wrap.h"
+#include "game_gl_copy.h"
 #include "game_gl_formats.h"
 #include "game_gl_names.h"
 #include "game_bridge.h"
@@ -214,7 +215,8 @@ __eglMustCastToProperFunctionPointerType iamfish_egl_get_proc_address(const char
             return WRAPPED[i].address;
         }
     }
-    return (__eglMustCastToProperFunctionPointerType)game_gl_watch_formats(name, (void *)eglGetProcAddress(name));
+    void *real = game_gl_replace_copy(name, (void *)eglGetProcAddress(name));
+    return (__eglMustCastToProperFunctionPointerType)game_gl_watch_formats(name, real);
 }
 
 void *iamfish_graphics_symbol(const char *name) {
