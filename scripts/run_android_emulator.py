@@ -15,6 +15,9 @@ Arguments:
     --build DIR      folder with IAmFish.apk and IAmFish.main.obb (default: runtime builds/android/current)
     --shots LIST     seconds after launch at which a screenshot is taken
     --press LIST     seconds after launch at which the controller's A button is pressed
+    --touch LIST     what fingers do: SECOND:tap:X:Y or SECOND:drag:X1:Y1:X2:Y2:MS, separated by commas. X and Y are
+                     parts of the screen from its top left corner, from 0 to 1
+    --tilt LIST      SECOND:X:Y:Z readings of the emulator's accelerometer in m/s2. Flat is 0:0:9.8, upright 0:9.8:0
     --serial ID      use this connected phone instead of the emulator. Nothing else may choose a phone: without this
                      option the script talks to emulators only. On a phone only the game's own log is read, the
                      phone's log is not cleared, and pictures are taken only while the game is in front
@@ -51,6 +54,7 @@ AVD = "iamfish"
 DEFAULT_BUILD = Path.home() / "source/iamfish-runtime/builds/android/current"
 OBB_DIR = f"/data/media/0/Android/obb/{PACKAGE}"
 OBB_NAME = f"main.1.{PACKAGE}.obb"
+PRESS = ["shell", "input", "gamepad", "keyevent", "KEYCODE_BUTTON_A"]
 EXCEPTION = re.compile(r"E/Unity\s*\(\s*\d+\): (\w*(?:Exception|Error): .*)")
 CRASH = re.compile(r"Fatal signal|FATAL EXCEPTION|has died|CRASH")
 
@@ -125,15 +129,46 @@ def alive() -> bool:
     return bool(adb("shell", "pidof", PACKAGE, check=False).strip())
 
 
-def timed_shots(output: Path, shots: list[int], presses: list[int]) -> None:
+def touch_command(kind: str, values: list[str], size: tuple[int, int]) -> list[str]:
+    """The adb command of one touch. Raises ValueError when it is not a tap or a drag inside the screen."""
+    parts = {"tap": 2, "drag": 4}.get(kind)
+    if parts is None or len(values) != (parts if kind == "tap" else parts + 1):
+        raise ValueError(f"not a touch: {kind}:{':'.join(values)}")
+    places = [float(value) for value in values[:parts]]
+    if not all(0 <= place <= 1 for place in places):
+        raise ValueError(f"outside the screen: {places}")
+    points = [str(round(place * size[index % 2])) for index, place in enumerate(places)]
+    return ["shell", "input", "touchscreen", "tap" if kind == "tap" else "swipe", *points, *values[parts:]]
+
+
+def finger_steps(touches: str, tilts: str, size: tuple[int, int]) -> list[tuple[float, list[str]]]:
+    """Seconds and adb commands of --touch and --tilt."""
+    steps = []
+    for item in filter(None, touches.split(",")):
+        second, kind, *values = item.split(":")
+        steps.append((float(second), touch_command(kind, values, size)))
+    for item in filter(None, tilts.split(",")):
+        second, *axes = item.split(":")
+        steps.append((float(second), ["emu", "sensor", "set", "acceleration", ":".join(str(float(axis)) for axis in axes)]))
+    return steps
+
+
+def screen_size() -> tuple[int, int]:
+    """Width and height as the game sees them, always landscape."""
+    sides = sorted(int(side) for side in re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    return sides[1], sides[0]
+
+
+def timed_shots(output: Path, shots: list[int], steps: list[tuple[float, list[str]]]) -> None:
     started = time.monotonic()
-    for second, press in sorted([(shot, False) for shot in shots] + [(press, True) for press in presses]):
+    timeline = [(shot, None) for shot in shots] + steps
+    for second, step in sorted(timeline, key=lambda item: item[0]):
         time.sleep(max(0.0, second - (time.monotonic() - started)))
         if on_phone() and not in_front():
             print(f"second {second}: the game is not in front, skipped", file=sys.stderr)
             continue
-        if press:
-            adb("shell", "input", "gamepad", "keyevent", "KEYCODE_BUTTON_A")
+        if step is not None:
+            adb(*step)
             continue
         (output / f"shot_{second}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
 
@@ -148,7 +183,7 @@ def frames_until_exit(output: Path, limit: int = 600) -> None:
         time.sleep(0.4)
 
 
-def run(output: Path, shots: list[int], scenes: str, presses: list[int], arguments: str = "") -> bool:
+def run(output: Path, shots: list[int], scenes: str, steps: list[tuple[float, list[str]]], arguments: str = "") -> bool:
     """Launch the game and take the screenshots. Returns whether it ended as expected."""
     extra = f" -e unity '-iamfish-smoke-test -iamfish-smoke-scenes={scenes}'" if scenes else ""
     if arguments and not scenes:
@@ -168,7 +203,7 @@ def run(output: Path, shots: list[int], scenes: str, presses: list[int], argumen
             if scenes:
                 frames_until_exit(output)
                 return "[SmokeTest] SUMMARY" in (output / "logcat.txt").read_text(errors="replace")
-            timed_shots(output, shots, presses)
+            timed_shots(output, shots, steps)
             return alive()
         finally:
             logger.terminate()
@@ -195,6 +230,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--build", type=Path, default=DEFAULT_BUILD)
     parser.add_argument("--shots", default="30,60,120")
     parser.add_argument("--press", default="")
+    parser.add_argument("--touch", default="")
+    parser.add_argument("--tilt", default="")
     parser.add_argument("--serial", default="")
     parser.add_argument("--arguments", default="")
     parser.add_argument("--skip-install", action="store_true")
@@ -212,7 +249,10 @@ def main(argv: list[str] | None = None) -> int:
         start_emulator(output)
     if not args.skip_install:
         install(args.build)
-    finished = run(output, shots, args.scenes, [int(value) for value in args.press.split(",") if value], args.arguments)
+    steps = [(float(value), PRESS) for value in args.press.split(",") if value]
+    if args.touch or args.tilt:
+        steps += finger_steps(args.touch, args.tilt, screen_size())
+    finished = run(output, shots, args.scenes, steps, args.arguments)
     report = summarize((output / "logcat.txt").read_text(errors="replace"), finished)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=1)[:4000])

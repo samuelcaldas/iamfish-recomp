@@ -18,7 +18,9 @@ Arguments:
                     left stick, I J K L the right stick, Q and O the triggers, E and U L and R, C is X, V is Y, P is +, M is -). SECOND:KEY:HOLD holds it for HOLD seconds
     --after TEXT    wait for this text in the game log, at most until --seconds, then do --then-shots and --then-keys.
                     Loading times change by minutes between runs, so use this for anything inside a level
-    --then-shots, --then-keys   as --shots and --keys, with seconds counted from that line. The run ends 5 s after the last
+    --touch LIST    one finger, as SECOND:X:Y for a tap or SECOND:X1:Y1:X2:Y2:HOLD for a drag that then stays HOLD seconds.
+                    Places are pixels of the 1280x720 screen. The emulator takes its mouse as the finger
+    --then-shots, --then-keys, --then-touch   as --shots, --keys and --touch, with seconds counted from that line. The run ends 5 s after the last
     --arguments S   player arguments, written to switch/iamfish/arguments.txt for this run only
     --debug         also print the emulator's debug messages
 
@@ -97,6 +99,24 @@ def key_events(text: str) -> list[tuple[float, str]]:
     return events
 
 
+def touch_events(text: str) -> list[tuple[float, str]]:
+    """Shell commands of the finger. Raises ValueError for an item that is neither a tap nor a drag."""
+    events = []
+    for item in filter(None, text.split(",")):
+        numbers = [float(value) for value in item.split(":")]
+        if len(numbers) not in (3, 6):
+            raise ValueError(f"not a touch: {item}")
+        moment, *places = numbers
+        start = f"{places[0]:.0f} {places[1]:.0f}"
+        events.append((moment, f"{FOCUS}; xdotool mousemove {start}; sleep 0.2; xdotool mousedown 1"))
+        if len(places) == 2:
+            events.append((moment + KEY_HOLD_SECONDS, "xdotool mouseup 1"))
+            continue
+        events.append((moment + KEY_HOLD_SECONDS, f"xdotool mousemove {places[2]:.0f} {places[3]:.0f}"))
+        events.append((moment + KEY_HOLD_SECONDS + places[4], "xdotool mouseup 1"))
+    return events
+
+
 def bind_letters(config: Path) -> None:
     """Put + and - on the P and M keys: the emulator does not recognise its own default keys for them."""
     if not config.is_file():
@@ -161,6 +181,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--after", default="")
     parser.add_argument("--then-shots", default="")
     parser.add_argument("--then-keys", default="")
+    parser.add_argument("--touch", default="")
+    parser.add_argument("--then-touch", default="")
     parser.add_argument("--arguments", default="")
     parser.add_argument("--debug", action="store_true")
     return parser.parse_args()
@@ -177,8 +199,8 @@ def main() -> int:
     bind_letters(RUNTIME / "emulator/Config.json")
     game_log = args.sd / GAME_LOG
     game_log.unlink(missing_ok=True)
-    events = shot_events(whole_numbers(args.shots)) + key_events(args.keys)
-    later = shot_events(whole_numbers(args.then_shots), "shot_then_") + key_events(args.then_keys)
+    events = shot_events(whole_numbers(args.shots)) + key_events(args.keys) + touch_events(args.touch)
+    later = shot_events(whole_numbers(args.then_shots), "shot_then_") + key_events(args.then_keys) + touch_events(args.then_touch)
     script = container_script(args.seconds, events, args.debug, args.after, later)
     longest = args.seconds + int(max((moment for moment, _ in later), default=0))
     arguments = args.sd / ARGUMENTS

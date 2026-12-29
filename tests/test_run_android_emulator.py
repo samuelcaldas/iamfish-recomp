@@ -42,9 +42,22 @@ class PressTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(runner, 'adb', adb), \
                 mock.patch.object(runner.time, 'sleep'):
-            runner.timed_shots(Path(folder), [2, 9], [5])
+            runner.timed_shots(Path(folder), [2, 9], [(5.0, runner.PRESS)])
             self.assertEqual(sorted(path.name for path in Path(folder).iterdir()), ['shot_2.png', 'shot_9.png'])
         self.assertEqual(calls, ['screencap', 'input', 'screencap'])
+
+
+class FingerTests(unittest.TestCase):
+    def test_places_are_parts_of_the_screen(self):
+        steps = runner.finger_steps('3:tap:0.5:0.25,4:drag:0:0:1:1:800', '5:0:4.9:8.5', (1280, 720))
+        self.assertEqual(steps[0], (3.0, ['shell', 'input', 'touchscreen', 'tap', '640', '180']))
+        self.assertEqual(steps[1][1][3:], ['swipe', '0', '0', '1280', '720', '800'])
+        self.assertEqual(steps[2][1], ['emu', 'sensor', 'set', 'acceleration', '0.0:4.9:8.5'])
+
+    def test_refuses_places_outside_and_unknown_kinds(self):
+        for bad in ('1:tap:2:0', '1:push:0:0', '1:drag:0:0:1:1'):
+            with self.assertRaises(ValueError):
+                runner.finger_steps(bad, '', (1280, 720))
 
 
 class DeviceTests(unittest.TestCase):

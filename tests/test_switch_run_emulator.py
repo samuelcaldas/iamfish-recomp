@@ -63,6 +63,14 @@ class RunEmulatorTest(unittest.TestCase):
     def test_nro_carries_the_metadata_the_emulator_requires(self):
         self.assertIn("--nacp=", (ROOT / "switch" / "Makefile").read_text(encoding="utf-8"))
 
+    def test_a_finger_taps_or_drags(self) -> None:
+        self.assertEqual([moment for moment, _ in run_emulator.touch_events("5:640:360")], [5.0, 5.5])
+        drag = run_emulator.touch_events("5:10:20:30:40:2")
+        self.assertEqual([moment for moment, _ in drag], [5.0, 5.5, 7.5])
+        self.assertIn("mousemove 30 40", drag[1][1])
+        with self.assertRaises(ValueError):
+            run_emulator.touch_events("5:10")
+
 
 if __name__ == "__main__":
     unittest.main()
