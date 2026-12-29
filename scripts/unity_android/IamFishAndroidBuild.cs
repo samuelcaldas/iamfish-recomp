@@ -148,6 +148,8 @@ public static class IamFishAndroidBuild
         PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, PackageId);
         PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel24;
         PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel30;
+        // The extracted project has version code 0, and Gradle accepts only positive numbers.
+        PlayerSettings.Android.bundleVersionCode = Math.Max(1, PlayerSettings.Android.bundleVersionCode);
         PlayerSettings.Android.useAPKExpansionFiles = true;
         EditorUserBuildSettings.androidBuildSystem = AndroidBuildSystem.Gradle;
         EditorUserBuildSettings.androidBuildSubtarget = MobileTextureSubtarget.ASTC;

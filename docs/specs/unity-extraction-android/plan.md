@@ -68,7 +68,7 @@ Readiness findings, ranked blockers and open decisions: [Android Runtime Readine
 - Signing uses Unity's debug keystore. No release keystore is involved.
 
 ### 5.3 Size handling
-- The Linux player data is `10.6 GiB` (measured from `builds/linux/current/IAmFish_Data`, mostly `.resS` streams). Unity's expansion-file mode puts it in one main OBB (`main.<version>.<package>.obb`), so the APK keeps only code and small resources.
+- The Linux player data is `10.6 GiB` (measured from `builds/linux/current/IAmFish_Data`, mostly `.resS` streams). Unity's expansion-file mode puts it in one main OBB (written as `IAmFish.main.obb`; the device needs it at `Android/obb/<package>/main.<version code>.<package>.obb`), so the APK keeps only code and small resources.
 - The build checks the projected OBB before starting (`obb_projection`), and the artifacts after the build: one OBB, its size against `--max-obb-gib`, APK size under 4 GiB, and `lib/arm64-v8a/{libunity,libil2cpp}.so` present with no other ABI.
 - The OBB has to be pushed next to the APK: `adb push main.1.com.example.iamfishport.obb /sdcard/Android/obb/com.example.iamfishport/`. `adb install` copies only the APK.
 - ASTC conversion may shrink the payload; the projection is an estimate from PC data. The first real build measures it.

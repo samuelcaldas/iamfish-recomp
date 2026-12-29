@@ -10,7 +10,7 @@ Purpose:
        sandbox. The shared project gets the same changes as the Linux build (URP migration, Editor
        scripts). Android player settings go to a copy of ProjectSettings, so the Linux build is unaffected.
        The runtime fixes of `scripts/install_android_runtime.py` are applied on every build.
-       Output: `<output-root>/<run-id>/IAmFish.apk` and `main.<version>.<package>.obb`. On success,
+       Output: `<output-root>/<run-id>/IAmFish.apk` and `IAmFish.main.obb`. On success,
        `<output-root>/current` points at the run.
 
     The payload goes into the main OBB (expansion file), so the APK holds code and small resources only.
@@ -35,7 +35,7 @@ Outputs:
     generated/android-prerequisites-report.json   (--check-only)
     generated/android-build-report.json           (build)
     generated/logs/unity_android_build.log        (editor log, tag [IamFishAndroidBuild])
-    <output-root>/<run-id>/IAmFish.apk, main.*.obb
+    <output-root>/<run-id>/IAmFish.apk, IAmFish.main.obb
 
 Exit codes: 0 PASSED or PREFLIGHT_PASSED, 2 BLOCKED (missing prerequisite or size gate), 1 FAILED,
 3 bad arguments or storage error.
@@ -238,7 +238,7 @@ def verify_artifacts(output: Path, max_obb_bytes: int, editor: Path) -> dict[str
         errors.append(f"APK contains other ABIs: {contents['extra_abis']}")
     if result["apk"]["bytes"] > MAX_APK_BYTES:
         errors.append(f"APK larger than {MAX_APK_BYTES // GIB} GiB")
-    obbs = sorted(output.glob("main.*.obb"))
+    obbs = sorted(output.glob("*.obb"))
     if len(obbs) != 1:
         errors.append(f"expected one main OBB, found {len(obbs)}")
         return result

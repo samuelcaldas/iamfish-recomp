@@ -186,7 +186,7 @@ class ArtifactTests(unittest.TestCase):
     def verify(self, obb_bytes: int | None, names: list[str] = GOOD_APK_ENTRIES, limit: int = 2 * prereq.GIB) -> dict:
         make_apk(self.output / android.APK_NAME, names)
         if obb_bytes is not None:
-            (self.output / "main.1.com.example.iamfishport.obb").write_bytes(b"\0" * obb_bytes)
+            (self.output / "IAmFish.main.obb").write_bytes(b"\0" * obb_bytes)
         return android.verify_artifacts(self.output, limit, self.editor)
 
     def test_good_arm64_build_has_no_errors(self) -> None:
@@ -293,6 +293,7 @@ class EditorContractTests(unittest.TestCase):
         self.assertIn("AndroidSdkVersions.AndroidApiLevel30", self.source)
         self.assertIn("MobileTextureSubtarget.ASTC", self.source)
         self.assertIn("useAPKExpansionFiles = true", self.source)
+        self.assertIn("bundleVersionCode = Math.Max(1, ", self.source)
 
     def test_log_tag_matches_the_parser(self) -> None:
         self.assertIn('"[IamFishAndroidBuild]"', self.source)
