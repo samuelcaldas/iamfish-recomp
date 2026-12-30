@@ -7,7 +7,7 @@ This sets out the memory budget for the Switch port in two modes. The numbers ar
 ## Verdict
 
 - **Full mode: fits the planned peak, with little headroom.** The largest planned scene (Flying_3_Master) peaks at about 1.73 GB of textures today, and 0.98 GB once its lightmaps are converted, against a budget of about 3.2 GB. Today that leaves about 1.5 GB for meshes, GPU buffers, the IL2CPP heap and loader copies. None of those is measured yet.
-- **Applet mode: not assessed.** No figure exists for it. Applet mode should not be assumed to work with the full-mode plan until it is measured.
+- **Applet mode: not assessed.** No figure exists for it. The game stops with a message when the program has less than 3000 MiB (`game_console_report_nx.c`).
 - **The unmeasured items decide the outcome.** Meshes, the IL2CPP heap, GPU allocations and the loader's copies of each library are all missing from the numbers.
 
 ## Inputs

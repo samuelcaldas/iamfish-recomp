@@ -39,6 +39,7 @@ typedef struct android_thread {
     uint32_t attributes;
     int in_use;
     int finished;
+    char name[16]; /* as Unity gave it, cut like on Android */
     void *specific[ANDROID_MAX_KEYS];
     int errno_value; /* bionic errno of this thread */
     Thread *native; /* the libnx thread; for the main thread it is not `handle` */
@@ -61,6 +62,8 @@ int android_pthread_join(android_thread *record, void **result);
 int android_pthread_detach(android_thread *record);
 void android_pthread_exit(void *value);
 int android_pthread_setname(android_thread *record, const char *name); /* also picks the cores of the thread */
+/* Calls back for each living thread of the game, with its place in the table, while no thread can start or go. */
+void android_pthread_visit(void (*visit)(void *context, size_t place, const android_thread *record), void *context);
 int android_pthread_equal(android_thread *left, android_thread *right);
 int android_pthread_attr_init(bionic_pthread_attr *attr);
 int android_pthread_attr_destroy(bionic_pthread_attr *attr);

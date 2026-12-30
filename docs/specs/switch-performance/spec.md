@@ -21,6 +21,31 @@ Every level holds 30 frames per second on a console in handheld mode (1280x720 s
 - `-iamfish-speed-probe`: Unity's own timers; `[iamfish-clock]` times each step of the main thread and counts the physics steps of a frame (an optimised package has no markers for them). Check `time x1.0` and the pictures: a dead fish or an open menu stops the game and looks faster.
 - `scripts/switch/run_emulator.py` runs in handheld mode; `--docked` for the other.
 
+- `-iamfish-console-report`: every 5 s the Switch layer logs frame times, how busy each core, each thread and the graphics chip are, the clocks and the temperature. It only reads. Each start also logs, without any argument, the system version, the memory, the cores allowed and the clocks.
+- `scripts/switch/console_card.py`: puts a package on a console over USB and brings back `iamfish.log` and the new crash reports.
+
+## Measuring on a console
+1. Make a package folder with `assemble_sd.py --sd DIR`, run it once in the emulator with the same arguments, then `console_card.py --install DIR --arguments "..."`.
+2. Close the USB program on the console. Hold R while starting an installed game, and open I Am Fish from the homebrew menu. Opened from the album, that menu has too little memory, and the game says so and stops.
+3. When the game has ended, open the USB program again and run `console_card.py --collect`.
+
+Arguments of the first run: `-iamfish-console-report -iamfish-speed-probe -iamfish-cycle=half,lod`. Start the first level from the menu, skip the opening, and leave the fish still in the bowl for two minutes. Reading it: `half` helps when pixels are the limit, `lod` when triangles or the count of objects are. A graphics chip near 100 % is the limit; a main thread near 100 % with an idle graphics chip means the processor is.
+
+## Threads
+| Core | Who |
+|---|---|
+| 0 | Unity's main thread; job threads when it waits |
+| 1 | Unity's drawing thread, alone |
+| 2 | Job threads, sound, loading, garbage collection; those without a fixed core may move to 0 or 1 |
+| 3 | the system; the start of the log tells whether the game may use it |
+
+All run at priority `0x3B`, the one at which Horizon shares a core between equal threads ([why](../../../switch/source/android/android_pthread.h)). Unity records the draws on the main thread and the drawing thread sends them. Graphics jobs, which would spread the recording over more cores, [need Vulkan](https://docs.unity3d.com/2020.3/Documentation/Manual/class-PlayerSettingsAndroid.html) and do nothing with OpenGL ES.
+
+Known gap: Unity does not find its `boot.config` on Switch (`no boot config - using default values` in the log), so settings such as the number of job threads cannot be given that way yet.
+
+## Processor boost while loading
+The system offers games a mode with the processor at 1785 instead of 1020 MHz and the graphics chip at 76.8 MHz ([table](https://switchbrew.org/wiki/PTM_services)). It suits loading only. Planned after the first console run, so that the run shows how long loading takes without it.
+
 ## Decision rule for the graphics driver
 - Ignoring the draws barely helps: stay on Mesa and reduce Unity's work.
 - It helps a lot and the time is inside OpenGL calls: replace the driver, with an ADR. Candidates: `deko3d` under a GLES3 layer (the Megabonk port did this), or Vulkan with NVK (the Sonic Dream Team port did this).

@@ -12,6 +12,7 @@
 
 #include "android/android_package.h"
 #include "android/android_signals_stress.h"
+#include "game/game_console_report.h"
 #include "game/game_gl_bench.h"
 #include "game/game_gl_frames.h"
 #include "game/game_gl_probe.h"
@@ -72,6 +73,16 @@ static int open_log(void) {
     return 0;
 }
 
+/* The homebrew menu opened from the album gets a few hundred MiB, and the game would crash while loading. */
+static int check_memory(void) {
+    if (!game_console_memory_enough()) {
+        show_message("Not enough memory: the homebrew menu was opened from the album.",
+                     "Hold R while you start any installed game, and open I Am Fish from the menu that appears.");
+        return -1;
+    }
+    return 0;
+}
+
 static int check_data_folder(void) {
     DIR *dir = opendir(IAMFISH_DATA_ROOT);
     if (dir == NULL) {
@@ -119,8 +130,11 @@ static int run_game(void) {
         show_message("Unity did not start.", "Details are in iamfish.log.");
         return -1;
     }
+    game_console_report_start(android_package_arguments());
     while (appletMainLoop() && iamfish_android_render_frame()) {
+        game_console_report_frame();
     }
+    game_console_report_stop();
     iamfish_android_stop_player();
     return 0;
 }
@@ -129,9 +143,10 @@ static int run_startup(void) {
     if (open_log() != 0) {
         return -1;
     }
+    game_console_report_header();
     game_heap_bench("before the game");
     iamfish_log("main thread block at 0x%llx", (unsigned long long)iamfish_thread_pointer());
-    if (check_data_folder() != 0 || check_libraries() != 0) {
+    if (check_memory() != 0 || check_data_folder() != 0 || check_libraries() != 0) {
         return -1;
     }
     if (android_signals_stress_asked()) {

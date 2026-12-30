@@ -1,5 +1,6 @@
 /* Threads, attributes, thread-specific keys and pthread_once. The name that a
  * thread gets decides its cores (android_thread_cores.h). A finished detached thread is reclaimed when the next one starts. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <malloc.h>
 #include <string.h>
@@ -135,6 +136,18 @@ static android_thread *take_record(void)
     return found;
 }
 
+void android_pthread_visit(void (*visit)(void *context, size_t place, const android_thread *record), void *context)
+{
+    mutexLock(&table_lock);
+    for (size_t index = 0; index < ANDROID_MAX_PTHREADS; index++) {
+        const android_thread *record = &thread_pool[index];
+        if (record->in_use && record->handle.handle != 0 && !__atomic_load_n(&record->finished, __ATOMIC_ACQUIRE)) {
+            visit(context, index, record);
+        }
+    }
+    mutexUnlock(&table_lock);
+}
+
 static size_t requested_stack(const bionic_pthread_attr *attr)
 {
     if (attr == NULL || attr->stack_size == 0) {
@@ -159,6 +172,7 @@ int android_pthread_setname(android_thread *record, const char *name)
         return ANDROID_ERR_INVAL;
     }
     if (record != &foreign_record) {
+        snprintf(record->name, sizeof record->name, "%s", name);
         choose_cores(&record->handle, name);
     }
     return 0;
