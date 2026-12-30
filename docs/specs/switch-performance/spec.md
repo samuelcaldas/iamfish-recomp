@@ -170,6 +170,16 @@ Why: in the first view of Gold_1, 854 of 939 visible objects never move, and eac
 - Limits: the picture stays the same (compare the same place), the level's memory grows by less than 100 MiB, and the count of draws in the first view of Gold_1 falls by a third or more.
 - Out of scope for now: objects with levels of detail, plants (they move by their own place).
 
+## Fewer draws: candidates
+Read from the logs and `generated/merging-survey.json`, nothing built. The bowl's picture in level 1 has about 860 draws, 270 of them objects that throw shadows, and 430 to 580 objects in view. Most promising first:
+
+1. **Shadows of objects with levels of detail.** They keep their own shadow draws, because joining leaves them out; about 105 to 120 such objects are in view. Small ones could stop throwing a shadow, or throw it from the joined mesh of their simplest level.
+2. **Join objects of different materials.** The material alone keeps most still objects apart: 1282 joined draws would be 734 without it. Needs textures put together in arrays for the family `Layered`, or one material with the values in the vertices. The largest gain and the most work.
+3. **Hide small far objects sooner.** 140 to 190 of the objects in view are the shop's small things.
+4. **Larger cubes for joining** (40 m instead of 20): 822 instead of 1079 draws by the survey's simple count, but objects out of view are drawn more often, which costs vertices.
+
+Not worth work: equal materials under different names. 836 of 2998 repeat another, but nearly all belong to effects, not to the levels.
+
 ## Distant scenery
 Status: written, not yet tried in the editor or on the console.
 
