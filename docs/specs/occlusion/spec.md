@@ -15,3 +15,6 @@ The original levels have no occlusion data, so inside the pet shop the game also
 
 ## Checks
 `tests/test_bake_occlusion.py` (the link in the scene file). For each level, compare pictures and `-iamfish-speed-probe` numbers from the same place before and after.
+
+## Measured
+Gold_1, first view in the glass bowl (camera at the same place), Switch emulator, 2026-12-30: 2175 to about 1850 draws, about 330 to 282 ms for each frame, 3.2 to 3.8 frames per second. The picture is the same there. The other levels are computed, but not looked at or measured yet.
