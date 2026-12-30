@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the I Am Fish Android development APK (ARM64, IL2CPP, OpenGL ES 3) with the local Unity 2020.3.9f1 editor.
+"""Build the I Am Fish Android APK (ARM64, IL2CPP, OpenGL ES 3) with the local Unity 2020.3.9f1 editor.
 
 Purpose:
     1. `--check-only`: inventories every prerequisite (bundled SDK, NDK r19, embedded JDK 8, Gradle,
@@ -22,6 +22,7 @@ Args:
     --output-root PATH    Managed output root (default: <storage root>/builds/android).
     --license-file PATH   Unity .ulf licence (default: UNITY_LICENSE_FILE or ~/.local/share/unity3d/Unity/Unity_lic.ulf).
     --scenes SPEC         `all` (default) or comma-separated indices into the enabled Build Settings scenes.
+    --kind KIND           `development` (default; names of timers, watermark) or `release` (full speed, few timers).
     --max-obb-gib FLOAT   OBB size limit in GiB (default: 2). A sideload-only test build may raise it.
     --build-timeout INT   Editor timeout in seconds (default: 14400).
     --check-only          Inventory prerequisites only: no Unity, no lock, no writes except the report.
@@ -110,11 +111,12 @@ LONGEST_PHYSICS_SECONDS = 0.05
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Build the I Am Fish Android ARM64 IL2CPP development APK.")
+    parser = argparse.ArgumentParser(description="Build the I Am Fish Android ARM64 IL2CPP APK.")
     parser.add_argument("--project-dir", type=Path, default=None)
     parser.add_argument("--output-root", type=Path, default=OUTPUT_ROOT)
     parser.add_argument("--license-file", type=Path, default=None)
     parser.add_argument("--scenes", default="all")
+    parser.add_argument("--kind", choices=("development", "release"), default="development")
     parser.add_argument("--max-obb-gib", type=float, default=2.0)
     parser.add_argument("--build-timeout", type=int, default=14400)
     parser.add_argument("--check-only", action="store_true")
@@ -281,14 +283,14 @@ def limit_physics_steps(settings: Path) -> None:
     settings.write_text(changed, encoding="utf-8")
 
 
-def unity_flags(scenes: str) -> list[str]:
+def unity_flags(scenes: str, kind: str = "development") -> list[str]:
     return [
         str(UNITY_EDITOR_PATH), "-batchmode", "-nographics", "-quit",
         "-projectPath", "/work/unity_project",
         "-buildTarget", "Android",
         "-executeMethod", "IamFishAndroidBuild.BuildAndroidPlayer",
         "-iamfishAndroidOutput", f"/work/build_out/{APK_NAME}",
-        "-iamfishBuildScenes", scenes,
+        "-iamfishBuildScenes", scenes, "-iamfishBuildKind", kind,
         "-logFile", "/src/generated/logs/unity_android_build.log",
     ]
 
@@ -426,7 +428,7 @@ def run_build(args: argparse.Namespace, project: Path) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     BUILD_LOG_PATH.unlink(missing_ok=True)
     command = storage.local_prefix(project, overlay, LOGS_DIR, license_file, output, temp="android",
-                                   overrides={"ProjectSettings": settings}, asset_copies=lightmaps) + unity_flags(args.scenes)
+                                   overrides={"ProjectSettings": settings}, asset_copies=lightmaps) + unity_flags(args.scenes, args.kind)
     print(f"[build_unity_android] Building Android ARM64 IL2CPP in {output} (run={run_id})")
     started = time.monotonic()
     code, timed_out = run_editor(command, args.build_timeout)
@@ -472,7 +474,7 @@ def inventory(args: argparse.Namespace, project: Path) -> tuple[list[prereq.Chec
                      f"{selected}/{enabled} scenes; payload {payload / GIB:.2f} GiB, {payload_source})",
                      "Select fewer scenes with --scenes, or raise --max-obb-gib for a sideload-only build."),
     ]
-    facts = {"payload_bytes": payload, "payload_source": payload_source, "enabled_scenes": enabled,
+    facts = {"kind": args.kind, "payload_bytes": payload, "payload_source": payload_source, "enabled_scenes": enabled,
              "selected_scenes": selected, "projected_obb_bytes": projected, "library_present": library_present,
              "needed_free_bytes": needed, "free_bytes": free, "library_cache": str(cache)}
     return checks, facts
@@ -483,7 +485,7 @@ def write_report(path: Path, status: str, project: Path, checks: list[prereq.Che
     report = {
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "status": status,
-        "target": f"Android arm64-v8a IL2CPP development, OpenGLES3, placeholder package {PACKAGE_PLACEHOLDER}",
+        "target": f"Android arm64-v8a IL2CPP {facts.get("kind", "development")}, OpenGLES3, placeholder package {PACKAGE_PLACEHOLDER}",
         "project_dir": str(project),
         "prerequisites": [asdict(check) for check in checks],
         "blocked": [asdict(check) for check in prereq.blocked(checks)],

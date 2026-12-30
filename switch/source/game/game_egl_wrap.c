@@ -6,9 +6,11 @@
 #include "game_egl.h"
 #include <GLES3/gl3.h>
 #include "game_egl_wrap.h"
+#include "game_gl_bench.h"
 #include "game_gl_copy.h"
 #include "game_gl_formats.h"
 #include "game_gl_names.h"
+#include "game_gl_probe.h"
 #include "game_bridge.h"
 #include "game_display.h"
 #include "game_memory_log.h"
@@ -124,6 +126,16 @@ static void remember_binding(uintptr_t thread, EGLContext ctx, EGLSurface draw, 
     }
 }
 
+static void bench_each_thread(void) {
+    static int left = 2; /* the main thread first, then the drawing thread */
+    static uintptr_t last = 0;
+    if (left > 0 && last != current_thread() && game_gl_probe_now() != 0) {
+        left--;
+        last = current_thread();
+        game_gl_bench();
+    }
+}
+
 EGLBoolean iamfish_egl_make_current(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx) {
     uintptr_t thread = current_thread();
     EGLBoolean ok;
@@ -136,6 +148,7 @@ EGLBoolean iamfish_egl_make_current(EGLDisplay dpy, EGLSurface draw, EGLSurface 
         remember_binding(thread, ctx, draw, read);
         if (ctx != EGL_NO_CONTEXT) {
             game_gl_log_once();
+            bench_each_thread();
         }
     }
     return ok;
@@ -200,10 +213,13 @@ static void log_swap(EGLSurface surface, EGLBoolean ok) {
 
 EGLBoolean iamfish_egl_swap_buffers(EGLDisplay dpy, EGLSurface surface) {
     EGLBoolean ok = EGL_FALSE;
+    uint64_t started = 0;
     if (is_fake(surface)) {
         return EGL_TRUE;
     }
+    started = game_gl_probe_now();
     ok = eglSwapBuffers(dpy, surface);
+    game_gl_probe_frame(started, game_gl_probe_now());
     log_swap(surface, ok);
     game_memory_log_frame();
     return ok;
@@ -243,7 +259,8 @@ __eglMustCastToProperFunctionPointerType iamfish_egl_get_proc_address(const char
         }
     }
     void *real = game_gl_replace_copy(name, (void *)eglGetProcAddress(name));
-    return (__eglMustCastToProperFunctionPointerType)game_gl_watch_formats(name, real);
+    real = game_gl_watch_formats(name, real);
+    return (__eglMustCastToProperFunctionPointerType)game_gl_probe_wrap(name, real);
 }
 
 void *iamfish_graphics_symbol(const char *name) {

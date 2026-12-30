@@ -40,6 +40,15 @@ class RunEmulatorTest(unittest.TestCase):
         self.assertIn("until_second 9.0; xdotool keyup Down", script)
         self.assertEqual(subprocess.run(["bash", "-n"], input=script, text=True, check=False).returncode, 0)
 
+    def test_runs_handheld_and_without_the_debugger_when_asked(self):
+        slow = run_emulator.container_script(10, [], False)
+        fast = run_emulator.container_script(10, [], False, threads=False, docked=True)
+        self.assertIn("--enable-gdb-stub", slow)
+        self.assertIn("--disable-docked-mode", slow)
+        self.assertNotIn("--enable-gdb-stub", fast)
+        self.assertNotIn("--disable-docked-mode", fast)
+        self.assertEqual(subprocess.run(["bash", "-n"], input=fast, text=True, check=False).returncode, 0)
+
     def test_key_text_cannot_carry_a_command(self):
         with self.assertRaises(ValueError):
             run_emulator.key_events("5:Z;id")

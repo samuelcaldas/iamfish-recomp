@@ -14,13 +14,11 @@ namespace IamFish.Effects
 {
     /// <summary>
     /// Logs every few seconds what a frame costs: Unity's own timers and counters, and what the camera sees.
-    /// Starts only with its argument. "-iamfish-try=a,b" switches parts off to learn what each one costs: noshadow,
-    /// noopaque, nodepth, half (render scale 0.5), lod (LOD bias 0.5), near (far plane 60), nofeature, nopost.
+    /// Starts only with its argument. <see cref="SpeedTrials"/> switches parts off to learn what each one costs.
     /// </summary>
     internal sealed class SpeedProbe : MonoBehaviour
     {
         private const string Argument = "-iamfish-speed-probe";
-        private const string Try = "-iamfish-try=";
         private const float Interval = 5f;
         private const double Milliseconds = 1e-6;
         private static readonly string[] Timers =
@@ -38,12 +36,13 @@ namespace IamFish.Effects
 
         private readonly List<(string Name, ProfilerRecorder Recorder)> _timers = new List<(string, ProfilerRecorder)>();
         private readonly List<(string Name, ProfilerRecorder Recorder)> _counters = new List<(string, ProfilerRecorder)>();
-        private readonly HashSet<string> _off = new HashSet<string>();
+        private readonly SpeedTrials _trials = new SpeedTrials();
         private const int MarkerReports = 4;
         private const int MarkerFrames = 8;
 
         private int _frames;
         private int _reports;
+        private float _since;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void StartWhenAsked()
@@ -56,8 +55,6 @@ namespace IamFish.Effects
 
         private void Awake()
         {
-            string asked = Environment.GetCommandLineArgs().FirstOrDefault(part => part.StartsWith(Try, StringComparison.Ordinal));
-            _off.UnionWith((asked ?? Try).Substring(Try.Length).Split(','));
             const ProfilerRecorderOptions options = ProfilerRecorderOptions.Default | ProfilerRecorderOptions.SumAllSamplesInFrame;
             foreach (string name in Timers)
             {
@@ -79,34 +76,17 @@ namespace IamFish.Effects
         private void Update()
         {
             _frames++;
-            Apply();
+            if (_trials.Advance(View()))
+            {
+                _frames = 0;
+                _since = Time.realtimeSinceStartup;
+            }
         }
 
         /// <summary>The camera that draws last to the screen: cutscene cameras do not carry the main camera's tag.</summary>
         private static Camera View() =>
             Camera.allCameras.Where(view => view.targetTexture == null).OrderByDescending(view => view.pixelWidth * view.farClipPlane)
                 .FirstOrDefault();
-
-        private void Apply()
-        {
-            var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
-            if (pipeline == null)
-            {
-                return;
-            }
-            if (_off.Contains("noshadow")) pipeline.shadowDistance = 0f;
-            if (_off.Contains("noopaque")) pipeline.supportsCameraOpaqueTexture = false;
-            if (_off.Contains("nodepth")) pipeline.supportsCameraDepthTexture = false;
-            if (_off.Contains("half")) pipeline.renderScale = 0.5f;
-            if (_off.Contains("lod")) QualitySettings.lodBias = 0.5f;
-            Camera view = View();
-            if (view == null)
-            {
-                return;
-            }
-            if (_off.Contains("near")) view.farClipPlane = 60f;
-            if (_off.Contains("nopost")) view.GetUniversalAdditionalCameraData().renderPostProcessing = false;
-        }
 
         private IEnumerator Start()
         {
@@ -117,14 +97,15 @@ namespace IamFish.Effects
                 string times = string.Join(", ", _timers.Where(timer => timer.Recorder.Valid && timer.Recorder.Count > 0)
                     .Select(timer => $"{timer.Name} {Number(Mean(timer.Recorder) * Milliseconds)}"));
                 string counts = string.Join(", ", _counters.Select(counter => $"{counter.Name} {counter.Recorder.LastValue}"));
-                Debug.Log($"[iamfish-speed] {Number(_frames / Interval)} frames/s at {Screen.width}x{Screen.height}, {SystemInfo.renderingThreadingMode}; ms: {times}; {counts}");
-                Debug.Log($"[iamfish-seen] {Seen()}");
-                _frames = 0;
+                double rate = _frames / Math.Max(0.001, Time.realtimeSinceStartup - _since);
+                Debug.Log($"[iamfish-speed] {Number(rate)} frames/s ({_trials.Now}) at {Screen.width}x{Screen.height}, {SystemInfo.renderingThreadingMode}; ms: {times}; {counts}");
                 if (++_reports % MarkerReports == 0)
                 {
+                    Debug.Log($"[iamfish-seen] {Seen()}");
                     yield return Costliest();
-                    _frames = 0;
                 }
+                _frames = 0;
+                _since = Time.realtimeSinceStartup;
             }
         }
 

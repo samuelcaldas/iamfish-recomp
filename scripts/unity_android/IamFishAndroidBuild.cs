@@ -1,8 +1,8 @@
-// Editor-side Android player build for I Am Fish (ARM64, IL2CPP, OpenGL ES 3, development).
+// Editor-side Android player build for I Am Fish (ARM64, IL2CPP, OpenGL ES 3).
 //
 // Installed into Assets/Editor by scripts/build_unity_android.py and run headlessly with:
 //   -buildTarget Android -executeMethod IamFishAndroidBuild.BuildAndroidPlayer
-//     -iamfishAndroidOutput /work/build_out/IAmFish.apk [-iamfishBuildScenes all|0,2,...]
+//     -iamfishAndroidOutput /work/build_out/IAmFish.apk [-iamfishBuildScenes all|0,2,...] [-iamfishBuildKind development|release]
 //
 // Only core UnityEditor APIs are used, so this file also compiles in the Linux build.
 // The wrapper runs against a copy of ProjectSettings, so the settings below never reach the Linux build.
@@ -54,18 +54,19 @@ public static class IamFishAndroidBuild
             return;
         }
 
+        bool development = ReadArgument("-iamfishBuildKind") != "release";
         IamFishUrpSetup.ConfigureUrp();
         ConfigureSdkTools();
-        ConfigurePlayer();
+        ConfigurePlayer(development);
 
-        Debug.Log($"{Tag} Building Android ARM64 IL2CPP -> {output} (scenes={scenes.Length}, development=True)");
+        Debug.Log($"{Tag} Building Android ARM64 IL2CPP -> {output} (scenes={scenes.Length}, development={development})");
         var options = new BuildPlayerOptions
         {
             scenes = scenes,
             locationPathName = output,
             target = BuildTarget.Android,
             targetGroup = BuildTargetGroup.Android,
-            options = BuildOptions.Development,
+            options = development ? BuildOptions.Development : BuildOptions.None,
             extraScriptingDefines = new[] { "DISABLESTEAMWORKS" }
         };
 
@@ -135,8 +136,11 @@ public static class IamFishAndroidBuild
         EditorPrefs.SetBool("JdkUseEmbedded", true);
     }
 
-    private static void ConfigurePlayer()
+    private static void ConfigurePlayer(bool development)
     {
+        // Master optimises across the whole program, at the price of a longer build.
+        PlayerSettings.SetIl2CppCompilerConfiguration(BuildTargetGroup.Android,
+            development ? Il2CppCompilerConfiguration.Release : Il2CppCompilerConfiguration.Master);
         PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
         PlayerSettings.SetApiCompatibilityLevel(BuildTargetGroup.Android, ApiCompatibilityLevel.NET_4_6);
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
@@ -154,7 +158,7 @@ public static class IamFishAndroidBuild
         PlayerSettings.Android.useAPKExpansionFiles = true;
         EditorUserBuildSettings.androidBuildSystem = AndroidBuildSystem.Gradle;
         EditorUserBuildSettings.androidBuildSubtarget = MobileTextureSubtarget.ASTC;
-        EditorUserBuildSettings.development = true;
+        EditorUserBuildSettings.development = development;
     }
 
     // The Android default stores lightmaps in a limited range, and the converted baked light is HDR.

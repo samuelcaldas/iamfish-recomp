@@ -22,6 +22,8 @@ Arguments:
                     Places are pixels of the 1280x720 screen. The emulator takes its mouse as the finger
     --then-shots, --then-keys, --then-touch   as --shots, --keys and --touch, with seconds counted from that line. The run ends 5 s after the last
     --arguments S   player arguments, written to switch/iamfish/arguments.txt for this run only
+    --fast          without the debugger, which slows every instruction. Use it to measure speed; no threads.txt
+    --docked        run as on the television (1920x1080); without it, handheld (1280x720)
     --debug         also print the emulator's debug messages
 
 Environment:
@@ -129,9 +131,10 @@ def bind_letters(config: Path) -> None:
 
 
 def container_script(seconds: int, events: list[tuple[float, str]], debug: bool, text: str = "",
-                     later: list[tuple[float, str]] | None = None) -> str:
+                     later: list[tuple[float, str]] | None = None, threads: bool = True, docked: bool = False) -> str:
     """Shell run inside the container: virtual screen, emulator, timed keys and screenshots, stop."""
-    flags = "--enable-gdb-stub" + (" --enable-debug-logs" if debug else "")
+    flags = ("--enable-gdb-stub" if threads else "") + (" --enable-debug-logs" if debug else "")
+    flags += "" if docked else " --disable-docked-mode"
     lines = [
         "Xvfb :7 -screen 0 1280x720x24 >/dev/null 2>&1 &",
         "export DISPLAY=:7; sleep 2; cd /tmp",
@@ -144,7 +147,7 @@ def container_script(seconds: int, events: list[tuple[float, str]], debug: bool,
         lines.append(f"until_second {moment}; {command}")
     lines.extend(steps_after(text, later or [], seconds) or [f"until_second {seconds}"])
     lines.append("kill -0 $game 2>/dev/null && echo alive >/out/alive")
-    lines.append('[ -e /out/alive ] && timeout 60 gdb-multiarch -batch -ex "set architecture aarch64" '
+    lines.append(f'[ -e /out/alive ] && {str(threads).lower()} && timeout 60 gdb-multiarch -batch -ex "set architecture aarch64" '
                  '-ex "target remote :55555" -x /app/dump_threads.py >/out/threads.raw 2>&1')
     lines.append("kill $game 2>/dev/null; sleep 2; kill -9 $game 2>/dev/null; true")
     return "\n".join(lines)
@@ -184,6 +187,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--touch", default="")
     parser.add_argument("--then-touch", default="")
     parser.add_argument("--arguments", default="")
+    parser.add_argument("--fast", action="store_true")
+    parser.add_argument("--docked", action="store_true")
     parser.add_argument("--debug", action="store_true")
     return parser.parse_args()
 
@@ -201,7 +206,7 @@ def main() -> int:
     game_log.unlink(missing_ok=True)
     events = shot_events(whole_numbers(args.shots)) + key_events(args.keys) + touch_events(args.touch)
     later = shot_events(whole_numbers(args.then_shots), "shot_then_") + key_events(args.then_keys) + touch_events(args.then_touch)
-    script = container_script(args.seconds, events, args.debug, args.after, later)
+    script = container_script(args.seconds, events, args.debug, args.after, later, not args.fast, args.docked)
     longest = args.seconds + int(max((moment for moment, _ in later), default=0))
     arguments = args.sd / ARGUMENTS
     arguments.write_text(args.arguments, encoding="utf-8")

@@ -3,10 +3,17 @@
  * the libraries, runs the start-up sequence, and shows any error on screen until + is pressed.
  */
 #include <dirent.h>
+#include <limits.h>
+#include <malloc.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <switch.h>
 
+#include "android/android_package.h"
 #include "android/android_signals_stress.h"
+#include "game/game_gl_bench.h"
+#include "game/game_gl_probe.h"
 #include "iamfish_exports.h"
 #include "loader/loader_log.h"
 #include "loader/loader_platform.h"
@@ -16,6 +23,8 @@
 
 #define LIBRARY_DIR IAMFISH_DATA_ROOT "/lib"
 #define LOG_FILE IAMFISH_DATA_ROOT "/iamfish.log"
+#define NO_CHECKS_ARGUMENT "-iamfish-gl-noerror"
+#define HEAP_STEP_BYTES (4 << 20)
 #define LIBRARY_COUNT (sizeof LIBRARY_NAMES / sizeof LIBRARY_NAMES[0])
 
 static const char *const LIBRARY_NAMES[] = {"libunity.so", "libil2cpp.so"};
@@ -89,7 +98,18 @@ static int start_libraries(void) {
     return 0;
 }
 
+/* Mesa reads its variables when the game first opens the display. */
+static void prepare_graphics(void) {
+    const char *arguments = android_package_arguments();
+    game_gl_probe_start(arguments, armGetSystemTick, armGetSystemTickFreq());
+    if (strstr(arguments, NO_CHECKS_ARGUMENT) != NULL) {
+        setenv("MESA_NO_ERROR", "1", 1);
+        iamfish_log("gl: Mesa skips its checks");
+    }
+}
+
 static int run_game(void) {
+    prepare_graphics();
     if (iamfish_android_start_player() != 0) {
         show_message("Unity did not start.", "Details are in iamfish.log.");
         return -1;
@@ -104,6 +124,7 @@ static int run_startup(void) {
     if (open_log() != 0) {
         return -1;
     }
+    game_heap_bench("before the game");
     iamfish_log("main thread block at 0x%llx", (unsigned long long)iamfish_thread_pointer());
     if (check_data_folder() != 0 || check_libraries() != 0) {
         return -1;
@@ -118,9 +139,17 @@ static int run_startup(void) {
     return run_game();
 }
 
+/* The C library gives free memory back after almost every free and asks for it again at the next malloc, which costs
+ * more than the allocation. Nobody else can use that memory here, so it stays. */
+static void keep_free_memory(void) {
+    mallopt(M_TRIM_THRESHOLD, INT_MAX);
+    mallopt(M_TOP_PAD, HEAP_STEP_BYTES);
+}
+
 int main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
+    keep_free_memory();
     int status = iamfish_thread_attach();
     if (status != 0) {
         show_message("Out of memory while starting the main thread.", "Restart the console and try again.");
