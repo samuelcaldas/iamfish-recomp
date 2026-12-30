@@ -29,7 +29,7 @@ Every level holds 30 frames per second on a console in handheld mode (1280x720 s
 2. Close the USB program on the console. Hold R while starting an installed game, and open I Am Fish from the homebrew menu. Opened from the album, that menu has too little memory, and the game says so and stops.
 3. When the game has ended, open the USB program again and run `console_card.py --collect`.
 
-Arguments of the first run: `-iamfish-console-report -iamfish-speed-probe -iamfish-cycle=half,lod`. Start the first level from the menu, skip the opening, and leave the fish still in the bowl for two minutes. Reading it: `half` helps when pixels are the limit, `lod` when triangles or the count of objects are. A graphics chip near 100 % is the limit; a main thread near 100 % with an idle graphics chip means the processor is.
+Arguments of the first run: `-iamfish-console-report -iamfish-speed-probe -iamfish-cycle=shortshadow,half,lod`. Start the first level from the menu, skip the opening, and leave the fish still in the bowl for three minutes. Reading it: `shortshadow` shows what half the shadow distance saves, `half` helps when pixels are the limit, `lod` when triangles or the count of objects are. A graphics chip near 100 % is the limit; a main thread near 100 % with an idle graphics chip means the processor is.
 
 ## Threads
 | Core | Who |
@@ -72,6 +72,8 @@ Both threads work at the same time, and Unity's main thread is the longer one, s
 The times come from an emulator on a computer that did other work, so only comparisons within one run count. The frame rate itself moved between 12 and 18 with that work.
 
 What the main thread does in this view, measured with `[iamfish-clock]` at 17 frames per second: three physics steps 13 ms, particles and late scripts 5.5 ms, scripts 2 ms, drawing 30 ms with 8 ms of waiting for the drawing thread. At 30 frames per second there are two physics steps.
+
+These numbers were taken with shadows up to 30 m, a choice left in the settings of the test card. A new player gets 50 m: 1617 draws and 4.8 million triangles in the same view, 11 to 12 frames per second on a busy computer (measured 2026-12-30 with an empty card). Measure with an empty card. Whether 30 m becomes the first setting on Switch is decided with the console run.
 
 Not judged yet, because a desktop card hides it: triangles. 3.3 million in a frame are a lot for the console's graphics chip, so a change that lowers them (`lod`) may help there although the emulator shows nothing.
 
