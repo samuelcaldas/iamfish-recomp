@@ -8,7 +8,8 @@
 2. Validates: ELF64, little endian, AArch64, shared object, segments inside the file, no writable and executable page, no `PT_TLS`, no packed Android relocations.
 3. Reserves one contiguous image. The image is written in heap memory, moved to the code region, and each span then gets its final permission (R+X for code, RW for data).
 4. Applies relocations and reads `DT_INIT` and `DT_INIT_ARRAY` through the heap view, before the move takes that view away.
-5. Flushes the instruction cache, then runs the initializers.
+5. Flushes the instruction cache for the code only (the pages between code and data have no permission: a console stops
+   when they are flushed, the emulator does not notice), then runs the initializers.
 6. Calls `JNI_OnLoad(vm, NULL)` when the library exports it and the Android layer provides a VM.
 
 Start-up order (`loader_startup.c`): `iamfish_android_init`, `iamfish_game_init`, then for each library in order: load, initializers, `JNI_OnLoad`. This is the same order as Unity's `NativeLoader` in `libmain.so`, which calls `dlopen` and then `JNI_OnLoad` for each library.

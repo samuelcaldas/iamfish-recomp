@@ -165,6 +165,16 @@ static LoaderStatus map_library(const ElfReader *reader, const ElfFile *file, co
     return copy_segments(reader, file, module, map->write_base);
 }
 
+/* Only the code. The pages between spans have no permission, and a console stops when they are flushed. */
+static void flush_code(const LoaderMemBackend *mem, const LoaderModule *module) {
+    for (size_t i = 0; i < module->layout.span_count; i++) {
+        const ImageSpan *span = &module->layout.spans[i];
+        if (span->perm & IMAGE_PERM_EXEC) {
+            mem->flush_icache(loader_module_address(module, span->start), span->end - span->start);
+        }
+    }
+}
+
 /* Relocations, the initializer list, the permission change and the instruction cache. */
 static LoaderStatus finish_library(const ElfReader *reader, const ElfFile *file, const LoaderMemBackend *mem,
                                    LoaderModule *module, LoaderImageMap *map) {
@@ -176,7 +186,7 @@ static LoaderStatus finish_library(const ElfReader *reader, const ElfFile *file,
         status = mem->commit(map, &module->layout); /* the write view is gone after this */
     }
     if (status == LOADER_OK) {
-        mem->flush_icache(map->runtime_base, module->layout.size);
+        flush_code(mem, module);
     }
     return status;
 }

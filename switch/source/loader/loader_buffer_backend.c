@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "iamfish_exports.h"
 #include "loader_mem_backend.h"
 
 #define LOADER_TEST_RUNTIME_BASE 0x7100000000ull
@@ -36,8 +37,7 @@ static LoaderStatus buffer_commit(LoaderImageMap *map, const ImageLayout *layout
 }
 
 static void buffer_flush(uint64_t address, uint64_t size) {
-    (void)address;
-    (void)size;
+    iamfish_log("flush 0x%llx size 0x%llx", (unsigned long long)address, (unsigned long long)size);
 }
 
 const LoaderMemBackend *loader_buffer_backend(void) {

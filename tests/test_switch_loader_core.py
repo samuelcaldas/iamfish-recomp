@@ -56,6 +56,13 @@ class SyntheticLoaderTests(unittest.TestCase):
         self.assertEqual([int(v, 16) for v in run.values("init")], [BASE + FUNC_JNI, BASE + FUNC_F])
         self.assertEqual(run.symbol("f"), BASE + FUNC_F)
 
+    def test_only_code_is_flushed(self):
+        """Pages between spans have no permission; a console stops with a data abort when they are flushed."""
+        run = self.load(writer.SoSpec(symbols=self.base_symbols()))
+        flushed = [line.split("flush ")[1] for line in run.stderr.splitlines() if "flush " in line]
+        self.assertEqual(run.value("spans"), "2")
+        self.assertEqual(flushed, [f"{BASE:#x} size 0x2000"])
+
     def test_glob_dat_and_jump_slot(self):
         spec = writer.SoSpec(
             symbols=self.base_symbols(),
