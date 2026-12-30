@@ -6,7 +6,7 @@ Keep large writes on the mounted ~/source filesystem, under iamfish-runtime outs
 
 Approved by the user on 2026-12-29: "otimize o sistema de build e cache, reutilize cache e use o nvme". Both `~/source` and `/mnt/dados` are mechanical disks; the only fast drive holds the system.
 
-- One folder on the system drive may hold build data: `~/iamfish-fast` (`IAMFISH_FAST_ROOT`). It holds what Unity reads and writes in small pieces: the Unity project (`unity_project/`, target of the `generated/unity_project` link), every Unity Library and other build cache (`cache/`), and temporary files (`tmp/`).
+- One folder on the system drive may hold build data: `~/iamfish-fast` (`IAMFISH_FAST_ROOT`). It holds what Unity reads and writes in small pieces: the Unity project (`unity_project/`, target of the `generated/unity_project` link), every Unity Library and other build cache (`cache/`, also the downloads of Gradle), and temporary files (`tmp/`).
 - A job that needs space is refused when less than 60 GiB of the system drive would stay free, or when the drive is 90% full. The system comes first.
 - Finished players, packages, evidence, locks and the Switch card stay under `~/source/iamfish-runtime`.
 - The Library folder of the main project has a fixed name per target (`linux`, `android`), so moving the project does not cause a new import. Other projects keep a name made from their path. Linux and Android stay separate, because they import textures in different formats.

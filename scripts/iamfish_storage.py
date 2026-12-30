@@ -347,6 +347,10 @@ def local_prefix(project, overlay, logs, license_file=None, output=None, origina
         signing = check(SIGNING)
         signing.mkdir(parents=True, exist_ok=True)
         cmd += ["--bind", str(signing), str(Path.home() / ".android"), "--bind", str(signing), "/tmp/unity_home/.android"]
+        # Without a kept folder Gradle downloads its plugins at every build, and any network fault stops the build.
+        gradle = check(FAST / "cache/gradle")
+        gradle.mkdir(parents=True, exist_ok=True)
+        cmd += ["--bind", str(gradle), "/work/gradle", "--setenv", "GRADLE_USER_HOME", "/work/gradle"]
     if original and original.is_dir():
         cmd += ["--ro-bind", str(original), "/work/original"]
     for name in ("Assets", "Packages", "ProjectSettings", "UserSettings"):

@@ -209,3 +209,26 @@ public static class IamFishAndroidBuild
         }
     }
 }
+
+#if UNITY_ANDROID
+// Gradle checks the Java style of release builds with tools that it downloads. The Java code is Unity's own.
+public sealed class IamFishAndroidGradle : UnityEditor.Android.IPostGenerateGradleAndroidProject
+{
+    private const string SkipCheck = "\nandroid { lintOptions { checkReleaseBuilds false } }\n";
+
+    public int callbackOrder => 0;
+
+    public void OnPostGenerateGradleAndroidProject(string path)
+    {
+        string launcher = Path.Combine(Directory.GetParent(path).FullName, "launcher", "build.gradle");
+        if (!File.Exists(launcher))
+        {
+            throw new FileNotFoundException("The Gradle project has no launcher.", launcher);
+        }
+        if (!File.ReadAllText(launcher).Contains("checkReleaseBuilds false"))
+        {
+            File.AppendAllText(launcher, SkipCheck);
+        }
+    }
+}
+#endif
