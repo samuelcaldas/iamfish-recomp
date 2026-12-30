@@ -23,6 +23,7 @@ public static class IamFishMergeSurvey
             Scene scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
             Survey(scene, path);
             IamFishJoinStillObjects.Try(scene);
+            IamFishSimplifyVistas.Try(scene);
         }
         EditorApplication.Exit(0);
     }

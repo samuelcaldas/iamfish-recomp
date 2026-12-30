@@ -54,6 +54,7 @@ Handheld, stock clocks (processor 1020, graphics 307, memory 1331 MHz), system 2
 - **The graphics chip is the limit**: 93 to 99 % busy. Cores 0, 1 and 2 are 17, 42 and 12 % busy. The menu runs at 12 to 17 frames per second, also with the chip at 97 %.
 - A quarter of the pixels saves 79 ms, so work per pixel costs about 105 ms and the rest about 100 ms (estimate: triangles, shadow map, passes at full size). The goal is 33 ms: both halves must shrink, neither alone is enough.
 - The emulator drew with a desktop card and pointed at the processor. **Its frame rates say nothing about the graphics cost.** Work on the processor, threads and draw calls has no visible effect until the graphics chip is relieved.
+- Loading level 1 from the map takes about a minute and a half (17 to 20 reports of 5 s); the four minutes of a test also hold the cutscene. No thread is busy meanwhile: the loading threads use less than a third of a core, and for much of the time the main thread waits. So they probably wait for the card; not proven, and the faster processor mode may then help little.
 - Loading the opening took about two minutes. The temperature could not be read.
 
 ### What each part costs
@@ -143,6 +144,15 @@ Why: in the first view of Gold_1, 854 of 939 visible objects never move, and eac
 - Colliders, names and the object tree stay. Only the drawn parts are replaced.
 - Limits: the picture stays the same (compare the same place), the level's memory grows by less than 100 MiB, and the count of draws in the first view of Gold_1 falls by a third or more.
 - Out of scope for now: objects with levels of detail, plants (they move by their own place).
+
+## Distant scenery
+Status: written, not yet tried in the editor or on the console.
+
+- The Android build gives objects named `vista_*` with 5000 vertices or more a simpler mesh while it writes a level (`scripts/merging/IamFishSimplifyVistas.cs`). The project's scenes do not change. The editor argument `-iamfishNoSimplify` leaves them.
+- The tolerance is one pixel of the Switch screen (720 lines, 60 degrees) at the smallest distance between the object and any body of the level, with 20 m of room around each body. An object that near a body stays as it is.
+- Vertices within one cell of that size that face the same way and show the same sixteenth of the texture become one. All vertices of a cell share one place, so no gaps open.
+- A mesh that would lose less than a fifth of its vertices stays as it is.
+- Limits: no visible difference between two pictures of the same place through the shop's window and outdoors; fewer vertices in the probe's report.
 
 ## Acceptance
 - The probe's draw count agrees with Unity's own count.

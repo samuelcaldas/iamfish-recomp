@@ -140,7 +140,7 @@ internal sealed class JoinedMesh
         }
     }
 
-    private static int SizeOf(VertexAttributeDescriptor part)
+    internal static int SizeOf(VertexAttributeDescriptor part)
     {
         switch (part.format)
         {
