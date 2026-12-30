@@ -4,6 +4,7 @@
 # Usage:   console_remote.sh press [STEP...]        presses buttons (BUTTONS[:HOLD_MS[:WAIT_MS]], wait up to 10000), then a picture
 #          console_remote.sh watch COUNT GAP [STEP...]   presses, then COUNT pictures GAP seconds apart, joined in sheet.jpg
 #          console_remote.sh idle SECONDS           waits; a short press of the left stick every 4 minutes keeps the console awake
+#          console_remote.sh skip-cutscene         default for every test: once a level is loaded, PLUS and A ("Skip cutscene")
 #          console_remote.sh send-program | send-arguments "TEXT" | get-log      needs sphaira on the screen
 # Needs:   the turn (console_turn.sh start fish in nx-devlink), its agent on USB, ImageMagick for watch.
 # Env:     NXDL_FTP_HOST  console address, for the file commands (never commit it); NXDL_FTP_PORT (5000)
@@ -83,6 +84,7 @@ case "$command" in
     press) press "$@"; picture "$out/screen.jpg" ;;
     watch) watch "$@" ;;
     idle) idle "$@" ;;
+    skip-cutscene) press PLUS:200:2500 A:200:6000; picture "$out/screen.jpg" ;;
     send-program) send "$root/build/switch/iamfish.nro" /switch/iamfish/iamfish.nro ;;
     send-arguments) send_arguments "$@" ;;
     get-log) get_log ;;

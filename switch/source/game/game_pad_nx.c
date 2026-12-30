@@ -5,6 +5,8 @@
 #include "game_pad_abi.h"
 #include "game_pad_layout.h"
 
+#define ALL_PLAYERS (((1ull << IAMFISH_PAD_MAX_PLAYERS) - 1) | (1ull << HidNpadIdType_Handheld))
+
 static PadState g_pads[IAMFISH_PAD_MAX_PLAYERS];
 static HidVibrationDeviceHandle g_vibration[IAMFISH_PAD_MAX_PLAYERS][2];
 static int g_vibration_ready[IAMFISH_PAD_MAX_PLAYERS];
@@ -91,9 +93,8 @@ static int pad_rumble(int32_t player, float amp_low, float amp_high) {
 void game_pad_nx_install(void) {
     padConfigureInput(IAMFISH_PAD_MAX_PLAYERS, HidNpadStyleSet_NpadStandard); /* without it no button is reported */
     for (int i = 0; i < IAMFISH_PAD_MAX_PLAYERS; i++) {
-        /* Joy-Cons attached to the console are a separate pad, which plays as player 1. */
-        u64 handheld = i == 0 ? 1ull << HidNpadIdType_Handheld : 0;
-        padInitializeWithMask(&g_pads[i], (1ull << i) | handheld);
+        /* The game has one player. Whoever holds a controller plays, whatever number the console gave it. */
+        padInitializeWithMask(&g_pads[i], i == 0 ? ALL_PLAYERS : 0);
     }
     game_pad_abi_install(pad_source, pad_rumble);
 }

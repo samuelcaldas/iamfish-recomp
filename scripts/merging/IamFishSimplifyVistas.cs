@@ -39,8 +39,9 @@ public sealed class IamFishSimplifyVistas : IProcessSceneWithReport
     {
         GameObject[] roots = scene.GetRootGameObjects();
         MeshFilter[] vistas = roots.SelectMany(root => root.GetComponentsInChildren<MeshFilter>(false)).Where(IsVista).ToArray();
-        Bounds[] played = roots.SelectMany(root => root.GetComponentsInChildren<Rigidbody>(true)).Select(body => new Bounds(body.position, Vector3.one * (2f * Reach))).ToArray();
-        if (played.Length == 0) return;
+        Bounds[] played = roots.SelectMany(root => root.GetComponentsInChildren<Rigidbody>(true)).Select(body => Vector3Int.RoundToInt(body.position / Reach)).Distinct()
+            .Select(place => new Bounds((Vector3)place * Reach, Vector3.one * (3f * Reach))).ToArray();
+        if (vistas.Length == 0 || played.Length == 0) return;
         var made = new Dictionary<(Mesh, float), Mesh>();
         foreach (MeshFilter vista in vistas)
         {
@@ -53,8 +54,7 @@ public sealed class IamFishSimplifyVistas : IProcessSceneWithReport
 
     private static void Simplify(Scene scene, MeshFilter vista, Bounds[] played, Dictionary<(Mesh, float), Mesh> made)
     {
-        Bounds around = vista.GetComponent<MeshRenderer>().bounds;
-        float distance = played.Min(place => Apart(place, around));
+        float distance = Nearest(vista, played);
         float pixel = distance * 2f * Mathf.Tan(Degrees / 2f * Mathf.Deg2Rad) / Lines;
         Vector3 scale = vista.transform.lossyScale;
         float cell = pixel / Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
@@ -79,11 +79,18 @@ public sealed class IamFishSimplifyVistas : IProcessSceneWithReport
         Say(scene, vista.name, facts + $", now {after.vertexCount} vertices");
     }
 
-    /// <summary>The smallest distance between two boxes; zero when they touch.</summary>
-    private static float Apart(Bounds one, Bounds other)
+    /// <summary>The smallest distance from a vertex to a place where something can move. The box around the houses of a whole
+    /// island says little: it is hundreds of metres wide and mostly empty.</summary>
+    private static float Nearest(MeshFilter vista, Bounds[] played)
     {
-        Vector3 gap = Vector3.Max(one.min - other.max, other.min - one.max);
-        return Vector3.Max(gap, Vector3.zero).magnitude;
+        Matrix4x4 place = vista.transform.localToWorldMatrix;
+        float nearest = float.MaxValue;
+        foreach (Vector3 vertex in vista.sharedMesh.vertices)
+        {
+            Vector3 point = place.MultiplyPoint3x4(vertex);
+            foreach (Bounds around in played) nearest = Mathf.Min(nearest, around.SqrDistance(point));
+        }
+        return Mathf.Sqrt(nearest);
     }
 
     private static void Say(Scene scene, string about, string text) => Debug.Log($"{Tag}{scene.path} | {about}: {text}");

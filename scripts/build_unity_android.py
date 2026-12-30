@@ -223,6 +223,15 @@ def install_labels(project: Path) -> None:
         raise PreconditionError(f"the Switch button labels could not be installed: {error}") from error
 
 
+def install_water(project: Path) -> None:
+    """The bowl water sends its textures once per frame, also in a project that was migrated earlier."""
+    import urp_vehicle_water
+    try:
+        urp_vehicle_water.install_for_build(project)
+    except (ValueError, OSError) as error:
+        raise PreconditionError(f"the bowl water could not be updated: {error}") from error
+
+
 def install_icon(project: Path) -> None:
     """The game's own icon; the editor class puts it into the player settings."""
     command = [str(ROOT / ".venv/bin/python"), str(ROOT / "scripts/extract_game_icon.py"),
@@ -413,6 +422,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     install_effects(project)
     install_labels(project)
     install_icon(project)
+    install_water(project)
     install_touch(project)
     install_settings(project)
     install_depth(project)

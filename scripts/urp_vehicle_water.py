@@ -4,12 +4,50 @@ AssetRipper cannot recover compute kernels, so WaterSurfaceCompute.compute holds
 water height texture stayed at zero. The wave simulation itself already runs as C# jobs; the GPU only copied
 its result and derived normals. This patch does both on the CPU, which also suits GLES3 and Switch
 (half floats, because GLES3 does not promise filtering of full float textures).
-Import only: used by scripts/migrate_hdrp_to_urp.py.
+The simulation runs at each physics step, up to three times in a slow frame, but only the last result is seen. The
+textures are therefore sent once per frame, when the renderer asks for them, and only while the water is in view: on the
+Switch each of these small uploads takes 1.3 ms (docs/specs/switch-performance/spec.md).
+Import only: used by scripts/migrate_hdrp_to_urp.py and, on every build, by scripts/build_unity_android.py.
 """
 import re
 
 SIMULATION = 'Scripts/Assembly-CSharp/VehicularWaterSim.cs'
 MARKER = '// iamfish cpu water surface v1'
+ACCESSORS = '''	public Texture SpringTex => _heightTexture;
+
+	public Texture NormTex => _normalTexture;
+'''
+ONCE_MARKER = '// iamfish water upload once per frame v1'
+ONCE_ACCESSORS = f'''	{ONCE_MARKER}
+	private bool _surfaceChanged;
+
+	public Texture SpringTex
+	{{
+		get
+		{{
+			ShowSurface();
+			return _heightTexture;
+		}}
+	}}
+
+	public Texture NormTex
+	{{
+		get
+		{{
+			ShowSurface();
+			return _normalTexture;
+		}}
+	}}
+
+	private void ShowSurface()
+	{{
+		Renderer water = _vehicularWaterArbitrary.FluidVolumeRenderer;
+		if (_surfaceChanged && water != null && water.isVisible)
+		{{
+			UploadSurface();
+		}}
+	}}
+'''
 FIELDS = f'''	{MARKER}
 	private Texture2D _heightTexture;
 
@@ -21,13 +59,11 @@ FIELDS = f'''	{MARKER}
 
 	private float[] _heights;
 
-	public Texture SpringTex => _heightTexture;
-
-	public Texture NormTex => _normalTexture;
-'''
+{ACCESSORS}'''
 UPLOAD = '''
 	private void UploadSurface()
 	{
+		_surfaceChanged = false;
 		int size = SpringRes;
 		if (_heightTexture == null || _heightTexture.width != size)
 		{
@@ -126,10 +162,22 @@ def edit_body(text, signature, pattern, replacement):
     return text[:start] + body + text[end:]
 
 
+def once_per_frame(text):
+    """Send the surface when it is drawn, not at each physics step."""
+    if ONCE_MARKER in text:
+        return text
+    if text.count(ACCESSORS) != 1:
+        raise ValueError('VehicularWaterSim: texture accessors of the CPU surface not found')
+    text = text.replace(ACCESSORS, ONCE_ACCESSORS)
+    if '_surfaceChanged = false;' not in text:
+        text = edit_body(text, 'private void UploadSurface()', r'^\{\n', '{\n\t\t_surfaceChanged = false;\n')
+    return edit_body(text, 'public void DispatchJob()', r'\t\tUploadSurface\(\);\n', '\t\t_surfaceChanged = true;\n')
+
+
 def cpu_surface(text):
     """Return the simulation source with GPU copies replaced. Raises when the source is not the known one."""
     if MARKER in text:
-        return text
+        return once_per_frame(text)
     text, count = re.subn(r'\tpublic RenderTexture SpringTex => _springTex;\n\n\tpublic RenderTexture NormTex => _normTex;\n',
                           lambda _: FIELDS, text)
     if count != 1:
@@ -149,7 +197,7 @@ def cpu_surface(text):
     start, _ = method_span(text, 'private RenderTexture CreateTexture(')
     start = text.rindex('\n', 0, text.rindex('private RenderTexture', 0, start))
     _, end = method_span(text, 'private RenderTexture CreateTexture(')
-    return text[:start] + UPLOAD + text[end:].lstrip('\n')
+    return once_per_frame(text[:start] + UPLOAD + text[end:].lstrip('\n'))
 
 
 def install(assets, changes):
@@ -158,3 +206,12 @@ def install(assets, changes):
         changes.pending.append(f'{SIMULATION}: missing')
         return
     changes.write(path, cpu_surface(path.read_text(encoding='utf-8')))
+
+
+def install_for_build(project):
+    """Bring the simulation of a migrated project up to date. Raises ValueError or OSError when it is not the known one."""
+    path = project / 'Assets' / SIMULATION
+    before = path.read_text(encoding='utf-8')
+    after = cpu_surface(before)
+    if after != before:
+        path.write_text(after, encoding='utf-8')

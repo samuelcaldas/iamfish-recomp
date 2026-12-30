@@ -41,6 +41,8 @@ While the homebrew menu sphaira is on the screen, its FTP server carries files. 
 - `python3 scripts/switch/read_speed_log.py LOG` turns the log of a run with `-iamfish-cycle` into a table of what each variant saves.
 - Never commit the console's address.
 
+- **Tests skip the cutscene**, on every device: PLUS or START once the level is loaded, then A. `console_remote.sh skip-cutscene` does it on the console, `scripts/measure_phone_heat.py` on a phone.
+
 ## First run on a console, 2026-12-30
 Handheld, stock clocks (processor 1020, graphics 307, memory 1331 MHz), system 20.5.0, first level, fish still in the bowl, shadows to 50 m, 1625 draws, 4.8 million triangles. A remote-control agent was active on USB; its effect on speed is not measured. Medians:
 
@@ -184,7 +186,7 @@ Not worth work: equal materials under different names. 836 of 2998 repeat anothe
 Status: written, not yet tried in the editor or on the console.
 
 - The Android build gives objects named `vista_*` with 5000 vertices or more a simpler mesh while it writes a level (`scripts/merging/IamFishSimplifyVistas.cs`). The project's scenes do not change. The editor argument `-iamfishNoSimplify` leaves them.
-- The tolerance is one pixel of the Switch screen (720 lines, 60 degrees) at the smallest distance between the object and any body of the level, with 20 m of room around each body. An object that near a body stays as it is.
+- The tolerance is one pixel of the Switch screen (720 lines, 60 degrees) at the smallest distance between a vertex of the object and any body of the level, with at least 20 m of room around each body. An object that near a body stays as it is.
 - Vertices within one cell of that size that face the same way and show the same sixteenth of the texture become one. All vertices of a cell share one place, so no gaps open.
 - A mesh that would lose less than a fifth of its vertices stays as it is.
 - Limits: no visible difference between two pictures of the same place through the shop's window and outdoors; fewer vertices in the probe's report.
