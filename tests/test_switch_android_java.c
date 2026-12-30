@@ -2,6 +2,7 @@
  * preferences, controller events, message queues and the calls back into Unity. */
 #include <fcntl.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include "android_jni_calls.h"
 #include "android_package.h"
 #include "android_parts.h"
+#include "android_read_cache.h"
 #include "android_read_meter.h"
 #include "android_system_files.h"
 #include "game_bridge.h"
@@ -250,6 +252,52 @@ static void test_file_in_pieces(void)
     android_parts_close(&parts);
 }
 
+typedef struct {
+    const char *path;
+    const unsigned char *all;
+    int size;
+    unsigned seed;
+    int wrong;
+} Reader;
+
+static void *read_at_random(void *context)
+{
+    Reader *reader = context;
+    unsigned char *got = malloc(100000);
+    android_parts parts;
+    reader->wrong = got == NULL || android_parts_open(&parts, reader->path) != 0;
+    for (int round = 0; round < 3000 && !reader->wrong; round++) {
+        size_t size = 0;
+        int64_t position = parts.position;
+        ssize_t count = 0;
+        reader->seed = reader->seed * 1103515245u + 12345u;
+        size = (reader->seed >> 8) % 100000u;
+        if (round % 5 == 0) {
+            position = android_parts_seek(&parts, (reader->seed >> 4) % reader->size, SEEK_SET);
+        }
+        count = android_parts_read(&parts, got, size);
+        reader->wrong = count < 0 || memcmp(got, reader->all + position, (size_t)count) != 0;
+    }
+    android_parts_close(&parts);
+    free(got);
+    return NULL;
+}
+
+/* The engine reads one archive from several threads, each with its own open file. */
+static void check_threads(const char *path, const unsigned char *all, int size)
+{
+    enum { THREADS = 12 }; /* more than there are blocks */
+    pthread_t threads[THREADS];
+    Reader readers[THREADS];
+    for (int i = 0; i < THREADS; i++) {
+        readers[i] = (Reader){path, all, size, (unsigned)i + 7u, 0};
+        CHECK(pthread_create(&threads[i], NULL, read_at_random, &readers[i]) == 0);
+    }
+    for (int i = 0; i < THREADS; i++) {
+        CHECK(pthread_join(threads[i], NULL) == 0 && !readers[i].wrong);
+    }
+}
+
 /* Reads of all sizes at all places, in pieces and whole, give the bytes of the file. */
 static void test_read_ahead(void)
 {
@@ -292,7 +340,11 @@ static void test_read_ahead(void)
             }
         }
         android_parts_close(&parts);
+        check_threads(path, all, SIZE);
     }
+    CHECK(android_read_cache_block(0) == ANDROID_READ_CACHE_FIRST);
+    CHECK(android_read_cache_block(1) == 2 * ANDROID_READ_CACHE_FIRST);
+    CHECK(android_read_cache_block(1000) == ANDROID_READ_CACHE_MOST);
     free(all);
     free(got);
 }

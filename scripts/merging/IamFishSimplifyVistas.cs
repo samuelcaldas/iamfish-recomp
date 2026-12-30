@@ -22,6 +22,9 @@ public sealed class IamFishSimplifyVistas : IProcessSceneWithReport
     private const float Lines = 720f;
     /// <summary>A mesh that loses less than this share of its vertices stays as it is.</summary>
     private const float LeastGain = 0.2f;
+    /// <summary>Metres. Small enough to change nothing that is seen, for the parts that can be reached.</summary>
+    private const float SmallestCell = 0.001f;
+    private const float CellStep = 1.25f;
 
     public int callbackOrder => 1;
 
@@ -42,7 +45,7 @@ public sealed class IamFishSimplifyVistas : IProcessSceneWithReport
         Bounds[] played = roots.SelectMany(root => root.GetComponentsInChildren<Rigidbody>(true)).Select(body => Vector3Int.RoundToInt(body.position / Reach)).Distinct()
             .Select(place => new Bounds((Vector3)place * Reach, Vector3.one * (3f * Reach))).ToArray();
         if (vistas.Length == 0 || played.Length == 0) return;
-        var made = new Dictionary<(Mesh, float), Mesh>();
+        var made = new Dictionary<(Mesh, Matrix4x4), Mesh>();
         foreach (MeshFilter vista in vistas)
         {
             Simplify(scene, vista, played, made);
@@ -52,23 +55,19 @@ public sealed class IamFishSimplifyVistas : IProcessSceneWithReport
     private static bool IsVista(MeshFilter item) => item.sharedMesh != null && item.GetComponent<MeshRenderer>() != null
         && item.name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) && item.sharedMesh.vertexCount >= FewestVertices;
 
-    private static void Simplify(Scene scene, MeshFilter vista, Bounds[] played, Dictionary<(Mesh, float), Mesh> made)
+    private static void Simplify(Scene scene, MeshFilter vista, Bounds[] played, Dictionary<(Mesh, Matrix4x4), Mesh> made)
     {
-        float distance = Nearest(vista, played);
-        float pixel = distance * 2f * Mathf.Tan(Degrees / 2f * Mathf.Deg2Rad) / Lines;
-        Vector3 scale = vista.transform.lossyScale;
-        float cell = pixel / Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
         Mesh before = vista.sharedMesh;
-        string facts = $"{before.vertexCount} vertices, {distance:F0} m away, cell {pixel:F2} m";
-        if (cell <= 0f)
+        Matrix4x4 place = vista.transform.localToWorldMatrix;
+        Vector3 scale = vista.transform.lossyScale;
+        float largest = Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+        if (largest <= 0f) return;
+        float[] distances = Distances(before, place, played);
+        string facts = $"{before.vertexCount} vertices, {distances.Min():F0} to {distances.Max():F0} m away";
+        if (!made.TryGetValue((before, place), out Mesh after))
         {
-            Say(scene, vista.name, facts + ", kept: too near");
-            return;
-        }
-        if (!made.TryGetValue((before, cell), out Mesh after))
-        {
-            after = new SimplerMesh(before, cell).Finish();
-            made[(before, cell)] = after;
+            after = new SimplerMesh(before, vertex => CellAt(distances[vertex]) / largest).Finish();
+            made[(before, place)] = after;
         }
         if (after.vertexCount > before.vertexCount * (1f - LeastGain))
         {
@@ -79,18 +78,20 @@ public sealed class IamFishSimplifyVistas : IProcessSceneWithReport
         Say(scene, vista.name, facts + $", now {after.vertexCount} vertices");
     }
 
-    /// <summary>The smallest distance from a vertex to a place where something can move. The box around the houses of a whole
-    /// island says little: it is hundreds of metres wide and mostly empty.</summary>
-    private static float Nearest(MeshFilter vista, Bounds[] played)
+    /// <summary>The width of one picture line at this distance, rounded down to a step, so that neighbours share a cell size.</summary>
+    private static float CellAt(float distance)
     {
-        Matrix4x4 place = vista.transform.localToWorldMatrix;
-        float nearest = float.MaxValue;
-        foreach (Vector3 vertex in vista.sharedMesh.vertices)
-        {
-            Vector3 point = place.MultiplyPoint3x4(vertex);
-            foreach (Bounds around in played) nearest = Mathf.Min(nearest, around.SqrDistance(point));
-        }
-        return Mathf.Sqrt(nearest);
+        float line = distance * 2f * Mathf.Tan(Degrees / 2f * Mathf.Deg2Rad) / Lines;
+        if (line <= SmallestCell) return SmallestCell;
+        return SmallestCell * Mathf.Pow(CellStep, Mathf.Floor(Mathf.Log(line / SmallestCell, CellStep)));
+    }
+
+    /// <summary>For each vertex the distance to the nearest place where something can move. One distance for the whole mesh
+    /// says little: the houses of an island are hundreds of metres apart.</summary>
+    private static float[] Distances(Mesh mesh, Matrix4x4 place, Bounds[] played)
+    {
+        return mesh.vertices.Select(vertex => place.MultiplyPoint3x4(vertex))
+            .Select(point => Mathf.Sqrt(played.Min(around => around.SqrDistance(point)))).ToArray();
     }
 
     private static void Say(Scene scene, string about, string text) => Debug.Log($"{Tag}{scene.path} | {about}: {text}");

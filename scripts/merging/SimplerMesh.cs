@@ -7,7 +7,8 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// A mesh with one place for each small cell of space. Vertices of a cell that face the same way and show the same part of the
+/// A mesh with one place for each small cell of space. The size of the cell can differ from vertex to vertex; vertices at the
+/// same place must have the same size, or the surface would open there. Vertices of a cell that face the same way and show the same part of the
 /// texture become one, and triangles without an area are left out. The other vertex data is copied from the first vertex.
 /// </summary>
 internal sealed class SimplerMesh
@@ -17,16 +18,20 @@ internal sealed class SimplerMesh
     private const int PlaceBytes = 12;
 
     private readonly Mesh _before;
-    private readonly float _cell;
-    private readonly Dictionary<Vector3Int, Vector3> _places = new Dictionary<Vector3Int, Vector3>();
-    private readonly Dictionary<(Vector3Int, Vector3Int, Vector2Int), int> _numbers = new Dictionary<(Vector3Int, Vector3Int, Vector2Int), int>();
+    private readonly Func<int, float> _cellOf;
+    private readonly Dictionary<(Vector3Int, float), Vector3> _places = new Dictionary<(Vector3Int, float), Vector3>();
+    private readonly Dictionary<((Vector3Int, float), Vector3Int, Vector2Int), int> _numbers = new Dictionary<((Vector3Int, float), Vector3Int, Vector2Int), int>();
     private readonly List<int> _chosen = new List<int>();
-    private readonly List<Vector3Int> _spots = new List<Vector3Int>();
+    private readonly List<(Vector3Int, float)> _spots = new List<(Vector3Int, float)>();
 
-    public SimplerMesh(Mesh before, float cell)
+    public SimplerMesh(Mesh before, float cell) : this(before, vertex => cell)
+    {
+    }
+
+    public SimplerMesh(Mesh before, Func<int, float> cellOf)
     {
         _before = before;
-        _cell = cell;
+        _cellOf = cellOf;
     }
 
     public Mesh Finish()
@@ -62,7 +67,8 @@ internal sealed class SimplerMesh
 
     private int NumberOf(int vertex, Vector3 place, Vector3 normal, Vector2 texture)
     {
-        Vector3Int spot = Vector3Int.FloorToInt(place / _cell);
+        float cell = _cellOf(vertex);
+        (Vector3Int, float) spot = (Vector3Int.FloorToInt(place / cell), cell);
         var key = (spot, Vector3Int.RoundToInt(normal * FacingSteps), Vector2Int.FloorToInt(texture * TextureSteps));
         if (_numbers.TryGetValue(key, out int number)) return number;
         if (!_places.ContainsKey(spot)) _places[spot] = place;
@@ -83,7 +89,7 @@ internal sealed class SimplerMesh
             for (int at = 0; at + 2 < indices.Length; at += 3)
             {
                 (int a, int b, int c) = (renamed[indices[at]], renamed[indices[at + 1]], renamed[indices[at + 2]]);
-                bool flat = _spots[a] == _spots[b] || _spots[b] == _spots[c] || _spots[a] == _spots[c];
+                bool flat = _spots[a].Equals(_spots[b]) || _spots[b].Equals(_spots[c]) || _spots[a].Equals(_spots[c]);
                 if (flat || !known.Add(Turned(a, b, c))) continue;
                 corners.AddRange(new[] { a, b, c });
             }

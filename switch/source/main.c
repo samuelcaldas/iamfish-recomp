@@ -12,6 +12,7 @@
 
 #include "android/android_package.h"
 #include "android/android_signals_stress.h"
+#include "android/android_read_trace.h"
 #include "game/game_console_report.h"
 #include "game/game_gl_bench.h"
 #include "game/game_gl_frames.h"
@@ -115,6 +116,7 @@ static int start_libraries(void) {
 /* Mesa reads its variables when the game first opens the display. */
 static void prepare_graphics(void) {
     const char *arguments = android_package_arguments();
+    android_read_trace_start(arguments, "sdmc:/switch/iamfish/reads.bin");
     game_gl_probe_start(arguments, armGetSystemTick, armGetSystemTickFreq());
     if (strstr(arguments, FRAMES_ARGUMENT) != NULL) {
         game_gl_frames_start(IAMFISH_DATA_ROOT);

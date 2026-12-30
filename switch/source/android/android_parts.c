@@ -1,14 +1,15 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "android_parts.h"
 #include "android_paths.h"
+#include "android_read_cache.h"
 #include "android_read_meter.h"
+#include "android_read_trace.h"
 
 #define PATH_CAPACITY 640
 
@@ -76,6 +77,16 @@ static int add_piece(android_parts *parts, const char *path, int64_t size)
     return 0;
 }
 
+/* The size is part of it, so that a new version of a file does not get the blocks of the old one. */
+static uint64_t archive_number(const char *path, int64_t size)
+{
+    uint64_t number = 14695981039346656037u ^ (uint64_t)size;
+    while (*path != '\0') {
+        number = (number ^ (unsigned char)*path++) * 1099511628211u;
+    }
+    return number;
+}
+
 static int open_whole(android_parts *parts, const char *path, int64_t size)
 {
     parts->files[0] = open(path, O_RDONLY);
@@ -85,6 +96,7 @@ static int open_whole(android_parts *parts, const char *path, int64_t size)
     parts->count = 1;
     parts->size = size;
     parts->piece_size = size > 0 ? size : 1;
+    parts->archive = archive_number(path, size);
     return 0;
 }
 
@@ -106,6 +118,7 @@ int android_parts_open(android_parts *parts, const char *path)
         errno = ENOENT;
         return -1;
     }
+    parts->archive = archive_number(path, parts->size);
     return 0;
 }
 
@@ -115,20 +128,18 @@ void android_parts_close(android_parts *parts)
     while (parts->count > 0) {
         close(parts->files[--parts->count]);
     }
-    free(parts->buffer);
-    parts->buffer = NULL;
-    parts->buffer_size = 0;
     errno = saved;
 }
 
 /* Reads inside the piece that holds the position. Returns 0 at the end of the file. */
-static ssize_t read_piece(android_parts *parts, char *out, size_t size)
+static ssize_t read_piece(void *context, int64_t position, char *out, size_t size)
 {
-    int index = (int)(parts->position / parts->piece_size);
-    int64_t offset = parts->position % parts->piece_size;
+    android_parts *parts = context;
+    int index = (int)(position / parts->piece_size);
+    int64_t offset = position % parts->piece_size;
     int64_t left = parts->piece_size - offset;
     ssize_t got = 0;
-    if (parts->position >= parts->size) {
+    if (position >= parts->size) {
         return 0;
     }
     if ((int64_t)size > left) {
@@ -138,63 +149,29 @@ static ssize_t read_piece(android_parts *parts, char *out, size_t size)
         return -1;
     }
     got = read(parts->files[index], out, size);
-    parts->position += got > 0 ? got : 0;
     android_read_meter_card(got > 0 ? (size_t)got : 0);
     return got;
 }
 
-static size_t take_from_buffer(android_parts *parts, char *out, size_t size)
+static ssize_t read_some(android_parts *parts, char *out, size_t size)
 {
-    int64_t offset = parts->position - parts->buffer_start;
-    size_t left = 0;
-    if (parts->buffer_size == 0 || offset < 0 || offset >= (int64_t)parts->buffer_size) {
-        return 0;
-    }
-    left = parts->buffer_size - (size_t)offset;
-    size = size < left ? size : left;
-    memcpy(out, parts->buffer + offset, size);
-    parts->position += (int64_t)size;
-    return size;
-}
-
-/* Fills the buffer from the position on. Returns 0 when the caller must read without it. */
-static int fill_buffer(android_parts *parts, size_t size)
-{
-    int64_t start = parts->position;
     ssize_t got = 0;
-    if (parts->buffer == NULL) {
-        parts->buffer = malloc(ANDROID_PARTS_AHEAD);
-    }
-    if (parts->buffer == NULL) {
+    if (parts->position >= parts->size) {
         return 0;
     }
-    parts->buffer_size = 0;
-    got = read_piece(parts, parts->buffer, size);
-    parts->position = start;
-    parts->buffer_start = start;
-    parts->buffer_size = got > 0 ? (size_t)got : 0;
-    return got > 0;
-}
-
-static ssize_t read_some(android_parts *parts, char *out, size_t size, int follows)
-{
-    size_t taken = take_from_buffer(parts, out, size);
-    if (taken > 0) {
-        return (ssize_t)taken;
-    }
-    if (size < ANDROID_PARTS_NEAR && fill_buffer(parts, follows ? ANDROID_PARTS_AHEAD : ANDROID_PARTS_NEAR)) {
-        return (ssize_t)take_from_buffer(parts, out, size);
-    }
-    return read_piece(parts, out, size);
+    got = android_read_cache_get(parts->archive, parts->position, out, size, android_read_cache_block(parts->run),
+                                 read_piece, parts);
+    return got > 0 ? got : read_piece(parts, parts->position, out, size);
 }
 
 ssize_t android_parts_read(android_parts *parts, void *out, size_t size)
 {
     size_t done = 0;
-    int follows = parts->position == parts->expected;
+    android_read_trace_add(parts, parts->position, size);
+    parts->run = parts->position == parts->expected ? parts->run + 1 : 0;
     parts->expected = parts->position + (int64_t)size;
     while (done < size) {
-        ssize_t got = read_some(parts, (char *)out + done, size - done, follows);
+        ssize_t got = read_some(parts, (char *)out + done, size - done);
         if (got < 0) {
             return done > 0 ? (ssize_t)done : -1;
         }
@@ -202,6 +179,7 @@ ssize_t android_parts_read(android_parts *parts, void *out, size_t size)
             break;
         }
         done += (size_t)got;
+        parts->position += got;
     }
     return (ssize_t)done;
 }

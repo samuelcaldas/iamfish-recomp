@@ -77,7 +77,7 @@ Unity and the C# collector reserve hundreds of MiB and use little of them. `andr
 ## Waiting and system files
 - `futex` uses the address arbiter of Horizon, with timeouts (`android_futex_nx.c`).
 - `/dev/urandom` reads the random device of newlib (`android_random_nx.c`).
-- An `.obb` or `.apk` that exists only as `.partNNN` pieces is opened through a read-only newlib device, `parts:` (`android_parts.c`, `android_parts_nx.c`). A piece of the wrong size, from a copy that stopped, makes the open fail. The device also reads ahead (512 KiB when requests follow one another, 64 KiB at a new place), because the game asks for about 16 KiB at a time; an archive stored whole is opened through it for that reason.
+- An `.obb` or `.apk` that exists only as `.partNNN` pieces is opened through a read-only newlib device, `parts:` (`android_parts.c`, `android_parts_nx.c`). A piece of the wrong size, from a copy that stopped, makes the open fail. The device also reads ahead (`android_read_cache.c`: 16 KiB at a new place, doubled up to 512 KiB while requests follow one another, 8 blocks for all open files, 4 MiB at most), because the game asks for about 16 KiB at a time; an archive stored whole is opened through it for that reason.
 - `/proc/cpuinfo`, `/proc/meminfo` and `/sys/devices/system/cpu` are written below `system/` on the card at each start.
 - `dlopen` of a library that is not loaded fails. A handle that pretended to work made Unity use the GL functions of an absent library.
 
