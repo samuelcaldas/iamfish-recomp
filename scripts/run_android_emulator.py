@@ -20,7 +20,8 @@ Arguments:
     --tilt LIST      SECOND:X:Y:Z readings of the emulator's accelerometer in m/s2. Flat is 0:0:9.8, upright 0:9.8:0
     --serial ID      use this connected phone instead of the emulator. Nothing else may choose a phone: without this
                      option the script talks to emulators only. On a phone only the game's own log is read, the
-                     phone's log is not cleared, and pictures are taken only while the game is in front
+                     phone's log is not cleared, and pictures are taken only while the game is in front.
+                     The game is closed at the end
     --skip-install   run the version already installed
     --arguments S    player arguments, such as -iamfish-player-probe
     --scenes LIST    open these scenes directly with the game's smoke runner, which quits at the end. Frames
@@ -78,7 +79,13 @@ def on_phone() -> bool:
 
 
 def in_front() -> bool:
-    return PACKAGE in adb("shell", "dumpsys activity activities | grep topResumedActivity", check=False)
+    """The game has the focus. An open notification shade takes it while the game stays the active app."""
+    return focused(adb("shell", "dumpsys window | grep mCurrentFocus", check=False))
+
+
+def focused(text: str) -> bool:
+    lines = [line for line in text.splitlines() if "mCurrentFocus" in line and "=null" not in line]
+    return bool(lines) and all(f" {PACKAGE}/" in line for line in lines)
 
 
 def booted() -> bool:
@@ -208,6 +215,8 @@ def run(output: Path, shots: list[int], scenes: str, steps: list[tuple[float, li
         finally:
             logger.terminate()
             logger.wait()
+            if on_phone():
+                adb("shell", "am", "force-stop", PACKAGE, check=False)
 
 
 def before_exit(text: str) -> str:
@@ -215,12 +224,13 @@ def before_exit(text: str) -> str:
     return text.partition("[SmokeTest] SUMMARY")[0]
 
 
-def summarize(text: str, alive: bool) -> dict:
+def summarize(text: str, alive: bool, own_log_only: bool = False) -> dict:
+    """The verdict. Android itself logs the mounted data file, so the game's own log cannot tell (None)."""
     text = before_exit(text)
     exceptions = collections.Counter(match.strip() for match in EXCEPTION.findall(text))
     crashes = [line for line in text.splitlines() if CRASH.search(line) and PACKAGE in line]
-    mounted = OBB_NAME in text
-    passed = alive and mounted and not exceptions and not crashes
+    mounted = OBB_NAME in text or (None if own_log_only else False)
+    passed = alive and mounted is not False and not exceptions and not crashes
     return {"status": "PASSED" if passed else "FAILED", "alive": alive, "obb_mounted": mounted,
             "crashes": crashes[:20], "exceptions": dict(exceptions.most_common(40))}
 
@@ -253,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.touch or args.tilt:
         steps += finger_steps(args.touch, args.tilt, screen_size())
     finished = run(output, shots, args.scenes, steps, args.arguments)
-    report = summarize((output / "logcat.txt").read_text(errors="replace"), finished)
+    report = summarize((output / "logcat.txt").read_text(errors="replace"), finished, on_phone())
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=1)[:4000])
     print(output)

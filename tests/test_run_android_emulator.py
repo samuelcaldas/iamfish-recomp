@@ -66,6 +66,18 @@ class DeviceTests(unittest.TestCase):
             with mock.patch.object(runner, 'adb', lambda *_command, **_options: listing):
                 self.assertTrue(runner.emulator_serial().startswith('emulator-'))
 
+    def test_open_notifications_are_not_the_game(self):
+        game = "  mCurrentFocus=Window{1 u0 com.example.iamfishport/com.unity3d.player.UnityPlayerActivity}"
+        self.assertTrue(runner.focused(game))
+        for other in ("", "  mCurrentFocus=null", "  mCurrentFocus=Window{2 u0 NotificationShade}",
+                      game + "\n  mCurrentFocus=Window{2 u0 NotificationShade}"):
+            self.assertFalse(runner.focused(other))
+
+    def test_own_log_cannot_tell_if_the_data_is_mounted(self):
+        self.assertEqual(runner.summarize("", True)["status"], "FAILED")
+        self.assertEqual(runner.summarize("", True, own_log_only=True)["status"], "PASSED")
+        self.assertEqual(runner.summarize("", False, own_log_only=True)["status"], "FAILED")
+
 
 if __name__ == '__main__':
     unittest.main()
