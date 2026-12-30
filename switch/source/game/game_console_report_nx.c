@@ -172,8 +172,9 @@ static void log_graphics(void)
 static void log_reads(void)
 {
     android_read_totals totals = android_read_meter_take();
-    iamfish_log("console: files: %.1f MiB in %u reads, threads waited %.0f ms", (double)totals.bytes / (1 << 20),
-                totals.reads, (double)totals.nanoseconds / 1e6);
+    iamfish_log("console: files: %.1f MiB in %u reads, threads waited %.0f ms; archives: %.1f MiB in %u reads of the card",
+                (double)totals.bytes / (1 << 20), totals.reads, (double)totals.nanoseconds / 1e6,
+                (double)totals.card_bytes / (1 << 20), totals.card_reads);
 }
 
 static void log_frames(void)

@@ -88,6 +88,9 @@ void *android_fopen(const char *path, const char *mode)
     if (map_or_fail(path, mapped) != 0) {
         return NULL;
     }
+    if (mode[0] == 'r' && strchr(mode, '+') == NULL) {
+        android_read_ahead_path(mapped, sizeof mapped);
+    }
     file = fopen(mapped, mode);
     if (file == NULL) {
         fail_with_errno();

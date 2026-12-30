@@ -10,6 +10,8 @@
 static _Atomic uint64_t g_bytes;
 static _Atomic uint64_t g_nanoseconds;
 static _Atomic unsigned g_reads;
+static _Atomic unsigned g_card_reads;
+static _Atomic uint64_t g_card_bytes;
 
 uint64_t android_read_meter_begin(void)
 {
@@ -25,6 +27,12 @@ void android_read_meter_add(uint64_t begun, size_t bytes)
     atomic_fetch_add_explicit(&g_reads, 1, memory_order_relaxed);
 }
 
+void android_read_meter_card(size_t bytes)
+{
+    atomic_fetch_add_explicit(&g_card_reads, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_card_bytes, bytes, memory_order_relaxed);
+}
+
 ssize_t android_read(int fd, void *buffer, size_t size)
 {
     uint64_t begun = android_read_meter_begin();
@@ -38,6 +46,7 @@ ssize_t android_read(int fd, void *buffer, size_t size)
 android_read_totals android_read_meter_take(void)
 {
     android_read_totals totals = {atomic_exchange(&g_bytes, 0), atomic_exchange(&g_nanoseconds, 0),
-                                  atomic_exchange(&g_reads, 0)};
+                                  atomic_exchange(&g_reads, 0), atomic_exchange(&g_card_reads, 0),
+                                  atomic_exchange(&g_card_bytes, 0)};
     return totals;
 }

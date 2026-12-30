@@ -8,6 +8,7 @@
 
 #include "android_parts.h"
 #include "android_paths.h"
+#include "android_read_meter.h"
 
 #define PATH_CAPACITY 640
 
@@ -138,6 +139,7 @@ static ssize_t read_piece(android_parts *parts, char *out, size_t size)
     }
     got = read(parts->files[index], out, size);
     parts->position += got > 0 ? got : 0;
+    android_read_meter_card(got > 0 ? (size_t)got : 0);
     return got;
 }
 

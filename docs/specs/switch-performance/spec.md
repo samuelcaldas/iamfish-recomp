@@ -117,7 +117,8 @@ The drawing thread by `-iamfish-gl-probe` (frame of 113 ms late in the run, 98 m
 | the other small calls | about 11 ms |
 
 - The uploads came from this port's own bowl water (`scripts/urp_vehicle_water.py`): two textures for each bowl at each physics step. Now they are sent once per frame and only for water in view. Not yet measured; part of the 23 ms may turn into waiting.
-- Loading level 1 took about 100 s. While it reads, requests are about 16 KiB each, 10 MB/s in all, and threads wait for them about 60 % of the time. The file layer now reads ahead ([android-layer](../switch-port/android-layer.md#waiting-and-system-files)); not yet measured.
+- Loading level 1 took about 100 s. While it reads, requests are about 16 KiB each, 10 MB/s in all, and threads wait for them about 60 % of the time. The file layer now reads ahead ([android-layer](../switch-port/android-layer.md#waiting-and-system-files)). The first try on the console changed nothing (still about 100 s), because it covered `open` and the engine opens its archive with `fopen`; now both are covered.
+- The console report counts requests of the game and reads that reach the card. In the emulator, from the start to level 1: 56 851 requests, 12 107 reads of the card, but 1491 MiB read for 589 MiB asked. Where the game reads a few bytes at scattered places, almost every request still reaches the card and brings 64 KiB. Open: choose the block sizes from a record of the places. Not yet measured on a console.
 
 ### The same build on a phone
 Galaxy S23, Android 17, 2340x1080, 2026-12-30, about 4 minutes: menu 60 frames per second, level 1 from 54 down to 37, no crash. A second run (`scripts/measure_phone_heat.py`, same still place for 6 minutes) shows that **heat causes the fall**: 46 to 50 frames per second for almost three minutes, then 29 to 40 once Android reports thermal status 2 and the skin passes 42 degrees. Memory stays at 2.8 GiB.
