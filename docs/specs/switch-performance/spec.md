@@ -31,6 +31,23 @@ Every level holds 30 frames per second on a console in handheld mode (1280x720 s
 
 Arguments of the first run: `-iamfish-console-report -iamfish-speed-probe -iamfish-cycle=shortshadow,half,lod`. Start the first level from the menu, skip the opening, and leave the fish still in the bowl for three minutes. Reading it: `shortshadow` shows what half the shadow distance saves, `half` helps when pixels are the limit, `lod` when triangles or the count of objects are. A graphics chip near 100 % is the limit; a main thread near 100 % with an idle graphics chip means the processor is.
 
+## First run on a console, 2026-12-30
+Handheld, stock clocks (processor 1020, graphics 307, memory 1331 MHz), system 20.5.0, first level, fish still in the bowl, shadows to 50 m, 1625 draws, 4.8 million triangles. A remote-control agent was active on USB; its effect on speed is not measured. Medians:
+
+| Variant | Frames per second | Frame time |
+|---|---|---|
+| usual | 4.9 | 207 ms |
+| `half` (render scale 0.5) | 7.8 | 128 ms |
+| `lod` | 5.0 | 203 ms |
+| `shortshadow` (25 m) | 4.7 | 213 ms |
+
+- **The graphics chip is the limit**: 93 to 99 % busy. Cores 0, 1 and 2 are 17, 42 and 12 % busy. The menu runs at 12 to 17 frames per second, also with the chip at 97 %.
+- A quarter of the pixels saves 79 ms, so work per pixel costs about 105 ms and the rest about 100 ms (estimate: triangles, shadow map, passes at full size). The goal is 33 ms: both halves must shrink, neither alone is enough.
+- The emulator drew with a desktop card and pointed at the processor. **Its frame rates say nothing about the graphics cost.** Work on the processor, threads and draw calls has no visible effect until the graphics chip is relieved.
+- Loading the opening took about two minutes. The temperature could not be read.
+
+Next: measure each pass on the console (`nopost`, `noopaque`, `nodepth`, `noshadow`, `nolights`, `noparticles`, `norender`), then cut the most expensive ones.
+
 ## Threads
 | Core | Who |
 |---|---|
