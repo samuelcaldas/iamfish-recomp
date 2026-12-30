@@ -17,7 +17,7 @@ class OpenGlProbeTests(unittest.TestCase):
             built = subprocess.run(
                 ["gcc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-g", "-fsanitize=address,undefined",
                  f"-I{REPO / 'switch/include'}", f"-I{GAME}", "-o", str(binary),
-                 str(REPO / "tests/test_switch_gl_probe.c"), str(GAME / "game_gl_probe.c")],
+                 str(REPO / "tests/test_switch_gl_probe.c"), str(GAME / "game_gl_probe.c"), str(GAME / "game_gl_frames.c")],
                 capture_output=True, text=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             run = subprocess.run([str(binary)], capture_output=True, text=True, check=False, timeout=60)

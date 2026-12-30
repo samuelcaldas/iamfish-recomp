@@ -43,6 +43,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -204,6 +205,8 @@ def main() -> int:
     bind_letters(RUNTIME / "emulator/Config.json")
     game_log = args.sd / GAME_LOG
     game_log.unlink(missing_ok=True)
+    for frame in game_log.parent.glob("gl_frame_*.txt"):
+        frame.unlink()
     events = shot_events(whole_numbers(args.shots)) + key_events(args.keys) + touch_events(args.touch)
     later = shot_events(whole_numbers(args.then_shots), "shot_then_") + key_events(args.then_keys) + touch_events(args.then_touch)
     script = container_script(args.seconds, events, args.debug, args.after, later, not args.fast, args.docked)
@@ -219,6 +222,8 @@ def main() -> int:
 
     game_text = read_text(game_log)
     (out / "iamfish.log").write_text(game_text, encoding="utf-8")
+    for frame in game_log.parent.glob("gl_frame_*.txt"):
+        shutil.move(frame, out / frame.name)
     emulator_text = read_text(out / "emulator.log")
     crashes = crash_lines(emulator_text)
     if crashes:

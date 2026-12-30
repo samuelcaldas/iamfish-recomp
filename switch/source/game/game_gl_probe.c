@@ -1,6 +1,7 @@
 /* Counts and times each OpenGL call of the game, and can ignore the draws to learn what they cost. All calls come
  * from one drawing thread at a time, so the numbers need no lock. */
 #include "game_gl_probe.h"
+#include "game_gl_frames.h"
 #include "iamfish_exports.h"
 
 #include <stdio.h>
@@ -62,6 +63,7 @@ static uint64_t measure(Measured *slot, uint64_t a, uint64_t b, uint64_t c, uint
     uint64_t started = 0;
     uint64_t result = 0;
     slot->calls++;
+    game_gl_frames_add(slot->name, (const uint64_t[]){a, b, c, d, e});
     if (g_ignore_draws && slot->is_draw) {
         return 0;
     }
@@ -200,6 +202,7 @@ void game_gl_probe_frame(uint64_t swap_started, uint64_t swap_ended)
     since = since == 0 ? swap_ended : since;
     swap += swap_ended - swap_started;
     frames++;
+    game_gl_frames_turn(0);
     if (swap_ended - since < SECONDS_PER_REPORT * g_ticks_per_second) {
         return;
     }
@@ -207,6 +210,7 @@ void game_gl_probe_frame(uint64_t swap_started, uint64_t swap_ended)
     forget();
     reports++;
     g_ignore_draws = g_alternate && (reports / REPORTS_PER_PHASE) % 2 == 1;
+    game_gl_frames_turn(reports % REPORTS_PER_PHASE == 2);
     since = swap_ended;
     swap = 0;
     frames = 0;

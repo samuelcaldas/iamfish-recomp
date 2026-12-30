@@ -13,6 +13,7 @@
 #include "android/android_package.h"
 #include "android/android_signals_stress.h"
 #include "game/game_gl_bench.h"
+#include "game/game_gl_frames.h"
 #include "game/game_gl_probe.h"
 #include "iamfish_exports.h"
 #include "loader/loader_log.h"
@@ -23,6 +24,7 @@
 
 #define LIBRARY_DIR IAMFISH_DATA_ROOT "/lib"
 #define LOG_FILE IAMFISH_DATA_ROOT "/iamfish.log"
+#define FRAMES_ARGUMENT "-iamfish-gl-frames"
 #define NO_CHECKS_ARGUMENT "-iamfish-gl-noerror"
 #define HEAP_STEP_BYTES (4 << 20)
 #define LIBRARY_COUNT (sizeof LIBRARY_NAMES / sizeof LIBRARY_NAMES[0])
@@ -102,6 +104,9 @@ static int start_libraries(void) {
 static void prepare_graphics(void) {
     const char *arguments = android_package_arguments();
     game_gl_probe_start(arguments, armGetSystemTick, armGetSystemTickFreq());
+    if (strstr(arguments, FRAMES_ARGUMENT) != NULL) {
+        game_gl_frames_start(IAMFISH_DATA_ROOT);
+    }
     if (strstr(arguments, NO_CHECKS_ARGUMENT) != NULL) {
         setenv("MESA_NO_ERROR", "1", 1);
         iamfish_log("gl: Mesa skips its checks");
@@ -139,8 +144,8 @@ static int run_startup(void) {
     return run_game();
 }
 
-/* The C library gives free memory back after almost every free and asks for it again at the next malloc, which costs
- * more than the allocation. Nobody else can use that memory here, so it stays. */
+/* Keeps free memory inside the C library instead of giving it back and asking for it again. Nobody else can use it
+ * here. No gain in speed was measured (2026-12-30). */
 static void keep_free_memory(void) {
     mallopt(M_TRIM_THRESHOLD, INT_MAX);
     mallopt(M_TOP_PAD, HEAP_STEP_BYTES);
