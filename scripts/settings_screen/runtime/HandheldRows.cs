@@ -56,6 +56,7 @@ namespace IamFish.Settings
             {
                 return;
             }
+            HandheldPhrases.Load();
             Name(pages.GetPanels[1].transform.Find(ShadowRow), "fish.settings.header.ShadowQuality");
             AddTouchSection(pages.GetPanels[0].transform, controls);
         }

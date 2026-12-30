@@ -46,6 +46,13 @@ PATCHES = {
         ("\t\t\tShell.Instance.GameConfiguration.SaveData();\n",
          "\t\t\tShell.Instance.GameConfiguration.SaveData();\n\t\t\tPlayerPrefs.Save();\n"),
     ),
+    f"{CODE}/GameSettingsControls.cs": (
+        ("GetLocalizationFor(Shell.Instance.InputService.InputSystem.FindKeyForAction(action, controllerType, inputType),"
+         " controllerType)",
+         "GetLocalizationFor(IamFish.Settings.StandardButtons.Name("
+         "Shell.Instance.InputService.InputSystem.FindKeyForAction(action, controllerType, inputType), action),"
+         " controllerType)"),
+    ),
     f"{CODE}/PanelScroll.cs": (
         ("\t\tif (!Selected.gameObject.activeSelf)\n",
          "\t\tif (IamFish.Settings.TouchScroll.Moves(_scrollbar, _maxScrollHeight))\n\t\t{\n\t\t\treturn;\n\t\t}\n"
