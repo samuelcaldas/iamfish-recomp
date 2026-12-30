@@ -85,6 +85,15 @@ static void test_exceptions_and_long(void)
     android_jni_release(number);
 }
 
+/* As android.net.Uri does it on a phone: Unity asks for this before it stores or reads any preference. */
+static int encodes_to(const char *text, const char *wanted)
+{
+    const android_served_method *encode = android_jni_find_method(NULL, "encode", "(Ljava/lang/String;)Ljava/lang/String;");
+    jvalue name = {.l = android_jni_new_object("java/lang/String", text)};
+    return encode != NULL && encode->is_static
+        && strcmp(android_jni_object_text(encode->function(NULL, &name).l), wanted) == 0;
+}
+
 static void test_preferences(void)
 {
     JNIEnv *env = android_jni_env();
@@ -104,6 +113,8 @@ static void test_preferences(void)
     CHECK(android_jni_CallIntMethod(env, store, method("getInt", "(Ljava/lang/String;I)I"), key, 7) == -42);
     CHECK(strcmp(android_jni_object_text(android_jni_CallObjectMethod(
               env, store, method("getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), text_key, key)), "a=b\nc") == 0);
+    CHECK(encodes_to("iamfish.tilt_1", "iamfish.tilt_1"));
+    CHECK(encodes_to("a b/\xC3\xA9%\n", "a%20b%2F%C3%A9%25%0A"));
 }
 
 static int key_events = 0;

@@ -203,10 +203,37 @@ JAVA_METHOD(commit) { JAVA_UNUSED(); return java_bool(save_all()); }
 JAVA_METHOD(get_all) { JAVA_UNUSED(); return java_object(android_jni_new_object_list("java/util/Map", 0)); }
 JAVA_METHOD(entry_set) { (void)args; return java_self(self); }
 
+/* android.net.Uri.encode, which Unity applies to the name of every preference. Without it nothing is stored. */
+static int is_plain(unsigned char byte)
+{
+    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9')
+        || (byte != '\0' && strchr("_-!.~'()*", byte) != NULL);
+}
+
+JAVA_METHOD(uri_encode)
+{
+    const char *text = android_jni_object_text(args[0].l);
+    char *encoded = text != NULL ? malloc(strlen(text) * 3 + 1) : NULL;
+    char *end = encoded;
+    jobject result = NULL;
+    (void)self;
+    if (encoded == NULL) {
+        return java_object(NULL);
+    }
+    for (; *text != '\0'; text++) {
+        end += sprintf(end, is_plain((unsigned char)*text) ? "%c" : "%%%02X", (unsigned char)*text);
+    }
+    *end = '\0';
+    result = java_string(encoded);
+    free(encoded);
+    return java_object(result);
+}
+
 #define EDITOR "Landroid/content/SharedPreferences$Editor;"
 static const android_served_method METHODS[] = {
     {"getSharedPreferences", "(Ljava/lang/String;I)Landroid/content/SharedPreferences;", 0, get_preferences},
     {"getPreferences", "(I)Landroid/content/SharedPreferences;", 0, get_preferences},
+    {"encode", "(Ljava/lang/String;)Ljava/lang/String;", 1, uri_encode},
     {"edit", "()" EDITOR, 0, edit},
     {"contains", "(Ljava/lang/String;)Z", 0, contains},
     {"getInt", "(Ljava/lang/String;I)I", 0, get_int},

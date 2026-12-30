@@ -51,8 +51,9 @@ namespace IamFish.Touch
 
         public bool IsJoystickConnected() => _controllers.IsJoystickConnected();
 
+        // The game starts as if a keyboard was in use, and the first press of a controller is then lost to the change.
         public ControllerGeneralization GetLastUsedController() =>
-            _pad.InUse ? ControllerGeneralization.Xbox : _controllers.GetLastUsedController();
+            _pad.InUse || Device.IsConsole ? ControllerGeneralization.Xbox : _controllers.GetLastUsedController();
 
         public void UpdateInput(out PlayerInputService.InputStates[] inputState)
         {

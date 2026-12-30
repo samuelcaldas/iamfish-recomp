@@ -20,7 +20,7 @@ namespace IamFish.Settings
         // Marked for computers by the game, but useful here.
         private static readonly HashSet<string> Kept = new HashSet<string>
         {
-            ControllerTitle, "Texture Quality", "TargetFrameRate", "Title WindowSettings", "Resolution",
+            ControllerTitle, "Texture Quality", "Quality Level", "TargetFrameRate", "Title WindowSettings", "Resolution",
             "Title AdvancedSettings", ShadowRow
         };
 

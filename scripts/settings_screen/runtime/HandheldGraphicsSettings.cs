@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using IamFish.Touch;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -15,11 +16,17 @@ namespace IamFish.Settings
 
         private static readonly float[] Scales = { 1f, 0.85f, 0.7f, 0.5f };
         private static readonly float[] ShadowDistances = { 0f, 15f, 30f, 50f };
+        // How early objects change to their simpler versions, and the smallest ones disappear. 1 is the game on a computer.
+        private static readonly float[] Details = { 0.3f, 0.5f, 1f };
         private static readonly int[] FrameRates = { 30, 60, 90, 120 };
         private static readonly string[] Shadows =
         {
             "fish.ui.settings.button.off", "fish.settings.display.graphics.low", "fish.settings.display.graphics.mid",
             "fish.settings.display.graphics.high"
+        };
+        private static readonly string[] Qualities =
+        {
+            "fish.settings.display.graphics.low", "fish.settings.display.graphics.mid", "fish.settings.display.graphics.high"
         };
         private static readonly string[] Textures =
         {
@@ -29,7 +36,9 @@ namespace IamFish.Settings
         // Used until the player changes the option.
         private static readonly Dictionary<Option, int> Defaults = new Dictionary<Option, int>
         {
-            { Option.resolution, 0 },
+            // A docked Switch draws 1080 lines, too many for its graphics chip.
+            { Option.resolution, Device.IsConsole && Screen.height > 720 ? 2 : 0 },
+            { Option.qualityLevel, 1 },
             { Option.shadowsCascadeCount, 3 },
             { Option.textureQuality, 0 },
             { Option.targetFrameRate, 60 }
@@ -100,6 +109,8 @@ namespace IamFish.Settings
                     return Scales.Select(scale => Mathf.RoundToInt(scale * 100f) + "%").ToArray();
                 case Option.shadowsCascadeCount:
                     return Shadows.ToArray();
+                case Option.qualityLevel:
+                    return Qualities.ToArray();
                 case Option.textureQuality:
                     return Textures.ToArray();
                 case Option.targetFrameRate:
@@ -135,6 +146,9 @@ namespace IamFish.Settings
                     break;
                 case Option.shadowsCascadeCount:
                     Pipeline.shadowDistance = At(ShadowDistances, value);
+                    break;
+                case Option.qualityLevel:
+                    QualitySettings.lodBias = At(Details, value);
                     break;
                 case Option.textureQuality:
                     QualitySettings.masterTextureLimit = Mathf.Clamp(value, 0, Textures.Length - 1);
