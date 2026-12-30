@@ -4,7 +4,7 @@
 Purpose:  joins the vertices of a small cell that face the same way and drops the triangles that collapse. Prints what is
           left for several cell sizes, beside the distance at which a cell is one pixel on the Switch screen.
 Usage:    .venv/bin/python -I scripts/switch/try_far_meshes.py --archive main.obb --archive base.apk --only level5,sharedassets5.assets --name vista
-Arguments: --name TEXT  part of the mesh name; --degrees N  vertical field of view of the camera (default 60);
+Arguments: --name TEXT  part of the mesh name; --degrees N  vertical field of view of the camera (default 60); --cells LIST  metres;
            others as in census_vertices.py
 Env:      none.
 Output:   a table on stdout and outputs/try_far_meshes/<timestamp>.md, with the places of the objects that use the meshes.
@@ -23,28 +23,30 @@ import UnityPy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from census_textures import ROOT, serialized_files  # noqa: E402
-from census_vertices import outside  # noqa: E402
+from census_vertices import FORMAT_BYTES, outside  # noqa: E402
 
-CELLS = (0.1, 0.25, 0.5, 1.0, 2.0)
+CELLS = "0.1,0.25,0.5,1,2"
 LINES = 720
 FACING_STEPS = 2
-FLOATS = {0: "<f4", 1: "<f2"}
+FLOATS = {0: "<f4", 1: "<f2", 5: "<i2"}
+WHOLE = 32767
 
 
 def three_numbers(rows: numpy.ndarray, channel) -> numpy.ndarray:
     kind = numpy.dtype(FLOATS[channel.format])
     part = rows[:, channel.offset:channel.offset + 3 * kind.itemsize]
-    return part.copy().view(kind).astype(numpy.float32)
+    numbers = part.copy().view(kind).astype(numpy.float32)
+    return numbers / WHOLE if kind.kind == "i" else numbers
 
 
 def geometry(mesh, archives) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
-    """Places, normals and triangles. Both channels must be floats or half floats in the first stream."""
+    """Places, normals and triangles. Both channels must be floats, half floats or 16-bit numbers in the first stream."""
     data = mesh.m_VertexData
     content = bytes(data.m_DataSize or b"") or outside(archives, mesh.m_StreamData)
     first = [channel for channel in data.m_Channels if channel.dimension & 0xF and channel.stream == 0]
     if any(data.m_Channels[place].format not in FLOATS or data.m_Channels[place].stream for place in (0, 1)):
         raise ValueError("place or normal is packed")
-    stride = (max(channel.offset + (channel.dimension & 0xF) * {0: 4, 1: 2, 2: 1}[channel.format] for channel in first) + 3) & ~3
+    stride = (max(channel.offset + (channel.dimension & 0xF) * FORMAT_BYTES[channel.format] for channel in first) + 3) & ~3
     rows = numpy.frombuffer(content, numpy.uint8, stride * data.m_VertexCount).reshape(-1, stride)
     place, facing = (three_numbers(rows, channel) for channel in data.m_Channels[:2])
     raw = bytes(mesh.m_IndexBuffer)
@@ -85,6 +87,7 @@ def main() -> int:
     parser.add_argument("--only", default="")
     parser.add_argument("--name", required=True)
     parser.add_argument("--degrees", type=float, default=60.0)
+    parser.add_argument("--cells", default=CELLS)
     options = parser.parse_args()
     archives = [zipfile.ZipFile(path) for path in options.archive]
     files = serialized_files(archives, set(filter(None, options.only.split(","))))
@@ -98,7 +101,7 @@ def main() -> int:
         place, facing, triangles = geometry(mesh, archives)
         low, high = place.min(axis=0).round(1).tolist(), place.max(axis=0).round(1).tolist()
         lines.append(f"| {mesh.m_Name} {low} to {high} | | | {len(place)} | {len(triangles)} | |")
-        for cell in CELLS:
+        for cell in map(float, options.cells.split(",")):
             vertices, count = joined(place, facing, triangles, cell)
             lines.append(f"| {mesh.m_Name} | {cell} | {cell / pixel:.0f} | {vertices} | {count} | {vertices / len(place):.0%} |")
     for item in environment.objects:

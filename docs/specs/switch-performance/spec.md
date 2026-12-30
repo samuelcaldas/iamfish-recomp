@@ -77,6 +77,19 @@ Second and third run on the same day: level 1, the round bowl on the shelf, fish
 - The first target is the distant houses, `vista_island_houses_01` and `_2`: 1.48 million vertices in two meshes, their centres more than 1 km from the shop. One of them seems to be in the picture of the bowl (the probe counts 387 thousand triangles in 5 objects between 320 and 640 m), about a fifth of its vertices. Joining the vertices within 1 m, a pixel wide at 624 m, leaves 48 % of the vertices; within 2 m, a pixel at 1247 m, 29 % (`scripts/switch/try_far_meshes.py`, an estimate that ignores colours and textures). Not built yet.
 - The two chip speeds were measured in separate runs.
 
+### How a frame divides
+Same runs, bowl in level 1. Processor time is the share of a core that a thread used, times the frame time; it holds any time the thread spends waiting in a loop.
+
+| Run | Frame | Main thread | Drawing thread |
+|---|---|---|---|
+| 307 MHz, usual | 137 ms | 37 ms | 37 ms |
+| 460 MHz, `noshadow`+`nolights` | 78 ms | 43 ms | 43 ms |
+| the same and `half` | 59 ms | 38 ms | 41 ms |
+| `norender`, either clock | 25 ms | 20 ms | 5 ms |
+
+- At 460 MHz without shadows and extra lights: about 24 of 78 ms follow the number of pixels, the other 54 ms do not (vertices, triangles and fixed work of the graphics chip, not separated yet).
+- **The processor is the second limit.** The two threads work side by side, each about 40 ms per frame. With a free graphics chip that would still mean about 25 frames per second, so 30 needs less processor work too: fewer draws and fewer visible objects. 20 ms of the main thread remain with nothing drawn.
+
 ### The same build on a phone
 Galaxy S23, Android 17, 2340x1080, 2026-12-30, about 4 minutes: menu 60 frames per second, level 1 from 54 down to 37, no crash. The battery went from 34.5 to 43.1 degrees; whether heat caused the fall is not proven. The next run must start at 35 degrees or less and log the temperature.
 
@@ -138,7 +151,7 @@ Why: in the first view of Gold_1, 854 of 939 visible objects never move, and eac
 - Joined: active objects without a body, animation, level of detail or script above them, that no script or timeline refers to, with opaque materials of the families Layered, Standard and URP Lit. Those with a lightmap join only their shadows.
 - One joined object holds one material, one layer, one shadow setting, one reflection probe, one light, one set of hiding areas and one vertex layout within a cube of 20 m. An object larger than 20 m stays single, so that parts out of view are still skipped.
 - Light probes light an object from one place. Objects are joined when that light differs by at most 20 % from the one the joined object gets (`JoinLight.cs`).
-- Shadows: the still objects of a cube throw one shadow together, from a mesh with places and directions only. Objects with cut-out materials keep their own.
+- Shadows: the still objects of a cube throw one shadow together, from a mesh with places and directions only. Objects with cut-out materials keep their own. The joined shadow mesh is made simpler with cells of 5 cm, one point of the shadow map (50 m to each side in 2048 points); in the package of 2026-12-30 that would take 69 % of 1.34 million triangles (estimate, not yet tried).
 - The game hides some areas while the camera is elsewhere (`VisualsAreaTrigger`). Only objects of the same areas are joined, and the joined object goes into the list of the same triggers.
 - Layered and Standard can shift textures by the place of the object. The joined mesh keeps the shift of each part in `TEXCOORD7`, which these shaders add.
 - Colliders, names and the object tree stay. Only the drawn parts are replaced.
@@ -157,7 +170,7 @@ Status: written, not yet tried in the editor or on the console.
 ## Acceptance
 - The probe's draw count agrees with Unity's own count.
 - Each change that stays has a before and after from one method above, and pictures of the same place without missing objects.
-- A console run writes the same report to `iamfish.log`.
+- A console run writes the same report to `iamfish.log`. With `-iamfish-console-report` it also logs every 5 s what the game read from files and how long its threads waited for it (`files:`), which tells whether the card limits loading.
 
 ## Out of scope
 Raising clocks beyond what the system gives to games.

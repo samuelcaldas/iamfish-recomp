@@ -168,10 +168,6 @@ internal sealed class JoinedMesh
         mesh.bounds = _bounds;
         MeshUtility.Optimize(mesh);
         mesh.UploadMeshData(false);
-        Bytes = _bytes.Count + (long)_corners.Count * (_count > ushort.MaxValue ? 4 : 2);
         return mesh;
     }
-
-    /// <summary>Memory of the finished mesh.</summary>
-    public long Bytes { get; private set; }
 }

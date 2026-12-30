@@ -7,6 +7,7 @@
 
 #include "../android/android_config.h"
 #include "../android/android_pthread.h"
+#include "../android/android_read_meter.h"
 #include "game_usage.h"
 #include "iamfish_exports.h"
 
@@ -168,6 +169,13 @@ static void log_graphics(void)
     iamfish_log("console: graphics chip busy %.1f%%, %d degrees", known ? load / 10.0 : -1.0, (int)celsius);
 }
 
+static void log_reads(void)
+{
+    android_read_totals totals = android_read_meter_take();
+    iamfish_log("console: files: %.1f MiB in %u reads, threads waited %.0f ms", (double)totals.bytes / (1 << 20),
+                totals.reads, (double)totals.nanoseconds / 1e6);
+}
+
 static void log_frames(void)
 {
     char text[96];
@@ -189,6 +197,7 @@ static void report_loop(void *unused)
         log_cores(now - before);
         log_threads(now - before);
         log_graphics();
+        log_reads();
         log_clocks();
         before = now;
     }

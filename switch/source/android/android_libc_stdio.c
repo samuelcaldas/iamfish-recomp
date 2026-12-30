@@ -10,6 +10,7 @@
 #include "android_errno.h"
 #include "android_libc.h"
 #include "android_pthread.h"
+#include "android_read_meter.h"
 
 #define STANDARD_STREAMS 3
 
@@ -54,7 +55,10 @@ int android_fclose(void *file)
 size_t android_fread(void *buffer, size_t size, size_t count, void *file)
 {
     FILE *target = as_file(file);
-    return target == NULL ? 0 : fread(buffer, size, count, target);
+    uint64_t begun = android_read_meter_begin();
+    size_t got = target == NULL ? 0 : fread(buffer, size, count, target);
+    android_read_meter_add(begun, got * size);
+    return got;
 }
 
 size_t android_fwrite(const void *buffer, size_t size, size_t count, void *file)

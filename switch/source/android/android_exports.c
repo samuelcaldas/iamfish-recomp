@@ -27,6 +27,7 @@
 #include "android_log.h"
 #include "android_pthread.h"
 #include "android_pthread_sync.h"
+#include "android_read_meter.h"
 #include "android_sensors.h"
 #include "android_stubs.h"
 #include "iamfish_exports.h"

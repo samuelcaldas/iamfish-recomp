@@ -118,7 +118,7 @@
     {"raise", (const void *)android_raise},
     {"rand", (const void *)(rand)},
     {"srand", (const void *)(srand)},
-    {"read", (const void *)(read)},
+    {"read", (const void *)android_read},
     {"readdir", (const void *)android_readdir},
     {"realloc", (const void *)(realloc)},
     {"realpath", (const void *)android_realpath},

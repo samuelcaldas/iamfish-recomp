@@ -19,6 +19,8 @@ public sealed class IamFishJoinStillObjects : IProcessSceneWithReport
     private const string Compare = "-iamfishCompareJoined";
     private const string Tag = "[IamFishJoin] ";
     private const string ShadowShader = "Universal Render Pipeline/Lit";
+    /// <summary>One point of the shadow map: 50 m to each side in 2048 points. Finer shapes cannot be seen in a shadow.</summary>
+    private const float ShadowPoint = 0.05f;
     private const double MiB = 1024.0 * 1024.0;
 
     public int callbackOrder => 0;
@@ -49,6 +51,8 @@ public sealed class IamFishJoinStillObjects : IProcessSceneWithReport
         private long _bytes;
         private int _joined;
         private int _shadowMeshes;
+        private long _shadowBefore;
+        private long _shadowAfter;
 
         public Level(Scene scene)
         {
@@ -77,7 +81,7 @@ public sealed class IamFishJoinStillObjects : IProcessSceneWithReport
             SayWhatParts("all kinds", chosen);
             SayWhatParts("kinds under light probes", chosen.Where(part => _light.Leader(part) != null).ToArray());
             int single = JoinPictures(chosen);
-            Say("result", $"{before} draws became {_joined + single}, shadows of {_throwing.Count} objects became {_shadowMeshes}, {_bytes / MiB:F1} MiB of new meshes");
+            Say("result", $"{before} draws became {_joined + single}, shadows of {_throwing.Count} objects became {_shadowMeshes}, {_bytes / MiB:F1} MiB of new meshes; triangles of the shadows {_shadowBefore / 3} became {_shadowAfter / 3}");
         }
 
         private void Say(string about, string text) => Debug.Log($"{Tag}{_scene.path} | {about}: {text}");
@@ -95,7 +99,7 @@ public sealed class IamFishJoinStillObjects : IProcessSceneWithReport
                 Vector3 origin = (Vector3)group.Key.Cell * JoinRules.Cell;
                 var mesh = new JoinedMesh(MeshOf(group.First()), origin, true);
                 foreach (JoinedMesh.Piece piece in group.SelectMany(Pieces)) mesh.Add(piece);
-                MeshRenderer shadow = Show(mesh, $"shadow {group.Key.Cell}", origin, group.First(), ShadowMaterial(group.Key.Side), group.Key.Areas);
+                MeshRenderer shadow = Show(Simpler(mesh.Finish($"shadow {group.Key.Cell}")), origin, group.First(), ShadowMaterial(group.Key.Side), group.Key.Areas);
                 shadow.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
                 _shadowMeshes++;
             }
@@ -105,6 +109,17 @@ public sealed class IamFishJoinStillObjects : IProcessSceneWithReport
                 part.shadowCastingMode = ShadowCastingMode.Off;
             }
         }
+
+        private Mesh Simpler(Mesh whole)
+        {
+            Mesh simple = new SimplerMesh(whole, ShadowPoint).Finish();
+            _shadowBefore += Corners(whole);
+            _shadowAfter += Corners(simple);
+            UnityEngine.Object.DestroyImmediate(whole);
+            return simple;
+        }
+
+        private static long Corners(Mesh mesh) => Enumerable.Range(0, mesh.subMeshCount).Sum(part => (long)mesh.GetIndexCount(part));
 
         /// <summary>Which sides of the surface stop the light.</summary>
         private static CullMode SideOf(MeshRenderer part)
@@ -141,7 +156,7 @@ public sealed class IamFishJoinStillObjects : IProcessSceneWithReport
                 var mesh = new JoinedMesh(entries[0].Piece.Mesh, origin, false);
                 foreach (var entry in entries) mesh.Add(entry.Piece);
                 Material material = first.sharedMaterials[entries[0].Piece.Part];
-                MeshRenderer shown = Show(mesh, material.name, origin, first, material, _rules.AreasOf(first));
+                MeshRenderer shown = Show(mesh.Finish(material.name), origin, first, material, _rules.AreasOf(first));
                 shown.probeAnchor.position = PlaceOf(lit);
                 foreach (var entry in entries) _replaced[entry.Part] = shown;
                 _joined++;
@@ -181,12 +196,12 @@ public sealed class IamFishJoinStillObjects : IProcessSceneWithReport
             Say(who, $"{marks.Length} draws, {marks.Select(all => string.Join(" ", all.Select(mark => mark.Value))).Distinct().Count()} kinds; without: {without}");
         }
 
-        private MeshRenderer Show(JoinedMesh joined, string name, Vector3 origin, MeshRenderer like, Material material, string areas)
+        private MeshRenderer Show(Mesh mesh, Vector3 origin, MeshRenderer like, Material material, string areas)
         {
-            var item = new GameObject(name) { layer = like.gameObject.layer };
+            var item = new GameObject(mesh.name) { layer = like.gameObject.layer };
             item.transform.SetParent(_root, false);
             item.transform.position = origin;
-            item.AddComponent<MeshFilter>().sharedMesh = joined.Finish(name);
+            item.AddComponent<MeshFilter>().sharedMesh = mesh;
             var part = item.AddComponent<MeshRenderer>();
             part.sharedMaterial = material;
             part.shadowCastingMode = like.shadowCastingMode;
@@ -198,9 +213,12 @@ public sealed class IamFishJoinStillObjects : IProcessSceneWithReport
             part.probeAnchor = Anchor(item.transform, like);
             _shown.Add(part);
             _rules.Enlist(item, areas);
-            _bytes += joined.Bytes;
+            _bytes += BytesOf(mesh);
             return part;
         }
+
+        private static long BytesOf(Mesh mesh) => mesh.GetVertexAttributes().Sum(JoinedMesh.SizeOf) * (long)mesh.vertexCount
+            + Corners(mesh) * (mesh.indexFormat == IndexFormat.UInt32 ? 4 : 2);
 
         /// <summary>The engine chooses the reflection at this place, so the joined object gets that of its parts.</summary>
         private static Transform Anchor(Transform owner, MeshRenderer like)

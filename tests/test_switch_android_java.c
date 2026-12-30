@@ -1,5 +1,7 @@
 /* Host checks for the Java classes the Switch layer imitates: references, arguments, exceptions,
  * preferences, controller events, message queues and the calls back into Unity. */
+#include <fcntl.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +15,7 @@
 #include "android_jni_calls.h"
 #include "android_package.h"
 #include "android_parts.h"
+#include "android_read_meter.h"
 #include "android_system_files.h"
 #include "game_bridge.h"
 
@@ -191,6 +194,23 @@ static void write_piece(const char *root, const char *name, const char *text)
     CHECK(file != NULL && fwrite(text, 1, strlen(text), file) == strlen(text) && fclose(file) == 0);
 }
 
+static void test_read_meter(const char *root)
+{
+    char path[256];
+    char text[8];
+    int file = -1;
+    android_read_totals totals;
+    snprintf(path, sizeof path, "%s/a.obb.part000", root);
+    file = open(path, O_RDONLY);
+    (void)android_read_meter_take();
+    CHECK(android_read(file, text, sizeof text) == 5);
+    CHECK(android_read(-1, text, sizeof text) == -1 && errno == EBADF);
+    totals = android_read_meter_take();
+    CHECK(totals.bytes == 5 && totals.reads == 2 && totals.nanoseconds > 0);
+    CHECK(android_read_meter_take().reads == 0);
+    close(file);
+}
+
 static void test_file_in_pieces(void)
 {
     char root[] = "/tmp/iamfish-parts-XXXXXX";
@@ -212,6 +232,7 @@ static void test_file_in_pieces(void)
     CHECK(android_parts_read(&parts, text, 8) == 8 && memcmp(text, "3456789x", 8) == 0);
     CHECK(android_parts_read(&parts, text, 8) == 1 && text[0] == 'y');
     CHECK(android_parts_read(&parts, text, 8) == 0);
+    test_read_meter(root);
     CHECK(android_parts_seek(&parts, -2, SEEK_END) == 10);
     CHECK(android_parts_seek(&parts, -20, SEEK_CUR) == -1);
     android_parts_close(&parts);
