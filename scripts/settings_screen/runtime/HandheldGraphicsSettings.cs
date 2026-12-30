@@ -41,7 +41,8 @@ namespace IamFish.Settings
             { Option.qualityLevel, 1 },
             { Option.shadowsCascadeCount, 3 },
             { Option.textureQuality, 0 },
-            { Option.targetFrameRate, 60 }
+            // An even 30 looks better than a rate that jumps between 30 and 60.
+            { Option.targetFrameRate, Device.IsConsole ? 30 : 60 }
         };
 
         private static UniversalRenderPipelineAsset Pipeline =>
