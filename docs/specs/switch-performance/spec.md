@@ -72,8 +72,12 @@ Second and third run on the same day: level 1, the round bowl on the shelf, fish
 
 - Drawing the objects is the cost. Screen effects, copies of the picture and particles are not worth work now.
 - With shadows and extra lights off, a quarter of the pixels saves only 18 of 78 ms, so pixels cost about 24 ms (estimate). Most of the rest does not depend on the resolution, which points at vertices and triangles.
-- That picture has 3.4 million vertices for 2.2 million triangles. A well joined mesh has about half as many vertices as triangles. Joining equal vertices, ordering them for the chip's cache, making them smaller (vertex compression) and simpler meshes are the next work; not tried yet.
+- That picture has 3.4 million vertices for 2.2 million triangles. Counted in the package (`scripts/switch/census_vertices.py`): the meshes of the level hold no equal vertices to join (8 451 201 of 8 463 184 differ), and their order already suits the chip's cache (3 % worked out twice). Neither is worth work. What is left: fewer triangles and smaller vertices (44 to 52 bytes now).
+- The first target is the distant houses, `vista_island_houses_01` and `_2`: 1.48 million vertices in two meshes, their centres more than 1 km from the shop. One of them seems to be in the picture of the bowl (the probe counts 387 thousand triangles in 5 objects between 320 and 640 m), about a fifth of its vertices. Joining the vertices within 1 m, a pixel wide at 624 m, leaves 48 % of the vertices; within 2 m, a pixel at 1247 m, 29 % (`scripts/switch/try_far_meshes.py`, an estimate that ignores colours and textures). Not built yet.
 - The two chip speeds were measured in separate runs.
+
+### The same build on a phone
+Galaxy S23, Android 17, 2340x1080, 2026-12-30, about 4 minutes: menu 60 frames per second, level 1 from 54 down to 37, no crash. The battery went from 34.5 to 43.1 degrees; whether heat caused the fall is not proven. The next run must start at 35 degrees or less and log the temperature.
 
 ### Speed of the graphics chip
 The game asks for 384 MHz in handheld mode, a setting that the system offers to games ([table](https://switchbrew.org/wiki/PTM_services)). `-iamfish-graphics-mhz=307|384|460` chooses another; 460 was accepted on the console, 384 has not run there yet. Higher settings use more battery; how much was not measured.
