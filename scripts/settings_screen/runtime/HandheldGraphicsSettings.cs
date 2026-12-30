@@ -1,0 +1,151 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using Option = GraphicsService.SettingOption;
+
+namespace IamFish.Settings
+{
+    /// <summary>The video options of Android and Switch. An option without choices is not shown.</summary>
+    public sealed class HandheldGraphicsSettings : IGraphicsSettings
+    {
+        private const string Prefix = "iamfish.handheld.";
+
+        private static readonly float[] Scales = { 1f, 0.85f, 0.7f, 0.5f };
+        private static readonly float[] ShadowDistances = { 0f, 15f, 30f, 50f };
+        private static readonly int[] FrameRates = { 30, 60, 90, 120 };
+        private static readonly string[] Shadows =
+        {
+            "fish.ui.settings.button.off", "fish.settings.display.graphics.low", "fish.settings.display.graphics.mid",
+            "fish.settings.display.graphics.high"
+        };
+        private static readonly string[] Textures =
+        {
+            "fish.settings.display.graphics.high", "fish.settings.display.graphics.mid", "fish.settings.display.graphics.low"
+        };
+
+        // Used until the player changes the option.
+        private static readonly Dictionary<Option, int> Defaults = new Dictionary<Option, int>
+        {
+            { Option.resolution, 0 },
+            { Option.shadowsCascadeCount, 3 },
+            { Option.textureQuality, 0 },
+            { Option.targetFrameRate, 60 }
+        };
+
+        private static UniversalRenderPipelineAsset Pipeline =>
+            (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
+
+        /// <summary>The graphics settings for the device on which the game runs.</summary>
+        public static IGraphicsSettings Create() => HandheldRows.IsHandheld
+            ? (IGraphicsSettings)new HandheldGraphicsSettings()
+            : new FallbackGraphicsSettings();
+
+        public void Initialise() => LoadGraphicsSettings();
+
+        public void LoadGraphicsSettings()
+        {
+            foreach (Option option in Defaults.Keys)
+            {
+                Apply(option, Value(option));
+            }
+        }
+
+        public void SaveGraphicsSettings() => PlayerPrefs.Save();
+
+        public void ApplyNonHdrpSettings()
+        {
+        }
+
+        public void ApplyFrameSettings(HDAdditionalCameraData cameraData)
+        {
+        }
+
+        public void ApplyVolumeSettings(Volume[] sceneVolumes)
+        {
+        }
+
+        public bool IsSettingSupported(Option setting) => Defaults.ContainsKey(setting);
+
+        public void ChangeSetting(Option setting, object value)
+        {
+            if (!IsSettingSupported(setting))
+            {
+                return;
+            }
+            int chosen = Convert.ToInt32(value);
+            PlayerPrefs.SetInt(Prefix + setting, chosen);
+            PlayerPrefs.Save();
+            Apply(setting, chosen);
+        }
+
+        public void RestoreDefaultSettings()
+        {
+            foreach (Option option in Defaults.Keys)
+            {
+                PlayerPrefs.DeleteKey(Prefix + option);
+            }
+            PlayerPrefs.Save();
+            LoadGraphicsSettings();
+        }
+
+        // A new list each time, because the screen writes the translated names into it.
+        public string[] GetGraphicOptions(Option setting)
+        {
+            switch (setting)
+            {
+                case Option.resolution:
+                    return Scales.Select(scale => Mathf.RoundToInt(scale * 100f) + "%").ToArray();
+                case Option.shadowsCascadeCount:
+                    return Shadows.ToArray();
+                case Option.textureQuality:
+                    return Textures.ToArray();
+                case Option.targetFrameRate:
+                    return FrameRates.Where(IsShown).Select(rate => rate.ToString()).ToArray();
+                default:
+                    return new string[0];
+            }
+        }
+
+        public object GetSetting(Option setting)
+        {
+            switch (setting)
+            {
+                case Option.ssao:
+                case Option.ssr:
+                case Option.stopNaN:
+                    return false;
+                default:
+                    return IsSettingSupported(setting) ? Value(setting) : 0;
+            }
+        }
+
+        private static bool IsShown(int rate) => rate <= 60 || rate <= Screen.currentResolution.refreshRate + 1;
+
+        private static int Value(Option setting) => PlayerPrefs.GetInt(Prefix + setting, Defaults[setting]);
+
+        private static void Apply(Option setting, int value)
+        {
+            switch (setting)
+            {
+                case Option.resolution:
+                    Pipeline.renderScale = At(Scales, value);
+                    break;
+                case Option.shadowsCascadeCount:
+                    Pipeline.shadowDistance = At(ShadowDistances, value);
+                    break;
+                case Option.textureQuality:
+                    QualitySettings.masterTextureLimit = Mathf.Clamp(value, 0, Textures.Length - 1);
+                    break;
+                case Option.targetFrameRate:
+                    Application.targetFrameRate = Mathf.Clamp(value, FrameRates[0], FrameRates[FrameRates.Length - 1]);
+                    break;
+            }
+            Debug.Log($"[iamfish-settings] {setting}={value}");
+        }
+
+        private static float At(float[] values, int index) => values[Mathf.Clamp(index, 0, values.Length - 1)];
+    }
+}

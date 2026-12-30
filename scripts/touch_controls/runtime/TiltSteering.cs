@@ -6,7 +6,10 @@ namespace IamFish.Touch
     public sealed class TiltSteering
     {
         private const float DeadZone = 5f;
+        // Degrees for a full stick at the lowest, normal and highest sensitivity.
+        private const float FullLowest = 45f;
         private const float Full = 25f;
+        private const float FullHighest = 12f;
         private const float Smoothing = 10f;
         private const float LeastPull = 0.3f;
 
@@ -22,8 +25,8 @@ namespace IamFish.Touch
         }
 
         /// <summary>Gravity in Unity's axes: x right, y top, z towards the player. Right edge down steers right; top edge
-        /// away steers forward.</summary>
-        public Vector2 Read(Vector3 gravity, float seconds)
+        /// away steers forward. Sensitivity is 0 to 2, normally 1.</summary>
+        public Vector2 Read(Vector3 gravity, float seconds, float sensitivity = 1f)
         {
             if (gravity.magnitude < LeastPull)
             {
@@ -37,7 +40,8 @@ namespace IamFish.Touch
             }
             float side = Degrees(Mathf.Asin(Mathf.Clamp(pull.x, -1f, 1f)) - Mathf.Asin(Mathf.Clamp(_neutral.x, -1f, 1f)));
             float ahead = Mathf.DeltaAngle(Pitch(_neutral), Pitch(pull));
-            var wanted = Vector2.ClampMagnitude(new Vector2(Part(side), Part(ahead)), 1f);
+            float full = FullTilt(sensitivity);
+            var wanted = Vector2.ClampMagnitude(new Vector2(Part(side, full), Part(ahead, full)), 1f);
             _stick = Vector2.Lerp(_stick, wanted, Mathf.Clamp01(Smoothing * seconds));
             return _stick;
         }
@@ -47,7 +51,11 @@ namespace IamFish.Touch
 
         private static float Degrees(float radians) => radians * Mathf.Rad2Deg;
 
-        private static float Part(float degrees) =>
-            Mathf.Sign(degrees) * Mathf.Clamp01((Mathf.Abs(degrees) - DeadZone) / (Full - DeadZone));
+        private static float FullTilt(float sensitivity) => sensitivity < 1f
+            ? Mathf.Lerp(FullLowest, Full, sensitivity)
+            : Mathf.Lerp(Full, FullHighest, sensitivity - 1f);
+
+        private static float Part(float degrees, float full) =>
+            Mathf.Sign(degrees) * Mathf.Clamp01((Mathf.Abs(degrees) - DeadZone) / (full - DeadZone));
     }
 }

@@ -106,5 +106,17 @@ internal static class Checks
             Check(tilt.Read(Held(hold + 30, 0), 1f) == Vector2.zero, "a new neutral position at " + hold);
         }
         Check(new TiltSteering().Read(Vector3.zero, 1f) == Vector2.zero, "no sensor, no steering");
+        float weak = Tilted(0f);
+        float normal = Tilted(1f);
+        float strong = Tilted(2f);
+        Check(weak > 0f && weak < normal && normal < strong, $"sensitivity: {weak} {normal} {strong}");
+        Check(Mathf.Abs(strong - 1f) < 0.01f, "the highest sensitivity reaches a full stick early");
+    }
+
+    private static float Tilted(float sensitivity)
+    {
+        var tilt = new TiltSteering();
+        tilt.Read(Held(45, 0), 1f, sensitivity);
+        return tilt.Read(Held(45, 13), 1f, sensitivity).x;
     }
 }

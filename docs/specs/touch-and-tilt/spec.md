@@ -1,6 +1,6 @@
 # Touch, Tilt and Threads
 
-Status: approved. Asked by the user on 2026-12-29: "multithread otimizado", touch and accelerometer on Android and Switch, "alem obviamente dos controles normais". See the [plan](plan.md).
+Status: approved. Asked by the user on 2026-12-29: "multithread otimizado", touch and accelerometer on Android and Switch, "alem obviamente dos controles normais". See the [plan](plan.md). Sensitivity and the tilt switch are also in the [settings screen](../settings-screen/spec.md).
 
 ## What must be true
 

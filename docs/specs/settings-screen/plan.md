@@ -1,0 +1,15 @@
+# Settings Screen on Android and Switch: Plan
+
+[Spec](spec.md). Everything is put into the project by `scripts/install_device_settings.py`; every Android build runs it and Switch gets it from the Android package.
+
+- `scripts/settings_screen/runtime/HandheldGraphicsSettings.cs`: the video options. Resolution and shadows write to the URP asset, because URP ignores the shadow values of `QualitySettings`. The defaults are in one place in this file.
+- `scripts/settings_screen/runtime/HandheldRows.cs`: which rows of the original screen stay, and the touch section, made from copies of original rows.
+- `scripts/settings_screen/runtime/PanelRows.cs`: after a page opens, links the rows that are really visible, so a controller does not stop at a hidden row, and measures the page again. Also used on Linux.
+- `scripts/settings_screen/runtime/TouchScroll.cs`: scrolling with a finger.
+- `scripts/settings_screen/phrases.json`: the new texts.
+- `scripts/touch_controls/runtime/TouchSettings.cs`: the touch and tilt settings, read by the controls in every frame.
+
+See the screen on Linux with `-iamfish-handheld-settings`.
+
+## Checks
+`tests/test_install_device_settings.py` (patches, texts, characters) and `tests/test_touch_controls.py` (tilt sensitivity). On both emulators: all three pages by controller and by touch, apply, restart.

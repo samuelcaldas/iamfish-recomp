@@ -1,0 +1,13 @@
+{
+ "de": ["Touch-Steuerung", "Touch-Empfindlichkeit", "Durch Neigen steuern", "Neigungsempfindlichkeit"],
+ "en-GB": ["Touch", "Touch Sensitivity", "Tilt to Steer", "Tilt Sensitivity"],
+ "es": ["Controles táctiles", "Sensibilidad táctil", "Inclinar para dirigir", "Sensibilidad de inclinación"],
+ "fr": ["Commandes tactiles", "Sensibilité tactile", "Incliner pour diriger", "Sensibilité de l'inclinaison"],
+ "it": ["Comandi touch", "Sensibilità touch", "Inclina per muoverti", "Sensibilità inclinazione"],
+ "ja": ["タッチ操作", "タッチ感度", "傾けて操作", "傾き感度"],
+ "ko": ["터치 조작", "터치 감도", "기울여서 조종", "기울기 감도"],
+ "pt": ["Controles de toque", "Sensibilidade do toque", "Inclinar para guiar", "Sensibilidade da inclinação"],
+ "ru": ["Сенсорное управление", "Чувствительность касания", "Управление наклоном", "Чувствительность наклона"],
+ "zh-cn": ["触控控制", "触控敏感度", "体感转向", "体感敏感度"],
+ "zh-tw": ["觸控", "觸控靈敏度", "傾斜轉向", "傾斜靈敏度"]
+}

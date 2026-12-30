@@ -58,7 +58,7 @@ namespace IamFish.Touch
         {
             _controllers.UpdateInput(out inputState);
             _pad.Read(IsUsed(inputState[0]), CurrentPlace());
-            _pad.AddTo(ref inputState[0], _controllers.ControllerSensitivity);
+            _pad.AddTo(ref inputState[0]);
         }
 
         public string FindKeyForAction(string action, ControllerInputType controller, InputType inputType) =>

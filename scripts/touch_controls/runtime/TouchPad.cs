@@ -10,7 +10,6 @@ namespace IamFish.Touch
     /// </summary>
     internal sealed class TouchPad : MonoBehaviour
     {
-        private const string TiltSetting = "iamfish.tilt";
         // Degrees that the camera turns for a drag as long as the screen is high. The game turns 250 a second for a full stick.
         private const float DragDegrees = 130f;
         private const float StickDegreesPerSecond = 250f;
@@ -22,13 +21,15 @@ namespace IamFish.Touch
         private Rect _area;
         private TouchPlace _place;
         private Vector2 _tilted;
-        private bool _tiltOn;
 
         public bool InUse { get; private set; }
 
+        /// <summary>The player is using the touch screen now.</summary>
+        public static bool Active { get; private set; }
+
         public bool JustTouched { get; private set; }
 
-        private static bool CanTilt => SystemInfo.supportsAccelerometer;
+        public static bool CanTilt => SystemInfo.supportsAccelerometer;
 
         private static bool CanRespawn => Shell.Instance.LevelService != null && !Shell.Instance.LevelService.InTutorial();
 
@@ -44,7 +45,6 @@ namespace IamFish.Touch
             // Otherwise a finger is also a mouse, which turns the camera and changes the control mode.
             Input.simulateMouseWithTouches = false;
             Input.multiTouchEnabled = true;
-            _tiltOn = PlayerPrefs.GetInt(TiltSetting, 1) == 1;
             _picture = new TouchPicture(transform);
         }
 
@@ -78,8 +78,9 @@ namespace IamFish.Touch
                 InUse = false;
                 LetGo();
             }
+            Active = InUse;
             Steer();
-            _picture.Show(InUse, _place, _layout, _fingers, CanTilt, _tiltOn, InUse && _place == TouchPlace.Play && CanRespawn);
+            _picture.Show(InUse, _place, _layout, _fingers, CanTilt, TouchSettings.TiltOn, InUse && _place == TouchPlace.Play && CanRespawn);
         }
 
         private void MeasureScreen()
@@ -138,20 +139,19 @@ namespace IamFish.Touch
 
         private void SwitchTilt()
         {
-            _tiltOn = !_tiltOn;
+            TouchSettings.TiltOn = !TouchSettings.TiltOn;
             _tilt.Recentre();
-            PlayerPrefs.SetInt(TiltSetting, _tiltOn ? 1 : 0);
             PlayerPrefs.Save();
         }
 
         private void Steer()
         {
-            bool steers = InUse && _tiltOn && CanTilt && _place == TouchPlace.Play;
-            _tilted = steers ? _tilt.Read(Input.acceleration, Time.unscaledDeltaTime) : Vector2.zero;
+            bool steers = InUse && TouchSettings.TiltOn && CanTilt && _place == TouchPlace.Play;
+            _tilted = steers ? _tilt.Read(Input.acceleration, Time.unscaledDeltaTime, TouchSettings.TiltSensitivity) : Vector2.zero;
         }
 
         /// <summary>The stronger of controller, finger and tilt wins; buttons are added.</summary>
-        public void AddTo(ref PlayerInputService.InputStates state, float sensitivity)
+        public void AddTo(ref PlayerInputService.InputStates state)
         {
             if (!InUse || _place == TouchPlace.Menu)
             {
@@ -159,7 +159,7 @@ namespace IamFish.Touch
             }
             Vector2 stick = _fingers.HoldsStick ? _fingers.Stick : _tilted;
             state.LeftStick = Stronger(state.LeftStick, stick);
-            state.RightStick = Stronger(state.RightStick, Turn() * sensitivity);
+            state.RightStick = Stronger(state.RightStick, Turn() * TouchSettings.TouchSensitivity);
             state.LeftTrigger = Mathf.Max(state.LeftTrigger, _fingers.IsHeld(TouchButton.Down) ? 1f : 0f);
             state.RightTrigger = Mathf.Max(state.RightTrigger, _fingers.IsHeld(TouchButton.Up) ? 1f : 0f);
             state.ButtonRb |= _fingers.IsPressed(TouchButton.Ability);

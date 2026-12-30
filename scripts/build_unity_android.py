@@ -225,6 +225,15 @@ def install_touch(project: Path) -> None:
         raise PreconditionError(f"the touch controls could not be installed: {error}") from error
 
 
+def install_settings(project: Path) -> None:
+    """The settings screen without the options of a computer. Needs the touch controls."""
+    import install_device_settings
+    try:
+        install_device_settings.install_for_build(project)
+    except install_device_settings.SettingsError as error:
+        raise PreconditionError(f"the settings screen could not be installed: {error}") from error
+
+
 def install_depth(project: Path) -> None:
     """Exact depth far from the origin, which only OpenGL ES needs."""
     import install_precise_depth
@@ -387,6 +396,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     install_effects(project)
     install_labels(project)
     install_touch(project)
+    install_settings(project)
     install_depth(project)
     lightmaps = convert_lightmaps(project)
     settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
