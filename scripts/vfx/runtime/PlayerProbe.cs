@@ -121,6 +121,6 @@ namespace IamFish.Effects
         }
 
         private static string View() =>
-            string.Join(" ", Camera.allCameras.Select(view => $"camera {view.name} at {view.transform.position:F1} mask {view.cullingMask:X}"));
+            string.Join(" ", Camera.allCameras.Select(view => $"camera {view.name} at {view.transform.position:F1} turned {view.transform.eulerAngles:F0} mask {view.cullingMask:X}"));
     }
 }

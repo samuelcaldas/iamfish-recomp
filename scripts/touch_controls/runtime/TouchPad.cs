@@ -103,6 +103,11 @@ namespace IamFish.Touch
                 case TouchPhase.Stationary:
                     _fingers.Move(touch.fingerId, touch.position, _layout);
                     break;
+                case TouchPhase.Ended:
+                    // The last piece of a drag arrives with the lift; at few frames per second it is a large one.
+                    _fingers.Move(touch.fingerId, touch.position, _layout);
+                    _fingers.Lift(touch.fingerId);
+                    break;
                 default:
                     _fingers.Lift(touch.fingerId);
                     break;

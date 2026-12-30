@@ -13,6 +13,7 @@ namespace IamFish.Touch
     public sealed class TouchInputSystem : IInputSystem
     {
         private const float PadUse = 0.3f;
+        private const string LoadingScreen = "DefaultLoadingScreen";
 
         private readonly IInputSystem _controllers;
         private readonly TouchPad _pad;
@@ -82,7 +83,8 @@ namespace IamFish.Touch
         {
             Shell shell = Shell.Instance;
             if (shell == null || shell.UIService == null || !shell.UIService.IsServiceReady()
-                || shell.UIService.PanelManager.IsAnyPanelShowing())
+                || shell.UIService.PanelManager.IsAnyPanelShowing()
+                || UnityEngine.SceneManagement.SceneManager.GetSceneByName(LoadingScreen).isLoaded)
             {
                 return TouchPlace.Menu;
             }
