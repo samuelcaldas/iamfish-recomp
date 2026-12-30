@@ -90,6 +90,18 @@ Same runs, bowl in level 1. Processor time is the share of a core that a thread 
 - At 460 MHz without shadows and extra lights: about 24 of 78 ms follow the number of pixels, the other 54 ms do not (vertices, triangles and fixed work of the graphics chip, not separated yet).
 - **The processor is the second limit.** The two threads work side by side, each about 40 ms per frame. With a free graphics chip that would still mean about 25 frames per second, so 30 needs less processor work too: fewer draws and fewer visible objects. 20 ms of the main thread remain with nothing drawn.
 
+What fills the main thread in the usual run (`[iamfish-clock]`, milliseconds per frame):
+
+| Work | Time |
+|---|---|
+| physics steps: 3 per frame, engine 7 and the game's scripts 5.6 to 6.5 | 14 |
+| scripts of the frame (`Update`, `LateUpdate`, animation) | 8 |
+| preparing the draws | about 15 (the rest of the 37 ms that the thread is busy) |
+| waiting for the drawing thread and the graphics chip, inside `FinishFrameRendering` | about 95 to 115, not part of the 37 |
+
+- The game takes 3 physics steps per frame because the frames are slow, about 4.7 ms each. At 30 frames per second it would take fewer, so this part shrinks by itself. By that count the main thread would need about 30 ms at 30 frames per second: just enough, without reserve.
+- How much of the drawing thread's 37 ms is a loop inside the driver is not known. `-iamfish-gl-probe` times each OpenGL call and answers it, in a short run of its own, because it changes the speed.
+
 ### The same build on a phone
 Galaxy S23, Android 17, 2340x1080, 2026-12-30, about 4 minutes: menu 60 frames per second, level 1 from 54 down to 37, no crash. The battery went from 34.5 to 43.1 degrees; whether heat caused the fall is not proven. The next run must start at 35 degrees or less and log the temperature.
 
