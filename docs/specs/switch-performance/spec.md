@@ -80,7 +80,7 @@ Second and third run on the same day: level 1, the round bowl on the shelf, fish
 Galaxy S23, Android 17, 2340x1080, 2026-12-30, about 4 minutes: menu 60 frames per second, level 1 from 54 down to 37, no crash. The battery went from 34.5 to 43.1 degrees; whether heat caused the fall is not proven. The next run must start at 35 degrees or less and log the temperature.
 
 ### Speed of the graphics chip
-The game asks for 384 MHz in handheld mode, a setting that the system offers to games ([table](https://switchbrew.org/wiki/PTM_services)). `-iamfish-graphics-mhz=307|384|460` chooses another; 460 was accepted on the console, 384 has not run there yet. Higher settings use more battery; how much was not measured.
+The game asks for 384 MHz in handheld mode, a setting that the system offers to games ([table](https://switchbrew.org/wiki/PTM_services)). `-iamfish-graphics-mhz=307|384|460` chooses another; both 384 and 460 were accepted on the console. The menu ran at 33.8 frames per second with 384 MHz and at about 27 with 307, the same ratio as the clocks; level 1 has not been measured at 384. Higher settings use more battery; how much was not measured.
 
 ## Threads
 | Core | Who |
