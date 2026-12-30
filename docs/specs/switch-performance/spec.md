@@ -16,6 +16,7 @@ Every level holds 30 frames per second on a console in handheld mode (1280x720 s
 ## Tools
 - `-iamfish-gl-probe` in the player arguments: every 5 s the Switch layer logs the frame time, the time inside OpenGL calls, the calls of each function and the time in the frame exchange.
 - `-iamfish-gl-nodraw`: every 20 s the layer switches between normal drawing and ignoring all draw calls. The difference is the most that any other graphics driver can save.
+- `-iamfish-gl-frames` with the probe: every 20 s, all calls of one frame go to `gl_frame_<n>.txt`, which the emulator script moves to its output folder.
 - `-iamfish-gl-noerror`: asks Mesa to skip its checks of each call.
 - `-iamfish-speed-probe`: Unity's own timers.
 - `scripts/switch/run_emulator.py` runs in handheld mode; `--docked` for the other.
@@ -34,6 +35,14 @@ Gold_1, first view in the glass bowl, handheld, development build, Switch emulat
 | Inside OpenGL (drawing thread) | 50 to 78 ms | 19 to 30 ms |
 
 Both threads work at the same time, and Unity's main thread is the longer one, so a driver that costs nothing would save less than a tenth. Decision: stay on Mesa and reduce the work of Unity first. The question returns when the main thread needs less than the drawing thread. The frame has 1840 draws, 624 shader changes and 34000 OpenGL calls; applying shaders alone costs the main thread 58 ms in this build.
+
+## Done
+| Change | First view of Gold_1, emulator, optimised package |
+|---|---|
+| Occlusion data ([spec](../occlusion/spec.md)) | 2160 to 1840 draws, about 12 % of the frame time |
+| Second passes of the layered shader drawn together ([why](../hdrp-urp-visual-remediation/gles3-readiness.md#layered)), and opaque objects ordered by shader (`VariantOrder.cs`) | 612 to 230 shader changes, 34000 to 19700 OpenGL calls, about 93 to 64 ms |
+
+Tried without a useful effect: fewer details (LOD bias), no shadows from objects with baked light, no particles, order by material alone, Mesa without checks.
 
 ## Acceptance
 - The probe's draw count agrees with Unity's own count.

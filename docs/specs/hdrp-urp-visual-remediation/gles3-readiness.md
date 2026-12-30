@@ -45,7 +45,7 @@ Measured in the 136 materials: 81 use layers 1 to 3, 22 use only layer 1, 11 use
 Built, with every map kept:
 
 1. Desktop draws all layers in one pass, compiled only when the keyword `_UPPER_LAYERS_ON` is set.
-2. GLES3 has its own SubShader. The first pass draws layers 0 and 1 (15 textures). The second pass, `UniversalForwardOnly`, draws layers 2 and 3 (16 textures) over the same depth and blends by their coverage. The mix happens after lighting instead of before, so highlights can differ slightly.
+2. GLES3 has its own SubShader. The first pass draws layers 0 and 1 (15 textures). The second pass, `IamFishUpperLayers`, draws layers 2 and 3 (16 textures) over the same depth and blends by their coverage. The mix happens after lighting instead of before, so highlights can differ slightly. One step of the renderer (`InstallUpperLayers` in the editor setup) draws the second passes of all objects together. Until 2026-12-30 each object drew both passes in turn, which cost 360 of 433 program changes in the first room of Gold_1.
 3. The migration switches the second pass off for the 30 materials that use neither layer 2 nor layer 3.
 
 Tegra X1 with switch-mesa offers more texture units, but it runs the same GLES3 shaders.

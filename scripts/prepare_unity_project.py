@@ -2578,6 +2578,30 @@ public static class IamFishUrpSetup
             feature.SetActive(true);
             EditorUtility.SetDirty(feature);
         }
+        InstallUpperLayers(renderer);
+    }
+
+    // On OpenGL ES the layered shader draws its upper layers in a second pass (scripts/urp_opaque.py). All of them are
+    // drawn together, after the opaque objects, because changing the program for each object is slow.
+    private static void InstallUpperLayers(ForwardRendererData renderer)
+    {
+        const string name = "IamFishUpperLayers";
+        var feature = renderer.rendererFeatures.Find(f => f != null && f.name == name) as UnityEngine.Experimental.Rendering.Universal.RenderObjects;
+        if (feature == null)
+        {
+            feature = ScriptableObject.CreateInstance<UnityEngine.Experimental.Rendering.Universal.RenderObjects>();
+            feature.name = name;
+            AssetDatabase.AddObjectToAsset(feature, renderer);
+            renderer.rendererFeatures.Add(feature);
+        }
+        feature.settings.passTag = name;
+        feature.settings.Event = RenderPassEvent.AfterRenderingOpaques;
+        feature.settings.filterSettings.RenderQueueType = UnityEngine.Experimental.Rendering.Universal.RenderQueueType.Opaque;
+        feature.settings.filterSettings.LayerMask = -1;
+        feature.settings.filterSettings.PassNames = new[] { name };
+        feature.Create();
+        EditorUtility.SetDirty(feature);
+        EditorUtility.SetDirty(renderer);
     }
 
     private sealed class CameraVolumeMaskIndex

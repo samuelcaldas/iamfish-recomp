@@ -707,7 +707,8 @@ def migrate_material(path, assets, reference, changes):
         used = [_property_scalar(lines, "m_Floats", name) not in (None, "0", "0.0")
                 for name in ("_ENABLELYR01", "_ENABLLYR02", "_ENABLELYR03")]
         _ensure_keyword(lines, "_UPPER_LAYERS_ON", any(used))
-        _disable_pass(lines, "UNIVERSALFORWARDONLY", not any(used[1:]))
+        _disable_pass(lines, "UNIVERSALFORWARDONLY", False)  # its name until 2026-12-30
+        _disable_pass(lines, "IAMFISHUPPERLAYERS", not any(used[1:]))
     if target_shader_guid in (SHADERS["BowlWater"], SHADERS["StencilOnly"]):
         _order_vehicle_water(lines)
     _ensure_keyword(lines, "_SURFACE_TYPE_TRANSPARENT", surface in ("1", "1.0"))

@@ -218,8 +218,15 @@ def top_layers(body, weights):
     return text
 
 
+UPPER_LAYERS_PASS = 'IamFishUpperLayers'
+
+
 def with_gles_layers(desktop, bottom, top):
-    """GLES3 promises 16 textures, so it draws layers 2 and 3 in a second pass over the same depth."""
+    """GLES3 promises 16 textures, so it draws layers 2 and 3 in a second pass over the same depth.
+
+    The pass has a name of its own. With a name that the pipeline draws by itself, every object would change between the
+    two programs, and nothing would be drawn in groups. IamFishUrpSetup adds one step that draws all second passes.
+    """
     head, _, rest = desktop.partition('    SubShader {')
     rest = rest.replace('HLSLPROGRAM', 'HLSLPROGRAM\n            #pragma exclude_renderers gles3')
     small = bottom.partition('    SubShader {')[2]
@@ -229,7 +236,7 @@ def with_gles_layers(desktop, bottom, top):
     second = top[start:top.index('        Pass {', start + 1)]
     # A sampler works only in a program that also reads the texture it is named after.
     second = second.replace('sampler_lyr00BaseColour', 'sampler_lyr02BaseColour')
-    second = second.replace('"ForwardLit"', '"UpperLayers"', 1).replace('"UniversalForward"', '"UniversalForwardOnly"', 1)
+    second = second.replace('"ForwardLit"', '"UpperLayers"', 1).replace('"UniversalForward"', f'"{UPPER_LAYERS_PASS}"', 1)
     second = second.replace('Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite]',
                             'Blend SrcAlpha OneMinusSrcAlpha, Zero One ZWrite Off ZTest Equal', 1)
     cut = small.index('        Pass {', small.index('        Pass {') + 1)

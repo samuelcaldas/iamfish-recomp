@@ -9,16 +9,16 @@ from migrate_hdrp_to_urp import _disable_pass, _order_vehicle_water  # noqa: E40
 class LayerPassTests(unittest.TestCase):
     def test_pass_is_disabled_once_and_restored(self):
         lines = ['  disabledShaderPasses: []', '  m_SavedProperties:']
-        _disable_pass(lines, 'UNIVERSALFORWARDONLY', True)
-        _disable_pass(lines, 'UNIVERSALFORWARDONLY', True)
-        self.assertEqual(lines, ['  disabledShaderPasses:', '  - UNIVERSALFORWARDONLY', '  m_SavedProperties:'])
-        _disable_pass(lines, 'UNIVERSALFORWARDONLY', False)
+        _disable_pass(lines, 'IAMFISHUPPERLAYERS', True)
+        _disable_pass(lines, 'IAMFISHUPPERLAYERS', True)
+        self.assertEqual(lines, ['  disabledShaderPasses:', '  - IAMFISHUPPERLAYERS', '  m_SavedProperties:'])
+        _disable_pass(lines, 'IAMFISHUPPERLAYERS', False)
         self.assertEqual(lines, ['  disabledShaderPasses: []', '  m_SavedProperties:'])
 
     def test_other_disabled_passes_stay(self):
         lines = ['  disabledShaderPasses:', '  - MOTIONVECTORS', '  m_SavedProperties:']
-        _disable_pass(lines, 'UNIVERSALFORWARDONLY', True)
-        self.assertEqual(lines[1:3], ['  - MOTIONVECTORS', '  - UNIVERSALFORWARDONLY'])
+        _disable_pass(lines, 'IAMFISHUPPERLAYERS', True)
+        self.assertEqual(lines[1:3], ['  - MOTIONVECTORS', '  - IAMFISHUPPERLAYERS'])
 
 
 class VehicleWaterOrderTests(unittest.TestCase):

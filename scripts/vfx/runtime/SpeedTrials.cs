@@ -11,7 +11,8 @@ namespace IamFish.Effects
     /// Switches parts of the picture off, to learn what each one costs. "-iamfish-try=a,b" keeps them off;
     /// "-iamfish-cycle=a,b" changes every 20 seconds between the usual picture and one part off, so that one run
     /// compares them at the same place. Names: noshadow, noocclusion, nobatcher, noopaque, nodepth, nopost, nolights,
-    /// noparticles, half (render scale 0.5), lod (LOD bias halved), near (far plane 60).
+    /// noparticles, sort (opaque objects by material, not by distance), shortshadow (half the distance), bakedshadow (objects with baked light cast no
+    /// live shadow), shadow30 and shadow60 (nor do objects smaller than 30 or 60 cm), half (render scale 0.5), lod (LOD bias halved), near (far plane 60).
     /// </summary>
     internal sealed class SpeedTrials
     {
@@ -85,6 +86,11 @@ namespace IamFish.Effects
                 case "near": Set(() => view.farClipPlane, value => { if (view != null) view.farClipPlane = value; }, 60f); break;
                 case "noocclusion": Set(() => view.useOcclusionCulling, value => { if (view != null) view.useOcclusionCulling = value; }, false); break;
                 case "nopost": Set(() => Post(view), value => SetPost(view, value), false); break;
+                case "sort": Set(() => view.opaqueSortMode, value => { if (view != null) view.opaqueSortMode = value; }, OpaqueSortMode.NoDistanceSort); break;
+                case "shortshadow": Set(() => pipeline.shadowDistance, value => pipeline.shadowDistance = value, pipeline.shadowDistance / 2f); break;
+                case "bakedshadow": StopCasters(HasBakedLight); break;
+                case "shadow30": StopCasters(part => Largest(part) < 0.3f); break;
+                case "shadow60": StopCasters(part => Largest(part) < 0.6f); break;
                 case "noparticles": HideParticles(); break;
                 default: Debug.LogWarning($"[iamfish-speed] unknown part: {name}"); break;
             }
@@ -97,6 +103,26 @@ namespace IamFish.Effects
             if (view != null)
             {
                 view.GetUniversalAdditionalCameraData().renderPostProcessing = value;
+            }
+        }
+
+        private static bool HasBakedLight(Renderer part)
+        {
+            const int NoLightmap = 0xFFFE;
+            return part.lightmapIndex >= 0 && part.lightmapIndex < NoLightmap;
+        }
+
+        private static float Largest(Renderer part) => Mathf.Max(part.bounds.size.x, part.bounds.size.y, part.bounds.size.z);
+
+        private void StopCasters(Func<Renderer, bool> chosen)
+        {
+            foreach (MeshRenderer part in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
+            {
+                if (chosen(part) && part.shadowCastingMode == ShadowCastingMode.On)
+                {
+                    part.shadowCastingMode = ShadowCastingMode.Off;
+                    _undo.Add(() => { if (part != null) part.shadowCastingMode = ShadowCastingMode.On; });
+                }
             }
         }
 

@@ -167,6 +167,9 @@ class RelatedFamiliesTest(unittest.TestCase):
         for name in ('BaseColour', 'TintMask', 'MGOE', 'NormalMap', 'VBMM'):
             self.assertIn(f'SAMPLE_TEXTURE2D(_lyr03{name}', top)
         self.assertIn('ZTest Equal', top)
+        # A name that URP draws by itself would mix the two programs object by object.
+        self.assertIn('"LightMode"="IamFishUpperLayers"', top)
+        self.assertNotIn('UniversalForwardOnly', source)
 
     def test_normals_have_unit_length_on_every_target(self):
         for name in SHADERS:
