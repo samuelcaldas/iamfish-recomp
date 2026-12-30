@@ -19,6 +19,7 @@ FAST = Path(os.environ.get("IAMFISH_FAST_ROOT") or Path.home() / "iamfish-fast")
 FAST_FREE_GIB = 60
 PROJECT = FAST / "unity_project"
 PLAYERS = ROOT / "builds/linux"
+SIGNING = ROOT / "android-home"  # holds the debug key of every Android build
 CURRENT = PLAYERS / "current"
 LINK = Path(__file__).resolve().parents[1] / "generated/builds/linux"
 SLOTS = ("a", "b")
@@ -343,7 +344,7 @@ def local_prefix(project, overlay, logs, license_file=None, output=None, origina
     if temp == "android":
         # Gradle signs with ~/.android/debug.keystore and Java reads the home folder from /etc/passwd.
         # A kept folder gives every build the same key, so an update installs over the last build.
-        signing = check(ROOT / "android-home")
+        signing = check(SIGNING)
         signing.mkdir(parents=True, exist_ok=True)
         cmd += ["--bind", str(signing), str(Path.home() / ".android"), "--bind", str(signing), "/tmp/unity_home/.android"]
     if original and original.is_dir():

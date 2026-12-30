@@ -395,6 +395,18 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     return overlay, settings, lightmaps, migration
 
 
+def correct_shader_records(output: Path) -> list[str]:
+    """Let Unity group its drawing on OpenGL ES (fix_shader_records.py). Returns what went wrong."""
+    import android_shader_records
+    if not (output / APK_NAME).is_file():
+        return []
+    try:
+        android_shader_records.correct_build(output, APK_NAME, storage.EDITOR / prereq.PLAYER_RELATIVE, prereq.BUILD_TOOLS)
+    except (android_shader_records.ShaderRecordsError, OSError) as error:
+        return [f"shader records: {error}"]
+    return []
+
+
 def run_build(args: argparse.Namespace, project: Path) -> dict[str, Any]:
     """Prepare the managed Library and project copy, run the editor, verify the artifacts, publish on success."""
     license_file = resolve_license(args)
@@ -409,8 +421,10 @@ def run_build(args: argparse.Namespace, project: Path) -> dict[str, Any]:
     started = time.monotonic()
     code, timed_out = run_editor(command, args.build_timeout)
     audit = parse_unity_build_log(BUILD_LOG_PATH, tag="IamFishAndroidBuild")
+    record_errors = correct_shader_records(output)
     artifacts = verify_artifacts(output, int(args.max_obb_gib * GIB), storage.EDITOR)
-    errors = list(audit["build_errors"]) + android_failure_lines(BUILD_LOG_PATH) + artifacts["errors"]
+    errors = (list(audit["build_errors"]) + android_failure_lines(BUILD_LOG_PATH) + record_errors
+              + artifacts["errors"])
     if timed_out:
         errors.insert(0, f"Editor timed out after {args.build_timeout}s")
     summary = (audit.get("build_summary_result") or "").lower()

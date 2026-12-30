@@ -84,6 +84,14 @@ The cause is rounding. The level lies 330 m from the origin, and the camera's ne
 
 `scripts/install_precise_depth.py` embeds Unity's render pipeline core package in the project with one change: for a perspective camera without reversed depth, `TransformObjectToHClip` and `TransformWorldToHClip` take depth from the distance that the product already gives. The error becomes 0.02 mm. Checked on the Android emulator on 2026-12-29: the eyelids close without patches through the whole opening (build `a80b1699974d4304b78371af78195ba5`). The Android build and the shader gate both run it. The test `tests/test_install_precise_depth.py` computes both errors in 32 bits. Shaders that use `UnityObjectToClipPos` (TextMesh Pro and tools) are not changed.
 
+## Grouped drawing
+
+Unity's SRP batcher draws many objects without setting every value again, but on Android and Switch it refused every shader. Beside each compiled shader Unity stores a record of what its uniform blocks hold. The Linux editor writes each 4x4 matrix of an OpenGL ES shader into that record as one vector, so `UnityPerDraw` has 304 bytes in place of 400 and later members overlap. The picture is right all the same, because the player asks the driver for the places. The batcher believes the record. The Vulkan record is right, and the Linux player does group its drawing.
+
+`scripts/fix_shader_records.py` computes the true std140 places from the GLSL text beside each record and writes them into the package. It also replaces the entry of `unity_LightmapIndex`, which no shader uses and the batcher does not know. It stops at any record that it does not recognise. The Android build runs it on the APK and the OBB (`scripts/android_shader_records.py`) and signs the APK again with the same key; a build whose records cannot be corrected fails. The Switch edition gets the corrected package.
+
+Measured in the Switch emulator on 2026-12-29, about 2960 draws in the first room of Gold_1: a frame went from about 440 to 360 ms and the shadows from 120 to 57 ms. The camera did not stand in exactly the same place, and the emulator is far slower than a console, so read this as "about a fifth less", not as console speed. The menu, with 200 draws, did not change.
+
 ## Compute use in C#
 
 23 files reference `ComputeShader`, `ComputeBuffer` or `GraphicsBuffer` with no `supportsComputeShaders` check. Examples from the audit: `Scripts/Assembly-CSharp/ComputeShaderExtensions.cs`, `FloatBlur.cs`, `Liquid.cs`, `WaterMaps.cs`, `VehicularWater*.cs`, `TranslucentShadowManager.cs`, Vegetation Studio `CameraComputeBuffers.cs` and `VegetationSystemPro.cs`, `IAF/VoxelSystem` and `SDFr`.
