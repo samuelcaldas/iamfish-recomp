@@ -19,6 +19,7 @@
 
 #define PATH_CAPACITY 512
 #define BIONIC_O_CREAT 0x40
+#define BIONIC_O_WRITES (0x3 | BIONIC_O_CREAT) /* the two write modes, or a new file */
 #define BIONIC_F_GETFL 3
 #define BIONIC_F_SETFL 4
 
@@ -67,6 +68,9 @@ int android_open(const char *path, int flags, ...)
     va_list args;
     if (map_or_fail(path, mapped) != 0) {
         return -1;
+    }
+    if ((flags & BIONIC_O_WRITES) == 0) {
+        android_read_ahead_path(mapped, sizeof mapped);
     }
     if (flags & BIONIC_O_CREAT) {
         va_start(args, flags);

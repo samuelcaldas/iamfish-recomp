@@ -104,8 +104,23 @@ What fills the main thread in the usual run (`[iamfish-clock]`, milliseconds per
 - The game takes 3 physics steps per frame because the frames are slow, about 4.7 ms each. A step covers a sixtieth of a second, so at 30 frames per second it would take 2, and this part shrinks to about 9 ms by itself. By that count the main thread would need about 32 of the 33 ms: no reserve. Three steps cover only 50 ms of a frame of 137 ms, so at this speed the game also runs slower than real time.
 - How much of the drawing thread's 37 ms is a loop inside the driver is not known. `-iamfish-gl-probe` times each OpenGL call and answers it, in a short run of its own, because it changes the speed.
 
+### Before the simpler meshes, at 384 MHz
+Level 1, full picture, right after the skipped cutscene, two runs: **7.9 frames per second**, about 1315 draws, 3.45 million triangles, 395 objects that throw shadows. Compare only the first 25 seconds: afterwards the bowl drifts by itself, the camera follows, and draws fall to about 1000.
+
+The drawing thread by `-iamfish-gl-probe` (frame of 113 ms late in the run, 98 ms inside OpenGL; the probe did not lower the frame rate visibly):
+
+| Work | Time per frame |
+|---|---|
+| waiting for the graphics chip, in one `glClear` | 42 ms |
+| 18 uploads of small textures, 1.3 ms each | 23 ms |
+| about 1000 draws | 22 ms |
+| the other small calls | about 11 ms |
+
+- The uploads came from this port's own bowl water (`scripts/urp_vehicle_water.py`): two textures for each bowl at each physics step. Now they are sent once per frame and only for water in view. Not yet measured; part of the 23 ms may turn into waiting.
+- Loading level 1 took about 100 s. While it reads, requests are about 16 KiB each, 10 MB/s in all, and threads wait for them about 60 % of the time. The file layer now reads ahead ([android-layer](../switch-port/android-layer.md#waiting-and-system-files)); not yet measured.
+
 ### The same build on a phone
-Galaxy S23, Android 17, 2340x1080, 2026-12-30, about 4 minutes: menu 60 frames per second, level 1 from 54 down to 37, no crash. The battery went from 34.5 to 43.1 degrees; whether heat caused the fall is not proven. The next run must start at 35 degrees or less and log the temperature.
+Galaxy S23, Android 17, 2340x1080, 2026-12-30, about 4 minutes: menu 60 frames per second, level 1 from 54 down to 37, no crash. A second run (`scripts/measure_phone_heat.py`, same still place for 6 minutes) shows that **heat causes the fall**: 46 to 50 frames per second for almost three minutes, then 29 to 40 once Android reports thermal status 2 and the skin passes 42 degrees. Memory stays at 2.8 GiB.
 
 ### Speed of the graphics chip
 The game asks for 384 MHz in handheld mode, a setting that the system offers to games ([table](https://switchbrew.org/wiki/PTM_services)). `-iamfish-graphics-mhz=307|384|460` chooses another; both 384 and 460 were accepted on the console. The menu ran at 33.8 frames per second with 384 MHz and at about 27 with 307, the same ratio as the clocks; level 1 has not been measured at 384. Higher settings use more battery; how much was not measured.
@@ -165,7 +180,7 @@ Why: in the first view of Gold_1, 854 of 939 visible objects never move, and eac
 - Joined: active objects without a body, animation, level of detail or script above them, that no script or timeline refers to, with opaque materials of the families Layered, Standard and URP Lit. Those with a lightmap join only their shadows.
 - One joined object holds one material, one layer, one shadow setting, one reflection probe, one light, one set of hiding areas and one vertex layout within a cube of 20 m. An object larger than 20 m stays single, so that parts out of view are still skipped.
 - Light probes light an object from one place. Objects are joined when that light differs by at most 20 % from the one the joined object gets (`JoinLight.cs`).
-- Shadows: the still objects of a cube throw one shadow together, from a mesh with places and directions only. Objects with cut-out materials keep their own. The joined shadow mesh is made simpler with cells of 5 cm, one point of the shadow map (50 m to each side in 2048 points); in the package of 2026-12-30 that would take 69 % of 1.34 million triangles (estimate, not yet tried).
+- Shadows: the still objects of a cube throw one shadow together, from a mesh with places and directions only. Objects with cut-out materials keep their own. The joined shadow mesh is made simpler with cells of 5 cm, one point of the shadow map (50 m to each side in 2048 points); in level 1 that takes 69 % of 1.34 million triangles.
 - The game hides some areas while the camera is elsewhere (`VisualsAreaTrigger`). Only objects of the same areas are joined, and the joined object goes into the list of the same triggers.
 - Layered and Standard can shift textures by the place of the object. The joined mesh keeps the shift of each part in `TEXCOORD7`, which these shaders add.
 - Colliders, names and the object tree stay. Only the drawn parts are replaced.
@@ -183,7 +198,7 @@ Read from the logs and `generated/merging-survey.json`, nothing built. The bowl'
 Not worth work: equal materials under different names. 836 of 2998 repeat another, but nearly all belong to effects, not to the levels.
 
 ## Distant scenery
-Status: written, not yet tried in the editor or on the console.
+Status: tried in the editor, not yet on a console. In level 1, `vista_island_houses_01` goes from 794 265 to 491 708 vertices; `_2` stays, because parts of it are 195 m from places in the level. The shadow meshes go from 1 337 777 to 410 154 triangles.
 
 - The Android build gives objects named `vista_*` with 5000 vertices or more a simpler mesh while it writes a level (`scripts/merging/IamFishSimplifyVistas.cs`). The project's scenes do not change. The editor argument `-iamfishNoSimplify` leaves them.
 - The tolerance is one pixel of the Switch screen (720 lines, 60 degrees) at the smallest distance between a vertex of the object and any body of the level, with at least 20 m of room around each body. An object that near a body stays as it is.

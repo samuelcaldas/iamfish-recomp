@@ -240,6 +240,61 @@ static void test_file_in_pieces(void)
     CHECK(android_parts_open(&parts, path) == -1);
     write_piece(root, "a.obb", "whole");
     CHECK(android_locate_file(path, mapped, sizeof mapped) == 0 && strcmp(mapped, path) == 0);
+    android_read_ahead_path(mapped, sizeof mapped);
+    CHECK(strncmp(mapped, "parts:", 6) == 0 && strcmp(mapped + 6, path) == 0);
+    snprintf(mapped, sizeof mapped, "%s/a.txt", root);
+    android_read_ahead_path(mapped, sizeof mapped);
+    CHECK(strncmp(mapped, "parts:", 6) != 0);
+    CHECK(android_parts_size(path) == 5 && android_parts_open(&parts, path) == 0);
+    CHECK(android_parts_read(&parts, text, 32) == 5 && memcmp(text, "whole", 5) == 0);
+    android_parts_close(&parts);
+}
+
+/* Reads of all sizes at all places, in pieces and whole, give the bytes of the file. */
+static void test_read_ahead(void)
+{
+    enum { PIECE = 700001, SIZE = 1500000 };
+    char root[] = "/tmp/iamfish-ahead-XXXXXX";
+    char path[128];
+    char name[160];
+    unsigned char *all = malloc(SIZE);
+    unsigned char *got = malloc(SIZE);
+    android_parts parts;
+    unsigned seed = 1;
+    CHECK(mkdtemp(root) != NULL && all != NULL && got != NULL);
+    for (int i = 0; i < SIZE; i++) {
+        all[i] = (unsigned char)((i * 2654435761u) >> 24);
+    }
+    snprintf(path, sizeof path, "%s/b.obb", root);
+    for (int whole = 0; whole < 2; whole++) {
+        for (int start = 0, piece = 0; start < SIZE; start += whole ? SIZE : PIECE, piece++) {
+            size_t length = whole || start + PIECE > SIZE ? (size_t)(SIZE - start) : PIECE;
+            FILE *file = NULL;
+            snprintf(name, sizeof name, whole ? "%s" : "%s.part%03d", path, piece);
+            file = fopen(name, "wb");
+            CHECK(file != NULL && fwrite(all + start, 1, length, file) == length && fclose(file) == 0);
+        }
+        CHECK(android_parts_open(&parts, path) == 0 && parts.count == (whole ? 1 : 3));
+        for (int round = 0; round < 4000; round++) {
+            size_t size = 0;
+            size_t left = 0;
+            seed = seed * 1103515245u + 12345u;
+            size = (seed >> 8) % (round % 50 == 0 ? 900000u : 20000u);
+            if (round % 7 == 0) {
+                CHECK(android_parts_seek(&parts, (seed >> 4) % SIZE, SEEK_SET) >= 0);
+            }
+            left = (size_t)(SIZE - parts.position);
+            left = size < left ? size : left;
+            {
+                int64_t position = parts.position;
+                CHECK(android_parts_read(&parts, got, size) == (ssize_t)left);
+                CHECK(memcmp(got, all + position, left) == 0 && parts.position == position + (int64_t)left);
+            }
+        }
+        android_parts_close(&parts);
+    }
+    free(all);
+    free(got);
 }
 
 static void test_system_files(void)
@@ -380,6 +435,7 @@ int main(void)
     test_player_arguments();
     test_system_files();
     test_file_in_pieces();
+    test_read_ahead();
     test_message_queue();
     test_audio_device();
     if (failures == 0) {
