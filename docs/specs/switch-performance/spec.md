@@ -21,7 +21,7 @@ Every level holds 30 frames per second on a console in handheld mode (1280x720 s
 - `-iamfish-speed-probe`: Unity's own timers; `[iamfish-clock]` times each step of the main thread and counts the physics steps of a frame (an optimised package has no markers for them). Check `time x1.0` and the pictures: a dead fish or an open menu stops the game and looks faster.
 - `scripts/switch/run_emulator.py` runs in handheld mode; `--docked` for the other.
 
-- `-iamfish-console-report`: every 5 s the Switch layer logs frame times, how busy each core, each thread and the graphics chip are, the clocks and the temperature. It only reads. Each start also logs, without any argument, the system version, the memory, the cores allowed and the clocks.
+- `-iamfish-console-report`: every 5 s the Switch layer logs frame times, how busy each core, each thread and the graphics chip are, the clocks and the temperature. It also keeps the console from sleeping while it measures (a console slept after ten minutes without a button and cut a run short). Each start also logs, without any argument, the system version, the memory, the cores allowed and the clocks.
 - `scripts/switch/console_card.py`: puts a package on a console over USB and brings back `iamfish.log` and the new crash reports.
 
 ## Measuring on a console
@@ -30,6 +30,14 @@ Every level holds 30 frames per second on a console in handheld mode (1280x720 s
 3. When the game has ended, open the USB program again and run `console_card.py --collect`.
 
 Arguments of the first run: `-iamfish-console-report -iamfish-speed-probe -iamfish-cycle=shortshadow,half,lod`. Start the first level from the menu, skip the opening, and leave the fish still in the bowl for three minutes. Reading it: `shortshadow` shows what half the shadow distance saves, `half` helps when pixels are the limit, `lod` when triangles or the count of objects are. A graphics chip near 100 % is the limit; a main thread near 100 % with an idle graphics chip means the processor is.
+
+### Without touching the console
+While the homebrew menu sphaira is on the screen, its FTP server carries files. The common guide and tool are in the sibling repository `nx-devlink`: `docs/sphaira-ftp.md` and `scripts/sphaira_ftp.py ls|get|put`; that repository also holds the turn queue of the shared console and the remote buttons and screenshots.
+- Folder on the card: `/switch/iamfish`; program: `iamfish.nro` (built at `build/switch/iamfish.nro`).
+- Read after a run: `/switch/iamfish/iamfish.log`, and after a crash the newest file of `/atmosphere/crash_reports`. `scripts/switch/symbolize.py` names its addresses.
+- A change of the player arguments needs no build: send a new `/switch/iamfish/arguments.txt`. The tool sends only `.nro` files, so use `curl -T` for this one.
+- `iamfish.log` keeps earlier runs: read from the last `new session` line.
+- Never commit the console's address.
 
 ## First run on a console, 2026-12-30
 Handheld, stock clocks (processor 1020, graphics 307, memory 1331 MHz), system 20.5.0, first level, fish still in the bowl, shadows to 50 m, 1625 draws, 4.8 million triangles. A remote-control agent was active on USB; its effect on speed is not measured. Medians:

@@ -204,6 +204,13 @@ static void open_graphics_chip(void)
     g_gpu_open = R_SUCCEEDED(nvOpen(&g_gpu, GPU_DEVICE));
 }
 
+/* A measurement leaves the buttons alone, and a console sleeps after some minutes of that. */
+static void keep_awake(bool awake)
+{
+    iamfish_log("console: automatic sleep %s, result 0x%x", awake ? "off" : "on again",
+                appletSetMediaPlaybackState(awake));
+}
+
 void game_console_report_start(const char *arguments)
 {
     Result result = 0;
@@ -211,6 +218,7 @@ void game_console_report_start(const char *arguments)
         return;
     }
     g_main_thread = threadGetCurHandle();
+    keep_awake(true);
     open_graphics_chip();
     ueventCreate(&g_stop, false);
     result = threadCreate(&g_thread, report_loop, NULL, NULL, REPORT_STACK_BYTES, REPORT_PRIORITY, FIRST_CORE);
@@ -230,6 +238,7 @@ void game_console_report_stop(void)
     threadWaitForExit(&g_thread);
     threadClose(&g_thread);
     g_running = false;
+    keep_awake(false);
 }
 
 void game_console_report_frame(void)
