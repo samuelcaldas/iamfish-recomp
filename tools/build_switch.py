@@ -4,7 +4,7 @@
 Uses a local devkitPro when DEVKITPRO is set. Otherwise it builds through the
 iamfish-switch Docker image (docker-dev context), building the image first when missing.
 
-By default only the .nro is built, which needs no game files. The whole Switch edition is one command more:
+By default only the .nro is built. From the original game it needs only the program, for the icon. The whole Switch edition is one command more:
 
   --sd [DIR]   also put the .nro and the last Android build into an SD card folder
                (default ~/source/iamfish-runtime/switch/sd; saves on it are kept). See scripts/switch/assemble_sd.py.
@@ -85,6 +85,12 @@ def build_nro(log_path: Path) -> int:
     return run_in_docker(context, log_path)
 
 
+def make_icon(log_path: Path) -> int:
+    """The game's own icon. A build without it would show a wrong picture in the console's menu, so it stops here."""
+    python = str(VENV_PYTHON) if VENV_PYTHON.is_file() else sys.executable
+    return run_logged([python, str(ROOT / "scripts/extract_game_icon.py")], log_path)
+
+
 def assemble_command(sd_root: Path) -> list[str]:
     python = str(VENV_PYTHON) if VENV_PYTHON.is_file() else sys.executable
     return [python, str(ROOT / "scripts/switch/assemble_sd.py"), "--sd", str(sd_root)]
@@ -105,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     log_path = LOG_DIR / f"build_switch_{datetime.now():%Y-%m-%d_%H%M%S}.log"
     # The .nro comes first: it takes a minute, and an error there must not wait for hours of Unity.
-    steps = [("nro", lambda: build_nro(log_path))]
+    steps = [("icon", lambda: make_icon(log_path)), ("nro", lambda: build_nro(log_path))]
     if args.all:
         steps.append(("Android build", lambda: run_logged(ANDROID_BUILD, log_path)))
     if args.sd is not None:

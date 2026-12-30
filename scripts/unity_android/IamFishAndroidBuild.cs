@@ -159,6 +159,38 @@ public static class IamFishAndroidBuild
         EditorUserBuildSettings.androidBuildSystem = AndroidBuildSystem.Gradle;
         EditorUserBuildSettings.androidBuildSubtarget = MobileTextureSubtarget.ASTC;
         EditorUserBuildSettings.development = development;
+        UseGameIcon();
+    }
+
+    // scripts/extract_game_icon.py put the pictures there. Kinds with two layers are cut to the phone's own shape.
+    private static void UseGameIcon()
+    {
+        Texture2D whole = LoadIcon("icon.png");
+        var layers = new[] { LoadIcon("back.png"), LoadIcon("front.png") };
+        foreach (PlatformIconKind kind in PlayerSettings.GetSupportedIconKindsForPlatform(BuildTargetGroup.Android))
+        {
+            PlatformIcon[] icons = PlayerSettings.GetPlatformIcons(BuildTargetGroup.Android, kind);
+            foreach (PlatformIcon icon in icons)
+            {
+                icon.SetTextures(icon.maxLayerCount > 1 ? layers : new[] { whole });
+            }
+            PlayerSettings.SetPlatformIcons(BuildTargetGroup.Android, kind, icons);
+        }
+    }
+
+    private static Texture2D LoadIcon(string name)
+    {
+        string path = "Assets/IamFishIcon/" + name;
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+        if (!(AssetImporter.GetAtPath(path) is TextureImporter importer))
+        {
+            throw new System.IO.FileNotFoundException("missing icon", path);
+        }
+        importer.mipmapEnabled = false;
+        importer.npotScale = TextureImporterNPOTScale.None;
+        importer.textureCompression = TextureImporterCompression.Uncompressed;
+        importer.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 
     // The Android default stores lightmaps in a limited range, and the converted baked light is HDR.

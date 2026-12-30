@@ -223,6 +223,16 @@ def install_labels(project: Path) -> None:
         raise PreconditionError(f"the Switch button labels could not be installed: {error}") from error
 
 
+def install_icon(project: Path) -> None:
+    """The game's own icon; the editor class puts it into the player settings."""
+    command = [str(ROOT / ".venv/bin/python"), str(ROOT / "scripts/extract_game_icon.py"),
+               "--output", str(project / "Assets/IamFishIcon")]
+    try:
+        subprocess.run(command, check=True, text=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise PreconditionError(f"the icon could not be made: {getattr(error, 'stderr', '') or error}") from error
+
+
 def install_touch(project: Path) -> None:
     """Touch and tilt controls beside the controllers, on phones and on the Switch screen."""
     import install_touch_controls
@@ -402,6 +412,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     install_sound(project)
     install_effects(project)
     install_labels(project)
+    install_icon(project)
     install_touch(project)
     install_settings(project)
     install_depth(project)
