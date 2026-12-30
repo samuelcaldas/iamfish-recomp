@@ -46,6 +46,17 @@ class ConsoleCardTests(unittest.TestCase):
         self.assertEqual((game / "saves/slot").read_text(), "save of the player")
         self.assertEqual((game / "lib/libunity.so").read_text(), "lib/libunity.so")
 
+    def test_files_on_the_card_are_never_read_in_place(self):
+        read = console_card.digest
+
+        def refuse_card(path):
+            if self.card in path.parents:
+                raise OSError(5, "Input/output error")
+            return read(path)
+
+        with mock.patch.object(console_card, "digest", refuse_card):
+            self.assertEqual(console_card.install(self.package, self.card), [])
+
     def test_same_size_library_is_copied_again(self):
         put(self.card / console_card.GAME / "lib/libunity.so", "LIB/LIBUNITY.SO")
         self.assertEqual(console_card.install(self.package, self.card), [])

@@ -94,6 +94,14 @@ def digest(path: Path) -> str:
     return value.hexdigest()
 
 
+def digest_on_card(path: Path) -> str:
+    """The desktop cannot read a file of the console in place (input/output error), only copy it whole."""
+    with tempfile.TemporaryDirectory() as folder:
+        local = Path(folder) / path.name
+        subprocess.run(["gio", "copy", str(path), str(local)], check=True)
+        return digest(local)
+
+
 def copy(source: Path, target: Path) -> None:
     """MTP cannot write into a file that exists, so an old one of the same name goes first."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -104,7 +112,8 @@ def copy(source: Path, target: Path) -> None:
 
 def differences(package: Path, card_game: Path, files: list[Path]) -> list[str]:
     wrong = [str(path) for path in files if (package / path).stat().st_size != (card_game / path).stat().st_size]
-    wrong += [str(path) for path in files if always_copied(path) and digest(package / path) != digest(card_game / path)]
+    wrong += [str(path) for path in files
+              if always_copied(path) and digest(package / path) != digest_on_card(card_game / path)]
     return sorted(set(wrong))
 
 
