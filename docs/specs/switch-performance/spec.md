@@ -99,7 +99,7 @@ What fills the main thread in the usual run (`[iamfish-clock]`, milliseconds per
 | preparing the draws | about 15 (the rest of the 37 ms that the thread is busy) |
 | waiting for the drawing thread and the graphics chip, inside `FinishFrameRendering` | about 95 to 115, not part of the 37 |
 
-- The game takes 3 physics steps per frame because the frames are slow, about 4.7 ms each. At 30 frames per second it would take fewer, so this part shrinks by itself. By that count the main thread would need about 30 ms at 30 frames per second: just enough, without reserve.
+- The game takes 3 physics steps per frame because the frames are slow, about 4.7 ms each. A step covers a sixtieth of a second, so at 30 frames per second it would take 2, and this part shrinks to about 9 ms by itself. By that count the main thread would need about 32 of the 33 ms: no reserve. Three steps cover only 50 ms of a frame of 137 ms, so at this speed the game also runs slower than real time.
 - How much of the drawing thread's 37 ms is a loop inside the driver is not known. `-iamfish-gl-probe` times each OpenGL call and answers it, in a short run of its own, because it changes the speed.
 
 ### The same build on a phone
