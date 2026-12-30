@@ -32,6 +32,30 @@ class SurveyTest(unittest.TestCase):
             self.assertNotIn(call, source)
 
 
+class JoinTest(unittest.TestCase):
+    def test_the_build_installs_every_class(self) -> None:
+        installer = (REPO / "scripts/build_unity_android.py").read_text(encoding="utf-8")
+        self.assertIn('MERGING_CS.glob("*.cs")', installer)
+
+    def test_joins_only_in_an_android_build(self) -> None:
+        source = (merging.SOURCES / "IamFishJoinStillObjects.cs").read_text(encoding="utf-8")
+        self.assertIn("if (report != null && android && ", source)
+
+    def test_the_mesh_and_the_shader_agree_on_the_place_of_the_texture_shift(self) -> None:
+        mesh = (merging.SOURCES / "JoinedMesh.cs").read_text(encoding="utf-8")
+        shader = (REPO / "scripts/urp_shaders/Opaque.shader.in").read_text(encoding="utf-8")
+        self.assertIn("PlaceOffset = VertexAttribute.TexCoord7", mesh)
+        self.assertIn("float placeOffset : TEXCOORD7", shader)
+
+    def test_areas_that_hide_objects_still_have_their_list(self) -> None:
+        rules = (merging.SOURCES / "JoinRules.cs").read_text(encoding="utf-8")
+        found = list((REPO / "generated/unity_project/Assets/Scripts").rglob("VisualsAreaTrigger.cs"))
+        if not found:
+            self.skipTest("needs the extracted project")
+        self.assertIn('AreaList = "_objectsToEffect"', rules)
+        self.assertIn("GameObject[] _objectsToEffect;", found[0].read_text(encoding="utf-8"))
+
+
 class FrameTest(unittest.TestCase):
     def test_counts_draws_and_program_changes(self) -> None:
         (only,) = [frame.summary(entry) for entry in frame.passes(CALLS)]

@@ -11,8 +11,10 @@ using UnityEngine.SceneManagement;
 internal sealed class JoinRules
 {
     public const string Yes = "joined";
-    public const float Cell = 10f;
-    private const float LargestObject = 2f * Cell;
+    /// <summary>The picture depends on the object (its lightmap), its shadow does not.</summary>
+    public const string OnlyShadow = "joined for the shadow";
+    public const float Cell = 20f;
+    private const float LargestObject = Cell;
     private const int NoLightmap = 0xFFFE;
     private static readonly string[] Shaders = { "IAmFish/Layered", "IAmFish/Standard", "Universal Render Pipeline/Lit" };
 
@@ -24,13 +26,11 @@ internal sealed class JoinRules
     private readonly List<(Component Area, HashSet<Transform> Items)> _areas = new List<(Component, HashSet<Transform>)>();
     private readonly Dictionary<Material, string> _materials = new Dictionary<Material, string>();
     private readonly ReflectionProbe[] _probes;
-    private readonly bool _hasLightProbes;
 
     public JoinRules(Scene scene)
     {
         GameObject[] roots = scene.GetRootGameObjects();
         LightProbes places = LightmapSettings.lightProbes;
-        _hasLightProbes = places != null && places.count > 0;
         LightProbeCount = places == null ? 0 : places.count;
         _probes = roots.SelectMany(root => root.GetComponentsInChildren<ReflectionProbe>(false)).ToArray();
         foreach (MonoBehaviour script in roots.SelectMany(root => root.GetComponentsInChildren<MonoBehaviour>(true)).Where(script => script != null))
@@ -82,7 +82,7 @@ internal sealed class JoinRules
     private static bool IsPlain(string type) =>
         type == "int" || type == "float" || type == "bool" || type == "char" || type == "string" || type.StartsWith("Vector", StringComparison.Ordinal);
 
-    /// <summary><see cref="Yes"/>, or why the object stays single.</summary>
+    /// <summary><see cref="Yes"/>, <see cref="OnlyShadow"/>, or why the object stays single.</summary>
     public string Verdict(MeshRenderer part)
     {
         var filter = part.GetComponent<MeshFilter>();
@@ -94,14 +94,14 @@ internal sealed class JoinRules
         if (part.GetComponentsInParent<MonoBehaviour>(true).Length > 0 || part.GetComponentInParent<PlayableDirector>() != null) return "script";
         string owner = NamedBy(part.transform);
         if (owner != null) return "named by " + owner;
-        if (part.lightmapIndex >= 0 && part.lightmapIndex < NoLightmap) return "lightmap";
-        if (_hasLightProbes && part.lightProbeUsage != LightProbeUsage.Off) return "light probes";
         Vector3 size = part.bounds.size;
         if (Mathf.Max(size.x, size.y, size.z) > LargestObject) return "large";
         if (Enumerable.Range(0, mesh.subMeshCount).Any(index => mesh.GetTopology(index) != MeshTopology.Triangles)) return "not of triangles";
         if (part.sharedMaterials.Length > mesh.subMeshCount) return "more materials than parts";
-        return part.sharedMaterials.Select(VerdictOf).FirstOrDefault(why => why != Yes) ?? Yes;
+        return part.sharedMaterials.Select(VerdictOf).FirstOrDefault(why => why != Yes) ?? (HasLightmap(part) ? OnlyShadow : Yes);
     }
+
+    private static bool HasLightmap(Renderer part) => part.lightmapIndex >= 0 && part.lightmapIndex < NoLightmap;
 
     private string NamedBy(Transform item)
     {
