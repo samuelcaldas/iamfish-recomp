@@ -22,6 +22,7 @@ Args:
     --output-root PATH    Managed output root (default: <storage root>/builds/android).
     --license-file PATH   Unity .ulf licence (default: UNITY_LICENSE_FILE or ~/.local/share/unity3d/Unity/Unity_lic.ulf).
     --scenes SPEC         `all` (default) or comma-separated indices into the enabled Build Settings scenes.
+    --compare-joined      also keep the single objects, for `-iamfish-cycle=single` (docs/specs/switch-performance/spec.md).
     --kind KIND           `development` (default; names of timers, watermark) or `release` (full speed, few timers).
     --max-obb-gib FLOAT   OBB size limit in GiB (default: 2). A sideload-only test build may raise it.
     --build-timeout INT   Editor timeout in seconds (default: 14400).
@@ -101,6 +102,7 @@ MAX_APK_BYTES = 4 * GIB
 REQUIRED_NATIVE_LIBS = ("lib/arm64-v8a/libunity.so", "lib/arm64-v8a/libil2cpp.so")
 PACKAGE_PLACEHOLDER = "com.example.iamfishport"
 EDITOR_CS_SOURCE = ROOT / "scripts" / "unity_android" / "IamFishAndroidBuild.cs"
+MERGING_CS = ROOT / "scripts" / "merging"
 EDITOR_CS_INSTALL = Path("Assets/Editor/IamFishAndroidBuild.cs")
 ANDROID_FAILURE_MARKERS = (
     "gradle build failed", "error while running gradle", "failed to run il2cpp", "il2cpp.exe",
@@ -116,6 +118,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--output-root", type=Path, default=OUTPUT_ROOT)
     parser.add_argument("--license-file", type=Path, default=None)
     parser.add_argument("--scenes", default="all")
+    parser.add_argument("--compare-joined", action="store_true")
     parser.add_argument("--kind", choices=("development", "release"), default="development")
     parser.add_argument("--max-obb-gib", type=float, default=2.0)
     parser.add_argument("--build-timeout", type=int, default=14400)
@@ -163,6 +166,8 @@ def install_android_scripts(project: Path) -> None:
     from prepare_unity_project import IAMFISH_URP_SETUP_CS, ensure_cs_with_meta
     ensure_cs_with_meta(project / "Assets/Editor/IamFishUrpSetup.cs", IAMFISH_URP_SETUP_CS)
     ensure_cs_with_meta(project / EDITOR_CS_INSTALL, EDITOR_CS_SOURCE.read_text(encoding="utf-8"))
+    for source in sorted(MERGING_CS.glob("*.cs")):
+        ensure_cs_with_meta(project / "Assets/Editor" / source.name, source.read_text(encoding="utf-8"))
 
 
 def install_runtime_fixes(project: Path) -> None:
@@ -428,7 +433,7 @@ def run_build(args: argparse.Namespace, project: Path) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     BUILD_LOG_PATH.unlink(missing_ok=True)
     command = storage.local_prefix(project, overlay, LOGS_DIR, license_file, output, temp="android",
-                                   overrides={"ProjectSettings": settings}, asset_copies=lightmaps) + unity_flags(args.scenes, args.kind)
+                                   overrides={"ProjectSettings": settings}, asset_copies=lightmaps) + unity_flags(args.scenes, args.kind) + (["-iamfishCompareJoined"] if args.compare_joined else [])
     print(f"[build_unity_android] Building Android ARM64 IL2CPP in {output} (run={run_id})")
     started = time.monotonic()
     code, timed_out = run_editor(command, args.build_timeout)

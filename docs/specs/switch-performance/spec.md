@@ -18,7 +18,7 @@ Every level holds 30 frames per second on a console in handheld mode (1280x720 s
 - `-iamfish-gl-nodraw`: every 20 s the layer switches between normal drawing and ignoring all draw calls. The difference is the most that any other graphics driver can save.
 - `-iamfish-gl-frames` with the probe: every 20 s, all calls of one frame go to `gl_frame_<n>.txt`, which the emulator script moves to its output folder.
 - `-iamfish-gl-noerror`: asks Mesa to skip its checks of each call.
-- `-iamfish-speed-probe`: Unity's own timers.
+- `-iamfish-speed-probe`: Unity's own timers; `[iamfish-clock]` times each step of the main thread and counts the physics steps of a frame (an optimised package has no markers for them). Check `time x1.0` and the pictures: a dead fish or an open menu stops the game and looks faster.
 - `scripts/switch/run_emulator.py` runs in handheld mode; `--docked` for the other.
 
 ## Decision rule for the graphics driver
@@ -43,6 +43,19 @@ Both threads work at the same time, and Unity's main thread is the longer one, s
 | Second passes of the layered shader drawn together ([why](../hdrp-urp-visual-remediation/gles3-readiness.md#layered)), and opaque objects ordered by shader (`VariantOrder.cs`) | 612 to 230 shader changes, 34000 to 19700 OpenGL calls, about 93 to 64 ms |
 
 Tried without a useful effect: fewer details (LOD bias), no shadows from objects with baked light, no particles, order by material alone, Mesa without checks.
+
+## Joining still objects
+Why: in the first view of Gold_1, 854 of 939 visible objects never move, and each costs time on both threads.
+
+- The Android build joins them while it writes a level (`scripts/merging/`, `IProcessSceneWithReport`). The project's scenes do not change, and Linux builds keep the single objects. The argument `-iamfishNoJoin` of the editor leaves them single.
+- Joined: active objects without a body, animation, level of detail or script above them, that no script or timeline refers to, with opaque materials of the families Layered, Standard and URP Lit, and without lightmap or light probes, whose light depends on the object.
+- One joined object holds one material, one layer, one shadow setting, one reflection probe, one set of hiding areas and one vertex layout within a cube of 10 m. An object larger than 20 m stays single, so that parts out of view are still skipped.
+- Shadows: the still objects of a cube throw one shadow together, from a mesh with places and directions only. Objects with cut-out materials keep their own.
+- The game hides some areas while the camera is elsewhere (`VisualsAreaTrigger`). Only objects of the same areas are joined, and the joined object goes into the list of the same triggers.
+- Layered and Standard can shift textures by the place of the object. The joined mesh keeps the shift of each part in `TEXCOORD7`, which these shaders add.
+- Colliders, names and the object tree stay. Only the drawn parts are replaced.
+- Limits: the picture stays the same (compare the same place), the level's memory grows by less than 100 MiB, and the count of draws in the first view of Gold_1 falls by a third or more.
+- Out of scope for now: objects with levels of detail, plants (they move by their own place).
 
 ## Acceptance
 - The probe's draw count agrees with Unity's own count.

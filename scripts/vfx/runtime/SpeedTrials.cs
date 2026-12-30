@@ -12,7 +12,9 @@ namespace IamFish.Effects
     /// "-iamfish-cycle=a,b" changes every 20 seconds between the usual picture and one part off, so that one run
     /// compares them at the same place. Names: noshadow, noocclusion, nobatcher, noopaque, nodepth, nopost, nolights,
     /// noparticles, sort (opaque objects by material, not by distance), shortshadow (half the distance), bakedshadow (objects with baked light cast no
-    /// live shadow), shadow30 and shadow60 (nor do objects smaller than 30 or 60 cm), half (render scale 0.5), lod (LOD bias halved), near (far plane 60).
+    /// live shadow), shadow30 and shadow60 (nor do objects smaller than 30 or 60 cm), half (render scale 0.5), lod (LOD bias halved), near (far plane 60),
+    /// norender (the camera sees nothing), nophysics (bodies stand still),
+    /// allparticles (see <see cref="FarParticles"/>), single (see <see cref="JoinRecord"/>).
     /// </summary>
     internal sealed class SpeedTrials
     {
@@ -92,6 +94,10 @@ namespace IamFish.Effects
                 case "shadow30": StopCasters(part => Largest(part) < 0.3f); break;
                 case "shadow60": StopCasters(part => Largest(part) < 0.6f); break;
                 case "noparticles": HideParticles(); break;
+                case "allparticles": Set(() => FarParticles.Allowed, value => FarParticles.Allowed = value, false); break;
+                case "single": ShowSingles(true); _undo.Add(() => ShowSingles(false)); break;
+                case "norender": Set(() => view.cullingMask, value => { if (view != null) view.cullingMask = value; }, 0); break;
+                case "nophysics": Set(() => Physics.autoSimulation, value => Physics.autoSimulation = value, false); break;
                 default: Debug.LogWarning($"[iamfish-speed] unknown part: {name}"); break;
             }
         }
@@ -123,6 +129,14 @@ namespace IamFish.Effects
                     part.shadowCastingMode = ShadowCastingMode.Off;
                     _undo.Add(() => { if (part != null) part.shadowCastingMode = ShadowCastingMode.On; });
                 }
+            }
+        }
+
+        private static void ShowSingles(bool singles)
+        {
+            foreach (JoinRecord record in UnityEngine.Object.FindObjectsOfType<JoinRecord>())
+            {
+                record.ShowSingles(singles);
             }
         }
 

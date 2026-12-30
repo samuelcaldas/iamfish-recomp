@@ -29,7 +29,7 @@ Shader "IAmFish/FAMILY"
         struct Attributes {
             float3 position : POSITION; float3 normal : NORMAL; float4 tangent : TANGENT;
             float4 uv : TEXCOORD0; float2 lightmapUV : TEXCOORD1; float2 uv2 : TEXCOORD2;
-            half4 color : COLOR;
+            half4 color : COLOR; float placeOffset : TEXCOORD7;
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
         struct Varyings {
@@ -48,6 +48,7 @@ Shader "IAmFish/FAMILY"
         };
 
         // The original graphs shift "auto offset" UVs by the object position, so copies differ. Nothing moves.
+        // An object joined from several (scripts/merging) stores in each corner what its part adds. Others read zero.
         float ObjectOffset() { return dot(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), 1); }
         float2 ObjectUV(float2 uv, float4 scaleOffset, float2 enabled, float speed, float objectOffset) {
             return uv * scaleOffset.xy + scaleOffset.zw + objectOffset * speed * (enabled != 0);
@@ -87,7 +88,7 @@ Shader "IAmFish/FAMILY"
                 #endif
             }
             o.uv = a.uv.xy;
-            o.objectOffset = ObjectOffset();
+            o.objectOffset = ObjectOffset() + a.placeOffset;
             o.normal = normal;
             return o;
         }
@@ -130,7 +131,7 @@ Shader "IAmFish/FAMILY"
                 o.normal = TransformObjectToWorldNormal(a.normal);
                 o.tangent = half4(TransformObjectToWorldDir(a.tangent.xyz), a.tangent.w * GetOddNegativeScale());
                 o.uv = float4(a.uv.xy, a.uv2);
-                o.objectOffset = ObjectOffset();
+                o.objectOffset = ObjectOffset() + a.placeOffset;
                 o.color = a.color;
                 o.streams = float4(a.lightmapUV, a.uv.zw);
                 OUTPUT_LIGHTMAP_UV(a.lightmapUV, unity_LightmapST, o.lightmapUV);

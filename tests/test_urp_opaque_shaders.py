@@ -171,6 +171,13 @@ class RelatedFamiliesTest(unittest.TestCase):
         self.assertIn('"LightMode"="IamFishUpperLayers"', top)
         self.assertNotIn('UniversalForwardOnly', source)
 
+    def test_a_joined_object_keeps_the_texture_places_of_its_parts(self):
+        """scripts/merging/JoinedMesh.cs writes the difference to TEXCOORD7."""
+        for name in ('Layered', 'Standard'):
+            source = shader_source(name)
+            self.assertIn('float placeOffset : TEXCOORD7;', source)
+            self.assertNotIn('o.objectOffset = ObjectOffset();', source)
+
     def test_normals_have_unit_length_on_every_target(self):
         for name in SHADERS:
             self.assertNotIn('= NormalizeNormalPerPixel(', shader_source(name), name)

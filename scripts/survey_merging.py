@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report how far the objects of each level could be joined into fewer draws (docs/specs/switch-performance/spec.md).
 
-Opens the scenes in the local editor of build_unity_android.py and changes nothing in them. Do not run it beside a build.
+Opens the scenes in the local editor of build_unity_android.py joins the objects as an Android build does, and saves nothing. Do not run it beside a build.
 
 Usage: python3 scripts/survey_merging.py --scenes 6,15 [--license-file PATH] [--timeout 3600]
   --scenes  positions in the enabled scenes of the build settings, or "all"
@@ -24,15 +24,17 @@ import build_unity_android as android  # noqa: E402
 import iamfish_storage as storage  # noqa: E402
 from prepare_unity_project import ensure_cs_with_meta  # noqa: E402
 
-SOURCE = REPO / "scripts/merging/IamFishMergeSurvey.cs"
+SOURCES = REPO / "scripts/merging"
+SOURCE = SOURCES / "IamFishMergeSurvey.cs"
 LOG = REPO / "generated/logs/merging_survey.log"
 REPORT = REPO / "generated/merging-survey.json"
-LINE = re.compile(r"\[IamFishMergeSurvey\] (\S+) \| ([^:]+): (.*)")
+LINE = re.compile(r"\[(?:IamFishMergeSurvey|IamFishJoin)\] (\S+) \| ([^:]+): (.*)")
 
 
 def survey(project: Path, scenes: list[str], license_file: Path, timeout: int) -> tuple[int, dict[str, dict[str, str]]]:
     """Run the editor. Returns its exit code and the facts of each scene."""
-    ensure_cs_with_meta(project / "Assets/Editor" / SOURCE.name, SOURCE.read_text(encoding="utf-8"))
+    for source in sorted(SOURCES.glob("*.cs")):
+        ensure_cs_with_meta(project / "Assets/Editor" / source.name, source.read_text(encoding="utf-8"))
     overlay, settings, lightmaps, _ = android.prepare_project(project, license_file)
     LOG.unlink(missing_ok=True)
     command = storage.local_prefix(project, overlay, android.LOGS_DIR, license_file, temp="android",

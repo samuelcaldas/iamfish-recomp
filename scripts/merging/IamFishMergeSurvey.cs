@@ -7,7 +7,7 @@ using UnityEngine;
 using UnityEngine.Playables;
 using UnityEngine.SceneManagement;
 
-/// <summary>Logs how far the objects of a level could be joined. Changes nothing. Started by scripts/survey_merging.py.</summary>
+/// <summary>Logs how far the objects of a level could be joined, then joins them in memory. Saves nothing. Started by scripts/survey_merging.py.</summary>
 public static class IamFishMergeSurvey
 {
     private const string Argument = "-iamfishLevels";
@@ -20,7 +20,9 @@ public static class IamFishMergeSurvey
         string[] arguments = Environment.GetCommandLineArgs();
         foreach (string path in arguments[Array.IndexOf(arguments, Argument) + 1].Split(';'))
         {
-            Survey(EditorSceneManager.OpenScene(path, OpenSceneMode.Single), path);
+            Scene scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
+            Survey(scene, path);
+            IamFishJoinStillObjects.Try(scene);
         }
         EditorApplication.Exit(0);
     }
