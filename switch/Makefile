@@ -47,7 +47,13 @@ all: $(OUTPUT).nro
 
 # Name and version shown by the homebrew menu. Emulators refuse a .nro without this section.
 NROFLAGS := --nacp=$(OUTPUT).nacp
-$(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp
+
+# The game's own icon, made by scripts/extract_game_icon.py. tools/build_switch.py runs it first.
+ICON := $(wildcard ../generated/icon/icon.jpg)
+ifneq ($(ICON),)
+NROFLAGS += --icon=$(ICON)
+endif
+$(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp $(ICON)
 
 $(OUTPUT).nacp: Makefile
 	@mkdir -p $(dir $@)

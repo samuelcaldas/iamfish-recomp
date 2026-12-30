@@ -56,7 +56,27 @@ Handheld, stock clocks (processor 1020, graphics 307, memory 1331 MHz), system 2
 - The emulator drew with a desktop card and pointed at the processor. **Its frame rates say nothing about the graphics cost.** Work on the processor, threads and draw calls has no visible effect until the graphics chip is relieved.
 - Loading the opening took about two minutes. The temperature could not be read.
 
-Next: measure each pass on the console (`nopost`, `noopaque`, `nodepth`, `noshadow`, `nolights`, `noparticles`, `norender`), then cut the most expensive ones.
+### What each part costs
+Second and third run on the same day: level 1, the round bowl on the shelf, fish still, 720p. Medians of the still part.
+
+| Graphics chip | Variant | Frame time | Saves |
+|---|---|---|---|
+| 307 MHz | usual, 870 draws, 2.8 million triangles | 135 ms (7.4 frames/s) | |
+| 307 MHz | `noshadow` | 115 ms | 20 ms |
+| 307 MHz | `nolights` | 125 ms | 11 ms |
+| 307 MHz | `nopost`, `near`, `noopaque`, `nodepth`, `noparticles` | 133 to 137 ms | nothing measurable |
+| 307 MHz | `norender` | 25 ms | 111 ms |
+| 460 MHz | `noshadow`+`nolights`, 2.2 million triangles | 78 ms (12.9 frames/s) | |
+| 460 MHz | the same and `half` | 60 ms (16.8 frames/s) | 18 ms |
+| 460 MHz | the same and `lod` | 78 ms | nothing |
+
+- Drawing the objects is the cost. Screen effects, copies of the picture and particles are not worth work now.
+- With shadows and extra lights off, a quarter of the pixels saves only 18 of 78 ms, so pixels cost about 24 ms (estimate). Most of the rest does not depend on the resolution, which points at vertices and triangles.
+- That picture has 3.4 million vertices for 2.2 million triangles. A well joined mesh has about half as many vertices as triangles. Joining equal vertices, ordering them for the chip's cache, making them smaller (vertex compression) and simpler meshes are the next work; not tried yet.
+- The two chip speeds were measured in separate runs.
+
+### Speed of the graphics chip
+The game asks for 384 MHz in handheld mode, a setting that the system offers to games ([table](https://switchbrew.org/wiki/PTM_services)). `-iamfish-graphics-mhz=307|384|460` chooses another; 460 was accepted on the console, 384 has not run there yet. Higher settings use more battery; how much was not measured.
 
 ## Threads
 | Core | Who |

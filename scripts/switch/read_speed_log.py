@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 from statistics import median
@@ -23,18 +23,23 @@ ROOT = Path(__file__).resolve().parents[2]
 SESSION = "==== new session"
 REPORT = re.compile(r"iamfish-speed\] ([\d.]+) frames/s \(([\w+]+)\).*?PlayerLoop ([\d.]+).*?Batches Count (\d+)"
                     r".*?Triangles Count (\d+)")
-USUAL = "usual"
 
 
 def last_run(text: str) -> str:
     return text.rsplit(SESSION, 1)[-1]
 
 
+def usual_name(names: list[str]) -> str:
+    """Every second phase shows the usual picture, so it is the most common. -iamfish-try gives it another name."""
+    return Counter(names).most_common(1)[0][0] if names else ""
+
+
 def reports(text: str, triangles: int, last: int | None) -> list[tuple[str, float, int, int]]:
     """Variant, frame time in ms, draws and triangles of each report."""
     found = [(name, 1000 / float(rate), int(draws), int(count))
              for rate, name, _, draws, count in REPORT.findall(last_run(text)) if float(rate) > 0]
-    start = next((place for place, item in enumerate(found) if item[0] == USUAL and item[3] >= triangles), len(found))
+    usual = usual_name([item[0] for item in found])
+    start = next((place for place, item in enumerate(found) if item[0] == usual and item[3] >= triangles), len(found))
     return found[start:][-last:] if last else found[start:]
 
 
@@ -43,7 +48,7 @@ def table(found: list[tuple[str, float, int, int]]) -> str:
     for name, *values in found:
         groups[name].append(values)
     middle = {name: [median(column) for column in zip(*rows)] for name, rows in groups.items()}
-    usual = middle.get(USUAL, [0.0])[0]
+    usual = middle[usual_name([item[0] for item in found])][0]
     lines = ["| Variant | Reports | Frame ms | Saves ms | Frames/s | Draws | Triangles |", "|---|---|---|---|---|---|---|"]
     for name, (time, draws, triangles) in sorted(middle.items(), key=lambda item: item[1][0]):
         lines.append(f"| {name} | {len(groups[name])} | {time:.0f} | {usual - time:.0f} | {1000 / time:.1f} "

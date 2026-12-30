@@ -23,6 +23,11 @@ class ReadSpeedLogTests(unittest.TestCase):
         found = read_speed_log.reports(LOG, 1_000_000, None)
         self.assertEqual([item[0] for item in found], ["usual", "nopost", "usual", "usual", "norender"])
 
+    def test_parts_kept_off_name_the_usual_picture(self):
+        text = LOG.replace("(usual)", "(noshadow)").replace("(nopost)", "(noshadow+nopost)")
+        self.assertIn("| noshadow+nopost | 1 | 100 | 100 |",
+                      read_speed_log.table(read_speed_log.reports(text, 1_000_000, None)))
+
     def test_savings_are_against_the_usual_picture(self):
         text = read_speed_log.table(read_speed_log.reports(LOG, 1_000_000, None))
         self.assertIn("| nopost | 1 | 100 | 100 | 10.0 |", text)

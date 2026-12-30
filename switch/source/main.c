@@ -16,6 +16,7 @@
 #include "game/game_gl_bench.h"
 #include "game/game_gl_frames.h"
 #include "game/game_gl_probe.h"
+#include "game/game_performance.h"
 #include "iamfish_exports.h"
 #include "loader/loader_log.h"
 #include "loader/loader_platform.h"
@@ -125,6 +126,7 @@ static void prepare_graphics(void) {
 }
 
 static int run_game(void) {
+    game_performance_start(android_package_arguments());
     prepare_graphics();
     if (iamfish_android_start_player() != 0) {
         show_message("Unity did not start.", "Details are in iamfish.log.");
