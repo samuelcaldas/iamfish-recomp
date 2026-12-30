@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Drives the shared test console from the PC: buttons, pictures, and the game's files over sphaira's FTP.
+#
+# Usage:   console_remote.sh press [STEP...]        presses buttons (BUTTONS[:HOLD_MS[:WAIT_MS]], wait up to 10000), then a picture
+#          console_remote.sh watch COUNT GAP [STEP...]   presses, then COUNT pictures GAP seconds apart, joined in sheet.jpg
+#          console_remote.sh idle SECONDS           waits; a short press of the left stick every 4 minutes keeps the console awake
+#          console_remote.sh send-program | send-arguments "TEXT" | get-log      needs sphaira on the screen
+# Needs:   the turn (console_turn.sh start fish in nx-devlink), its agent on USB, ImageMagick for watch.
+# Env:     NXDL_FTP_HOST  console address, for the file commands (never commit it); NXDL_FTP_PORT (5000)
+#          NX_DEVLINK     folder of the tool (default: ../nx-devlink)
+# Output:  outputs/console_remote/: screen.jpg, sheet.jpg, and <timestamp>/ for files. Writes only in /switch/iamfish.
+# Example: scripts/switch/console_remote.sh watch 4 10 A:150:3000
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+devlink="${NX_DEVLINK:-$root/../nx-devlink}"
+out="$root/outputs/console_remote"
+folder="$out/$(date +%Y-%m-%d_%H%M%S)"
+KEEP_AWAKE_SECONDS=240
+mkdir -p "$out"
+
+agent() { (cd "$devlink" && .venv/bin/python spikes/phase0/host/spike.py --usb "$@"); }
+remote() { echo "ftp://${NXDL_FTP_HOST:?console address}:${NXDL_FTP_PORT:-5000}$1"; }
+
+picture() {
+    local file
+    file="$(agent screenshot | tail -n 1)"
+    cp "$file" "$1"
+    echo "$(date +%T) $(agent status | grep application_pid) $1"
+}
+
+press() {
+    if [[ $# -gt 0 ]]; then agent input "$@" | head -n 1; fi
+}
+
+watch() {
+    local count="$1" gap="$2" number
+    shift 2
+    press "$@"
+    mkdir -p "$folder"
+    for ((number = 1; number <= count; number++)); do
+        picture "$folder/$(printf '%02d' "$number").jpg"
+        if ((number < count)); then sleep "$gap"; fi
+    done
+    montage "$folder"/*.jpg -tile 2x -geometry 640x360+4+4 "$out/sheet.jpg"
+}
+
+idle() {
+    local left="$1" part
+    while ((left > 0)); do
+        part=$((left < KEEP_AWAKE_SECONDS ? left : KEEP_AWAKE_SECONDS))
+        sleep "$part"
+        left=$((left - part))
+        press LSTICK:60:100
+    done
+}
+
+# Sends a file, reads it back and compares.
+send() {
+    mkdir -p "$folder"
+    curl -sS -m 60 -o "$folder/before-$(basename "$2")" "$(remote "$2")" || true
+    curl -sS -m 180 -T "$1" "$(remote "$2")"
+    curl -sS -m 180 -o "$folder/after-$(basename "$2")" "$(remote "$2")"
+    cmp "$1" "$folder/after-$(basename "$2")"
+    echo "sent and compared: $2 (the earlier one is in $folder)"
+}
+
+send_arguments() {
+    mkdir -p "$folder"
+    printf '%s\n' "$1" >"$folder/arguments.txt"
+    send "$folder/arguments.txt" /switch/iamfish/arguments.txt
+}
+
+get_log() {
+    mkdir -p "$folder"
+    curl -sS -m 120 -o "$folder/iamfish.log" "$(remote /switch/iamfish/iamfish.log)"
+    echo "$folder/iamfish.log"
+}
+
+command="${1:?command, see the header}"
+shift
+case "$command" in
+    press) press "$@"; picture "$out/screen.jpg" ;;
+    watch) watch "$@" ;;
+    idle) idle "$@" ;;
+    send-program) send "$root/build/switch/iamfish.nro" /switch/iamfish/iamfish.nro ;;
+    send-arguments) send_arguments "$@" ;;
+    get-log) get_log ;;
+    *) echo "unknown command: $command" >&2; exit 2 ;;
+esac
