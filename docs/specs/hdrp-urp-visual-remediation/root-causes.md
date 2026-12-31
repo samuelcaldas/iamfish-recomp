@@ -176,7 +176,7 @@ Found on 2026-12-31, on the roofs of level 1: about three of four tiles were whi
 - **Cause:** the extracted project imports pictures with `alphaIsTransparency: 1`. Unity then paints new colours wherever alpha is zero. The game packs data into all four channels, so masks and `MGO` maps (metal, gloss, occlusion) lose it.
 - **Proof:** the quadrants of `tint_mask_default` are red, green, blue and black in the extracted picture. In the package of 2026-12-31 00:51 all four are black (`scripts/read_built_texture.py`). A tile under a black mask gets no tint and stays white.
 - **Reach:** 617 pictures have pixels with zero alpha, and 448 of them store a colour there in more than 1 % of the picture. All editions, since the setting is not per platform.
-- **Fix:** `scripts/keep_hidden_colours.py` turns the setting off for those 617. The Linux and Android builds run it. Not yet seen in a build. Surfaces that looked too bright or too flat must be judged again after it.
+- **Fix:** `scripts/keep_hidden_colours.py` turns the setting off for those 617. The Linux and Android builds run it. Seen on 2026-12-31 in the Switch emulator, level 1: the roof tiles have their colour again, and black patches on the desk are gone. Other levels are not checked. Surfaces that looked too bright or too flat must be judged again after it.
 
 ## Player log
 
