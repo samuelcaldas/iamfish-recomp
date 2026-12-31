@@ -17,7 +17,10 @@ Status: approved. Asked by the user on 2026-12-29: "Lembre de ajustar a tela de 
 11. A video option works as soon as it is changed. On Android and Switch there is no button to apply and no question that takes the change back after 15 seconds: none of these options can make the screen unreadable. Linux keeps both, because it can choose a window mode that the screen cannot show.
    The lowest resolution is 50 %, and menus and text stay sharp at every value, so the way back is always readable.
 12. The first start of the version with this change sets a stored frame rate aside, once, and starts at 30. The earlier screen stored a rate also when the player took a change back, so a stored 60 may be no choice. The old value stays in the settings file as `iamfish.handheld.earlierFrameRate` (0: none was stored). A rate chosen after that is kept. All other stored options stay as they are.
-13. An option that has no effect on a device is not shown there.
+13. An option that has no effect on a device is not shown there. "Effect" means a measured difference between two of its choices in a scene that uses it, not in every scene.
+14. The frame rates offered are those the display can show differently: 30 and 60, 90 on a 90 Hz display, 120 from 120 Hz up. The screen always shows the rate in use. A stored rate that this display cannot show stays stored, and the next lower one is used.
+15. Anti-aliasing reaches every camera that draws the game, also one that a cutscene or level brings later, and works at every resolution.
+16. A docked Switch starts at 70 % resolution, one in the hand at 100 %. Without a choice of the player, the value follows the display from the next scene on.
 
 ## Video options
 State on 2026-12-31, read from the code. "Before" is what the player found: a change waited for the Y button, and then a question took it back after 15 seconds without an answer.
@@ -32,6 +35,13 @@ State on 2026-12-31, read from the code. "Before" is what the player found: a ch
 | Anti-aliasing | not shown | at once (FXAA) | picture |
 | Vertical sync, window mode, monitor | not shown | not shown | |
 | Fog, ambient occlusion, reflections (SSR), stop NaN | not shown, they need the original renderer | not shown | |
+
+The rows keep the order of the original screen: texture quality, quality, frame rate, resolution, anti-aliasing, shadow quality. The controller follows it and skips hidden rows.
+
+Acceptance, on both emulators: change a value, see its effect at once, wait more than 15 seconds, leave the screen, restart, and find the value and its effect again. Resolution is checked with and without anti-aliasing, and the menu text stays sharp.
+
+### Review
+Reviewed by Codex on 2026-12-31, read only: 2 blockers, 7 important, 2 minor. Points 13 to 16, the order and the acceptance answer them. Not taken: a button that restores the defaults, because the original screen has none.
 
 ## Out of scope
 Number of extra lights (the levels need them to look right). Rebinding controller buttons, automatic quality, separate settings for docked and handheld.

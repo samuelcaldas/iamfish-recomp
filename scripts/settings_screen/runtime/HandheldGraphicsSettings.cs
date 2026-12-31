@@ -16,10 +16,13 @@ namespace IamFish.Settings
         private const string EarlierFrameRate = Prefix + "earlierFrameRate";
 
         private static readonly float[] Scales = { 1f, 0.85f, 0.7f, 0.5f };
+        private const int DockedScale = 2;
         private static readonly float[] ShadowDistances = { 0f, 15f, 30f, 50f };
         // How early objects change to their simpler versions, and the smallest ones disappear. 1 is the game on a computer.
         private static readonly float[] Details = { 0.3f, 0.5f, 1f };
-        private static readonly int[] FrameRates = { 30, 60, 90, 120 };
+        // Read once: a phone may slow its display down while the game asks for 30.
+        private static readonly int[] Rates = FrameRates.For(Screen.resolutions
+            .Select(mode => mode.refreshRate).Append(Screen.currentResolution.refreshRate).Max());
         private static readonly string[] Shadows =
         {
             "fish.ui.settings.button.off", "fish.settings.display.graphics.low", "fish.settings.display.graphics.mid",
@@ -38,15 +41,16 @@ namespace IamFish.Settings
         // Used until the player changes the option.
         private static readonly Dictionary<Option, int> Defaults = new Dictionary<Option, int>
         {
-            // A docked Switch draws 1080 lines, too many for its graphics chip.
-            { Option.resolution, Device.IsConsole && Screen.height > 720 ? 2 : 0 },
+            { Option.resolution, 0 },
             { Option.qualityLevel, 1 },
             { Option.shadowsCascadeCount, 3 },
             { Option.textureQuality, 0 },
             { Option.antiAliasing, 0 },
             // An even 30 looks better than a rate that jumps between 30 and 60, and keeps a phone cool.
-            { Option.targetFrameRate, 30 }
+            { Option.targetFrameRate, FrameRates.Default }
         };
+
+        private static AntialiasingMode _smooth;
 
         private static UniversalRenderPipelineAsset Pipeline =>
             (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
@@ -60,6 +64,7 @@ namespace IamFish.Settings
         {
             SetAsideOldFrameRate();
             LoadGraphicsSettings();
+            RenderPipelineManager.beginFrameRendering += SmoothEdges;
         }
 
         public void LoadGraphicsSettings()
@@ -80,10 +85,10 @@ namespace IamFish.Settings
         {
         }
 
-        /// <summary>The game calls it for each new scene, whose cameras do not know the settings yet.</summary>
+        /// <summary>The game calls it for each new scene. The Switch may have been docked or taken out since the last one.</summary>
         public void ApplyVolumeSettings(Volume[] sceneVolumes)
         {
-            SmoothEdges(Value(Option.antiAliasing) != 0);
+            Apply(Option.resolution, Value(Option.resolution));
         }
 
         public bool IsSettingSupported(Option setting) => Defaults.ContainsKey(setting);
@@ -130,7 +135,7 @@ namespace IamFish.Settings
                 case Option.textureQuality:
                     return Textures.ToArray();
                 case Option.targetFrameRate:
-                    return FrameRates.Where(IsShown).Select(rate => rate.ToString()).ToArray();
+                    return Rates.Select(rate => rate.ToString()).ToArray();
                 default:
                     return new string[0];
             }
@@ -149,9 +154,16 @@ namespace IamFish.Settings
             }
         }
 
-        private static bool IsShown(int rate) => rate <= 60 || rate <= Screen.currentResolution.refreshRate + 1;
+        /// <summary>What the device uses and the screen shows. A stored rate that this display cannot show stays stored.</summary>
+        private static int Value(Option setting)
+        {
+            int stored = PlayerPrefs.GetInt(Prefix + setting, Default(setting));
+            return setting == Option.targetFrameRate ? FrameRates.Nearest(stored, Rates) : stored;
+        }
 
-        private static int Value(Option setting) => PlayerPrefs.GetInt(Prefix + setting, Defaults[setting]);
+        // A docked Switch draws 1080 lines, too many for its graphics chip.
+        private static int Default(Option setting) =>
+            setting == Option.resolution && Device.IsConsole && Screen.height > 720 ? DockedScale : Defaults[setting];
 
         private static void Apply(Option setting, int value)
         {
@@ -170,10 +182,10 @@ namespace IamFish.Settings
                     QualitySettings.masterTextureLimit = Mathf.Clamp(value, 0, Textures.Length - 1);
                     break;
                 case Option.antiAliasing:
-                    SmoothEdges(value != 0);
+                    _smooth = value != 0 ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
                     break;
                 case Option.targetFrameRate:
-                    Application.targetFrameRate = Mathf.Clamp(value, FrameRates[0], FrameRates[FrameRates.Length - 1]);
+                    Application.targetFrameRate = value;
                     break;
             }
             Debug.Log($"[iamfish-settings] {setting}={value}");
@@ -194,12 +206,15 @@ namespace IamFish.Settings
             Debug.Log($"[iamfish-settings] frame rate of the earlier version set aside: {earlier}");
         }
 
-        private static void SmoothEdges(bool on)
+        // Every frame, because cutscenes and levels bring their own cameras. Only a camera with effects can smooth edges.
+        private static void SmoothEdges(ScriptableRenderContext context, Camera[] cameras)
         {
-            foreach (Camera camera in UnityEngine.Object.FindObjectsOfType<Camera>(true))
+            foreach (Camera camera in cameras)
             {
-                camera.GetUniversalAdditionalCameraData().antialiasing =
-                    on ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
+                if (camera.TryGetComponent(out UniversalAdditionalCameraData data) && data.renderPostProcessing)
+                {
+                    data.antialiasing = _smooth;
+                }
             }
         }
 

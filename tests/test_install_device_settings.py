@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,6 +16,9 @@ sys.path.insert(0, str(REPO / "scripts"))
 import install_device_settings as settings  # noqa: E402
 
 ENGLISH = settings.BOM + '"fish.a"|"Touch Sensitivity Tilt to Steer"\r\n'.encode()
+
+PROJECT = """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>
+<TargetFramework>net{version}</TargetFramework><LangVersion>8.0</LangVersion></PropertyGroup></Project>"""
 
 
 class PatchTest(unittest.TestCase):
@@ -43,7 +49,7 @@ class VideoOptionsTest(unittest.TestCase):
         self.assertEqual(offered, self.options("static void Apply(", "Debug.Log"))
 
     def test_phones_and_the_switch_start_at_30_frames(self) -> None:
-        self.assertIn("{ Option.targetFrameRate, 30 }", self.code)
+        self.assertIn("{ Option.targetFrameRate, FrameRates.Default }", self.code)
 
     def test_an_old_frame_rate_is_set_aside_before_the_settings_load(self) -> None:
         start = self.code[self.code.index("public void Initialise()"):]
@@ -54,6 +60,19 @@ class VideoOptionsTest(unittest.TestCase):
     def test_a_change_does_not_wait_for_a_button(self) -> None:
         (original, wanted), = settings.PATCHES[f"{settings.CODE}/GameSettingsVideo.cs"]
         self.assertLess(wanted.index("ChangeSetting(setting, value)"), wanted.index("return;"))
+
+
+class FrameRateTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("dotnet"), "needs dotnet")
+    def test_the_choices_for_each_display(self) -> None:
+        version = subprocess.run(["dotnet", "--version"], capture_output=True, text=True, check=True).stdout
+        with tempfile.TemporaryDirectory() as name:
+            shutil.copy(settings.SOURCE / "runtime/FrameRates.cs", name)
+            shutil.copy(REPO / "tests/settings_screen/Checks.cs", name)
+            project = Path(name) / "Checks.csproj"
+            project.write_text(PROJECT.format(version=".".join(version.split(".")[:2])), encoding="utf-8")
+            ran = subprocess.run(["dotnet", "run", "--project", str(project)], capture_output=True, text=True, check=False)
+            self.assertEqual(ran.returncode, 0, ran.stdout[-4000:] + ran.stderr[-2000:])
 
 
 class TextTest(unittest.TestCase):
