@@ -202,9 +202,20 @@ Why: in the first view of Gold_1, 854 of 939 visible objects never move, and eac
 - Out of scope for now: objects with levels of detail, plants (they move by their own place).
 
 ## Fewer draws: candidates
-Read from the logs and `generated/merging-survey.json`, nothing built. The bowl's picture in level 1 has about 860 draws, 270 of them objects that throw shadows, and 430 to 580 objects in view. Most promising first:
+Measured in the emulator with the package of 2026-12-30 23:41, bowl in level 1, by switching parts off in one run (`-iamfish-cycle=noshadow,shadow30,shadow60,lod`). Counts, not times:
 
-1. **Shadows of objects with levels of detail.** They keep their own shadow draws, because joining leaves them out; about 105 to 120 such objects are in view. Small ones could stop throwing a shadow, or throw it from the joined mesh of their simplest level.
+| Variant | Draws | Triangles | Vertices |
+|---|---|---|---|
+| usual | 1230 | 2.57 million | 3.67 million |
+| no shadows | 916 | 2.02 million | 2.95 million |
+| no shadows from objects under 30 cm | 1213 | 2.59 million | 3.68 million |
+| no shadows from objects under 60 cm | 1178 | 2.54 million | 3.64 million |
+| `lod` | 1220 | 2.57 million | 3.66 million |
+
+Without shadows 2.02 million triangles are drawn, but the visible objects have only 1.41 million. Most of the difference fits the family `Layered` (0.54 million in 116 objects), which is drawn twice on OpenGL ES ([why](../hdrp-urp-visual-remediation/gles3-readiness.md#layered)). Most promising first:
+
+0. **Draw `Layered` once on Switch.** The second pass exists because OpenGL ES promises only 16 textures and the family needs 25. The log of a console gives the limit of its chip (`fragment texture units`). Estimate for the bowl's picture: about 100 draws and up to 0.5 million triangles fewer, and light worked out once instead of twice for these surfaces. The layers would mix before lighting, as in the original, so the picture may change slightly, towards the original. Not proven: that Unity compiles more than 16 textures for OpenGL ES. Phones keep two passes.
+1. **Shadows of objects with levels of detail.** They keep their own shadow draws, because joining leaves them out. All shadows together are 314 draws, so that is the limit; leaving out small objects saves only 17 to 52. Joining the shadows of the simplest level would save perhaps 100 to 150 (a guess: how many of the 314 belong to such objects is not counted).
 2. **Join objects of different materials.** The material alone keeps most still objects apart: 1282 joined draws would be 734 without it. Needs textures put together in arrays for the family `Layered`, or one material with the values in the vertices. The largest gain and the most work.
 3. **Hide small far objects sooner.** 140 to 190 of the objects in view are the shop's small things.
 4. **Larger cubes for joining** (40 m instead of 20): 822 instead of 1079 draws by the survey's simple count, but objects out of view are drawn more often, which costs vertices.

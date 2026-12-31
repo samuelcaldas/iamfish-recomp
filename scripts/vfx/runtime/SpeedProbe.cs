@@ -145,12 +145,14 @@ namespace IamFish.Effects
 
         private static double Mean(ProfilerRecorder recorder)
         {
+            // Other threads add samples meanwhile, and the count can then pass the capacity for a moment.
+            int count = Math.Min(recorder.Count, recorder.Capacity);
             double sum = 0;
-            for (int index = 0; index < recorder.Count; index++)
+            for (int index = 0; index < count; index++)
             {
                 sum += recorder.GetSample(index).Value;
             }
-            return sum / recorder.Count;
+            return count == 0 ? 0 : sum / count;
         }
 
         private static string Number(double value) => value.ToString("F1", CultureInfo.InvariantCulture);
