@@ -8,11 +8,13 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "scripts"), str(REPO / "scripts/vfx")]
 
+import check_merging_compile as base  # noqa: E402
 import fallback_components as fallback  # noqa: E402
 
 RUNTIME = REPO / "scripts/vfx/runtime"
@@ -49,6 +51,9 @@ PROJECT = """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>ne
 <LangVersion>8.0</LangVersion><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
 <ItemGroup>{references}</ItemGroup></Project>"""
 MODULES = ("CoreModule", "VFXModule", "ParticleSystemModule")
+# The UI package is not part of the editor's libraries; an earlier Android build has it.
+UI_LIBRARY = base.GAME.parent / "UnityEngine.UI.dll"
+COUNTER_MODULES = ("CoreModule", "UIModule", "UIElementsModule", "TextRenderingModule")
 
 
 def library(effect: str = "vfx_car_exhaust") -> fallback.EffectLibrary:
@@ -98,17 +103,47 @@ class RecipeTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("dotnet") and MANAGED.is_dir(), "needs dotnet and the Unity editor")
     def test_compiles_against_unity(self) -> None:
-        with tempfile.TemporaryDirectory() as name:
-            # These use the game's own classes or the render pipeline, which are not here; the Unity build compiles them.
-            elsewhere = {RUNTIME / f"{name}.cs" for name in ("PlayerProbe", "SpeedProbe", "SpeedTrials")}
-            for source in set(RUNTIME.glob("*.cs")) - elsewhere:
-                shutil.copy(source, name)
-            references = "".join(f'<Reference Include="{MANAGED}/UnityEngine.{module}.dll" />' for module in MODULES)
-            project = Path(name) / "Check.csproj"
-            project.write_text(PROJECT.format(references=references), encoding="utf-8")
-            built = subprocess.run(["dotnet", "build", "-nologo", "-v", "q", str(project)],
-                                   capture_output=True, text=True, check=False)
-            self.assertEqual(built.returncode, 0, built.stdout[-5000:])
+        # These use the game's own classes or packages, which are not here; the Unity build compiles them.
+        elsewhere = {RUNTIME / f"{name}.cs" for name in ("FrameCounter", "PlayerProbe", "SpeedProbe", "SpeedTrials")}
+        assert_compiles(self, set(RUNTIME.glob("*.cs")) - elsewhere, engine(MODULES))
+
+
+class FrameCounterTest(unittest.TestCase):
+    source = (RUNTIME / "FrameCounter.cs").read_text(encoding="utf-8")
+
+    def test_only_a_debug_build_starts_it_and_an_argument_stops_it(self) -> None:
+        guard = "if (!Debug.isDebugBuild || Environment.GetCommandLineArgs().Contains(Argument))"
+        self.assertIn('const string Argument = "-iamfish-no-frame-counter";', self.source)
+        self.assertIn(guard, self.source)
+        self.assertEqual(self.source.count("new GameObject(\"Frame counter\""), 1)
+        self.assertLess(self.source.index(guard), self.source.index("new GameObject(\"Frame counter\""))
+        self.assertEqual(self.source.count("RuntimeInitializeOnLoadMethod"), 1)
+
+    def test_log_line_and_no_immediate_drawing(self) -> None:
+        self.assertIn('"[iamfish-frames] "', self.source)
+        self.assertIn("raycastTarget = false", self.source)
+        self.assertNotIn("OnGUI", self.source)
+
+    @unittest.skipUnless(shutil.which("dotnet") and MANAGED.is_dir() and UI_LIBRARY.is_file(),
+                         "needs dotnet, the Unity editor and an earlier Android build")
+    def test_compiles_against_unity(self) -> None:
+        assert_compiles(self, [RUNTIME / "FrameCounter.cs"], [*engine(COUNTER_MODULES), UI_LIBRARY])
+
+
+def engine(modules: tuple[str, ...]) -> list[Path]:
+    return [MANAGED / f"UnityEngine.{module}.dll" for module in modules]
+
+
+def assert_compiles(case: unittest.TestCase, sources: Iterable[Path], libraries: list[Path]) -> None:
+    with tempfile.TemporaryDirectory() as name:
+        for source in sources:
+            shutil.copy(source, name)
+        references = "".join(f'<Reference Include="{library}" />' for library in libraries)
+        project = Path(name) / "Check.csproj"
+        project.write_text(PROJECT.format(references=references), encoding="utf-8")
+        built = subprocess.run(["dotnet", "build", "-nologo", "-v", "q", str(project)],
+                               capture_output=True, text=True, check=False)
+        case.assertEqual(built.returncode, 0, built.stdout[-5000:])
 
 
 if __name__ == "__main__":

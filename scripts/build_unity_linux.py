@@ -1469,6 +1469,7 @@ def run_smoke_stage(
         "-logFile",
         str(SMOKE_PLAYER_LOG_PATH),
         "-iamfish-smoke-test",
+        "-iamfish-no-frame-counter",
         f"-iamfish-smoke-scenes={args.scenes}",
     ]
 
