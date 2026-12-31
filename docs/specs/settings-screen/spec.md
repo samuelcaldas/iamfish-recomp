@@ -1,10 +1,10 @@
 # Settings Screen on Android and Switch
 
-Status: approved. Asked by the user on 2026-12-29: "Lembre de ajustar a tela de settings do jogo para os novos contextos". Related: [touch and tilt](../touch-and-tilt/spec.md), [graphics settings on Linux](../urp-graphics-settings-and-textures.md), [plan](plan.md).
+Status: approved. Asked by the user on 2026-12-29: "Lembre de ajustar a tela de settings do jogo para os novos contextos". Extended by the user on 2026-12-31: the video settings of the menu must really work, and phones start at 30 frames per second. Related: [touch and tilt](../touch-and-tilt/spec.md), [graphics settings on Linux](../urp-graphics-settings-and-textures.md), [plan](plan.md).
 
 ## What must be true
 1. Android and Switch show no option of a computer: no keyboard keys, mouse sensitivity, window mode, monitor, or vertical sync.
-2. **Video** has quality (how early objects become simpler; medium at first), texture quality, frame rate (30 at first on Switch, 60 on Android), resolution (100, 85, 70 or 50 % of the screen; menus and text stay sharp) and shadow quality (off, low, medium, high). Each one changes the picture.
+2. **Video** has quality (how early objects become simpler; medium at first), texture quality, frame rate (30 at first; a phone kept at 60 got hot and slowed down after about 3 minutes), resolution (100, 85, 70 or 50 % of the screen; menus and text stay sharp) shadow quality (off, low, medium, high) and anti-aliasing (off at first, or on). Each one has a measured effect, see [video options](#video-options).
 3. **Controls** starts with a touch section: touch sensitivity, tilt steering on or off, tilt sensitivity. The buttons of the controller follow. The two tilt rows are absent without an accelerometer. With no controller connected, the list shows the standard buttons.
 4. The tilt switch here and the tilt button on the screen are the same setting. A change works at once, without a restart.
 5. Touch sensitivity does not depend on the sensitivity of the controller.
@@ -14,5 +14,24 @@ Status: approved. Asked by the user on 2026-12-29: "Lembre de ajustar a tela de 
 9. The new texts exist in the 11 languages of the game, only with characters that the language already uses.
 10. Linux shows the same options as before.
 
+11. A video option works as soon as it is changed. On Android and Switch there is no button to apply and no question that takes the change back after 15 seconds: none of these options can make the screen unreadable. Linux keeps both, because it can choose a window mode that the screen cannot show.
+   The lowest resolution is 50 %, and menus and text stay sharp at every value, so the way back is always readable.
+12. The first start of the version with this change sets a stored frame rate aside, once, and starts at 30. The earlier screen stored a rate also when the player took a change back, so a stored 60 may be no choice. The old value stays in the settings file as `iamfish.handheld.earlierFrameRate` (0: none was stored). A rate chosen after that is kept. All other stored options stay as they are.
+13. An option that has no effect on a device is not shown there.
+
+## Video options
+State on 2026-12-31, read from the code. "Before" is what the player found: a change waited for the Y button, and then a question took it back after 15 seconds without an answer.
+
+| Row | Android and Switch before | Now | What proves it |
+|---|---|---|---|
+| Quality | worked after Y and the question | at once | triangles drawn |
+| Texture quality | same | at once | memory of textures, picture |
+| Frame rate | same; 60 at first on phones | at once; 30 at first | frames per second |
+| Resolution | same | at once | picture |
+| Shadow quality | same | at once | shadow casters drawn |
+| Anti-aliasing | not shown | at once (FXAA) | picture |
+| Vertical sync, window mode, monitor | not shown | not shown | |
+| Fog, ambient occlusion, reflections (SSR), stop NaN | not shown, they need the original renderer | not shown | |
+
 ## Out of scope
-Rebinding controller buttons, automatic quality, separate settings for docked and handheld.
+Number of extra lights (the levels need them to look right). Rebinding controller buttons, automatic quality, separate settings for docked and handheld.

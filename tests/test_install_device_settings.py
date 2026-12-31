@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -26,6 +27,33 @@ class PatchTest(unittest.TestCase):
         for name in settings.PATCHES:
             with self.assertRaises(settings.SettingsError):
                 settings.patched(name, "class Other {}")
+
+
+class VideoOptionsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.code = (settings.SOURCE / "runtime/HandheldGraphicsSettings.cs").read_text(encoding="utf-8")
+
+    def options(self, start: str, end: str) -> set[str]:
+        part = self.code[self.code.index(start):]
+        return set(re.findall(r"Option\.(\w+)", part[:part.index(end)]))
+
+    def test_every_offered_option_has_choices_and_an_effect(self) -> None:
+        offered = self.options("Defaults = new", "};")
+        self.assertEqual(offered, self.options("string[] GetGraphicOptions(", "default:"))
+        self.assertEqual(offered, self.options("static void Apply(", "Debug.Log"))
+
+    def test_phones_and_the_switch_start_at_30_frames(self) -> None:
+        self.assertIn("{ Option.targetFrameRate, 30 }", self.code)
+
+    def test_an_old_frame_rate_is_set_aside_before_the_settings_load(self) -> None:
+        start = self.code[self.code.index("public void Initialise()"):]
+        self.assertLess(start.index("SetAsideOldFrameRate();"), start.index("LoadGraphicsSettings();"))
+        aside = self.code[self.code.index("void SetAsideOldFrameRate()"):]
+        self.assertLess(aside.index("SetInt(EarlierFrameRate"), aside.index("DeleteKey(key)"))
+
+    def test_a_change_does_not_wait_for_a_button(self) -> None:
+        (original, wanted), = settings.PATCHES[f"{settings.CODE}/GameSettingsVideo.cs"]
+        self.assertLess(wanted.index("ChangeSetting(setting, value)"), wanted.index("return;"))
 
 
 class TextTest(unittest.TestCase):

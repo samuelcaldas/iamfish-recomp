@@ -13,6 +13,7 @@ namespace IamFish.Settings
     public sealed class HandheldGraphicsSettings : IGraphicsSettings
     {
         private const string Prefix = "iamfish.handheld.";
+        private const string EarlierFrameRate = Prefix + "earlierFrameRate";
 
         private static readonly float[] Scales = { 1f, 0.85f, 0.7f, 0.5f };
         private static readonly float[] ShadowDistances = { 0f, 15f, 30f, 50f };
@@ -28,6 +29,7 @@ namespace IamFish.Settings
         {
             "fish.settings.display.graphics.low", "fish.settings.display.graphics.mid", "fish.settings.display.graphics.high"
         };
+        private static readonly string[] Switches = { "fish.ui.settings.button.off", "fish.ui.settings.button.on" };
         private static readonly string[] Textures =
         {
             "fish.settings.display.graphics.high", "fish.settings.display.graphics.mid", "fish.settings.display.graphics.low"
@@ -41,8 +43,9 @@ namespace IamFish.Settings
             { Option.qualityLevel, 1 },
             { Option.shadowsCascadeCount, 3 },
             { Option.textureQuality, 0 },
-            // An even 30 looks better than a rate that jumps between 30 and 60.
-            { Option.targetFrameRate, Device.IsConsole ? 30 : 60 }
+            { Option.antiAliasing, 0 },
+            // An even 30 looks better than a rate that jumps between 30 and 60, and keeps a phone cool.
+            { Option.targetFrameRate, 30 }
         };
 
         private static UniversalRenderPipelineAsset Pipeline =>
@@ -53,7 +56,11 @@ namespace IamFish.Settings
             ? (IGraphicsSettings)new HandheldGraphicsSettings()
             : new FallbackGraphicsSettings();
 
-        public void Initialise() => LoadGraphicsSettings();
+        public void Initialise()
+        {
+            SetAsideOldFrameRate();
+            LoadGraphicsSettings();
+        }
 
         public void LoadGraphicsSettings()
         {
@@ -73,8 +80,10 @@ namespace IamFish.Settings
         {
         }
 
+        /// <summary>The game calls it for each new scene, whose cameras do not know the settings yet.</summary>
         public void ApplyVolumeSettings(Volume[] sceneVolumes)
         {
+            SmoothEdges(Value(Option.antiAliasing) != 0);
         }
 
         public bool IsSettingSupported(Option setting) => Defaults.ContainsKey(setting);
@@ -86,6 +95,10 @@ namespace IamFish.Settings
                 return;
             }
             int chosen = Convert.ToInt32(value);
+            if (chosen == Value(setting))
+            {
+                return;
+            }
             PlayerPrefs.SetInt(Prefix + setting, chosen);
             PlayerPrefs.Save();
             Apply(setting, chosen);
@@ -112,6 +125,8 @@ namespace IamFish.Settings
                     return Shadows.ToArray();
                 case Option.qualityLevel:
                     return Qualities.ToArray();
+                case Option.antiAliasing:
+                    return Switches.ToArray();
                 case Option.textureQuality:
                     return Textures.ToArray();
                 case Option.targetFrameRate:
@@ -154,11 +169,38 @@ namespace IamFish.Settings
                 case Option.textureQuality:
                     QualitySettings.masterTextureLimit = Mathf.Clamp(value, 0, Textures.Length - 1);
                     break;
+                case Option.antiAliasing:
+                    SmoothEdges(value != 0);
+                    break;
                 case Option.targetFrameRate:
                     Application.targetFrameRate = Mathf.Clamp(value, FrameRates[0], FrameRates[FrameRates.Length - 1]);
                     break;
             }
             Debug.Log($"[iamfish-settings] {setting}={value}");
+        }
+
+        // Once: the earlier screen stored a rate also when the player took a change back, so a stored 60 may be no choice.
+        private static void SetAsideOldFrameRate()
+        {
+            string key = Prefix + Option.targetFrameRate;
+            if (PlayerPrefs.HasKey(EarlierFrameRate))
+            {
+                return;
+            }
+            int earlier = PlayerPrefs.GetInt(key, 0);
+            PlayerPrefs.SetInt(EarlierFrameRate, earlier);
+            PlayerPrefs.DeleteKey(key);
+            PlayerPrefs.Save();
+            Debug.Log($"[iamfish-settings] frame rate of the earlier version set aside: {earlier}");
+        }
+
+        private static void SmoothEdges(bool on)
+        {
+            foreach (Camera camera in UnityEngine.Object.FindObjectsOfType<Camera>(true))
+            {
+                camera.GetUniversalAdditionalCameraData().antialiasing =
+                    on ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
+            }
         }
 
         private static float At(float[] values, int index) => values[Mathf.Clamp(index, 0, values.Length - 1)];

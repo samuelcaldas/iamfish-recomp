@@ -14,4 +14,4 @@
 See the screen on Linux with `-iamfish-handheld-settings`.
 
 ## Checks
-`tests/test_install_device_settings.py` (patches, texts, characters) and `tests/test_touch_controls.py` (tilt sensitivity). On both emulators: all three pages by controller and by touch, apply, restart.
+`python3 scripts/check_settings_compile.py` compiles the screen in seconds, without the editor. `tests/test_install_device_settings.py` (patches, texts, characters) and `tests/test_touch_controls.py` (tilt sensitivity). On both emulators: all three pages by controller and by touch, apply, restart.

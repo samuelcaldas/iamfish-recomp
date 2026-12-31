@@ -21,7 +21,7 @@ namespace IamFish.Settings
         private static readonly HashSet<string> Kept = new HashSet<string>
         {
             ControllerTitle, "Texture Quality", "Quality Level", "TargetFrameRate", "Title WindowSettings", "Resolution",
-            "Title AdvancedSettings", ShadowRow
+            "Title AdvancedSettings", ShadowRow, "Anti Aliasing"
         };
 
         public static bool IsHandheld { get; } = Application.platform == RuntimePlatform.Android

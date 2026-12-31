@@ -58,6 +58,13 @@ PATCHES = {
          "\t\tif (IamFish.Settings.TouchScroll.Moves(_scrollbar, _maxScrollHeight))\n\t\t{\n\t\t\treturn;\n\t\t}\n"
          "\t\tif (!Selected.gameObject.activeSelf)\n"),
     ),
+    # On these devices a change works at once: no button to apply it, no question that takes it back.
+    f"{CODE}/GameSettingsVideo.cs": (
+        ("object value, bool dangerousChange = false)\n\t{\n",
+         "object value, bool dangerousChange = false)\n\t{\n"
+         "\t\tif (IamFish.Settings.HandheldRows.IsHandheld)\n\t\t{\n"
+         "\t\t\tShell.Instance.GraphicsService.ChangeSetting(setting, value);\n\t\t\treturn;\n\t\t}\n"),
+    ),
     f"{CODE}/GraphicsService.cs": (
         ("_graphicsSettings = new FallbackGraphicsSettings();",
          "_graphicsSettings = IamFish.Settings.HandheldGraphicsSettings.Create();"),
