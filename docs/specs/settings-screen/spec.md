@@ -1,10 +1,10 @@
 # Settings Screen on Android and Switch
 
-Status: approved. Asked by the user on 2026-12-29: "Lembre de ajustar a tela de settings do jogo para os novos contextos". Extended by the user on 2026-12-31: the video settings of the menu must really work, and phones start at 30 frames per second. Related: [touch and tilt](../touch-and-tilt/spec.md), [graphics settings on Linux](../urp-graphics-settings-and-textures.md), [plan](plan.md).
+Status: approved. Asked by the user on 2026-12-29: "Lembre de ajustar a tela de settings do jogo para os novos contextos". Extended by the user on 2026-12-31: the video settings of the menu must really work, and phones start at 30 frames per second; and that the Switch starts with everything low, half resolution and no shadows, all adjustable in the menu, with an alternative for the docked mode. Related: [touch and tilt](../touch-and-tilt/spec.md), [graphics settings on Linux](../urp-graphics-settings-and-textures.md), [plan](plan.md).
 
 ## What must be true
 1. Android and Switch show no option of a computer: no keyboard keys, mouse sensitivity, window mode, monitor, or vertical sync.
-2. **Video** has quality (how early objects become simpler; medium at first), texture quality, frame rate (30 at first; a phone kept at 60 got hot and slowed down after about 3 minutes), resolution (100, 85, 70 or 50 % of the screen; menus and text stay sharp) shadow quality (off, low, medium, high) and anti-aliasing (off at first, or on). Each one has a measured effect, see [video options](#video-options).
+2. **Video** has quality (how early objects become simpler; the start values differ by device, see 16), texture quality, frame rate (30 at first; a phone kept at 60 got hot and slowed down after about 3 minutes), resolution (100, 85, 70 or 50 % of the screen; menus and text stay sharp) shadow quality (off, low, medium, high) and anti-aliasing (off at first, or on). Each one has a measured effect, see [video options](#video-options).
 3. **Controls** starts with a touch section: touch sensitivity, tilt steering on or off, tilt sensitivity. The buttons of the controller follow. The two tilt rows are absent without an accelerometer. With no controller connected, the list shows the standard buttons.
 4. The tilt switch here and the tilt button on the screen are the same setting. A change works at once, without a restart.
 5. Touch sensitivity does not depend on the sensitivity of the controller.
@@ -20,7 +20,19 @@ Status: approved. Asked by the user on 2026-12-29: "Lembre de ajustar a tela de 
 13. An option that has no effect on a device is not shown there. "Effect" means a measured difference between two of its choices in a scene that uses it, not in every scene.
 14. The frame rates offered are those the display can show differently: 30 and 60, 90 on a 90 Hz display, 120 from 120 Hz up. The screen always shows the rate in use. A stored rate that this display cannot show stays stored, and the next lower one is used.
 15. Anti-aliasing reaches every camera that draws the game, also one that a cutscene or level brings later, and works at every resolution.
-16. A docked Switch starts at 70 % resolution, one in the hand at 100 %. Without a choice of the player, the value follows the display from the next scene on.
+16. The start values depend on the device. The player can change each option, and a stored choice is kept. For the Switch in the hand the user decided them on 2026-12-31, after the [measurements on the console](../switch-performance/spec.md#package-g-on-the-console).
+
+   | | Phone | Switch in the hand, phone with 4 GB or less | Switch in the dock |
+   |---|---|---|---|
+   | Resolution | 100 % | 50 % (640x360) | 50 % (960x540) |
+   | Quality | medium | low | medium |
+   | Textures | high | low | medium |
+   | Shadows | high | off | off |
+   | Anti-aliasing | off | off | off |
+   | Frame rate | 30 | 30 | 30 |
+
+17. The dock keeps its own choices, apart from those made in the hand. The mode is the one in which the game starts, because the size of the picture is set then; a change of mode while it runs counts from the next start. A phone with little memory starts like the Switch in the hand, because the game ended there while level 1 loaded (Moto G30, 2026-12-31).
+   The values for the dock are a first estimate, not yet measured on a console.
 
 ## Video options
 State on 2026-12-31, read from the code. "Before" is what the player found: a change waited for the Y button, and then a question took it back after 15 seconds without an answer.
@@ -63,4 +75,4 @@ Not proved: a phone or a console, and texture quality by memory or picture.
 Reviewed by Codex on 2026-12-31, read only: 2 blockers, 7 important, 2 minor. Points 13 to 16, the order and the acceptance answer them. Not taken: a button that restores the defaults, because the original screen has none.
 
 ## Out of scope
-Number of extra lights (the levels need them to look right). Rebinding controller buttons, automatic quality, separate settings for docked and handheld.
+Number of extra lights (the levels need them to look right). Rebinding controller buttons, automatic quality, a change between dock and hand without a new start.

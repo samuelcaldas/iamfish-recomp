@@ -17,14 +17,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# Row of the page from the top, button, how often. The values change from the defaults.
+# Row of the page from the top, button, how often. The values change from those of the Switch in the hand.
 # Textures come last, because loading them again stops the game for some seconds.
-CHANGES = (("quality", 1, "Left", 1), ("rate", 2, "Right", 1),
-           ("resolution", 3, "Right", 3), ("smooth", 4, "Right", 1), ("shadow", 5, "Left", 2),
-           ("texture", 0, "Right", 2))
+CHANGES = (("quality", 1, "Right", 1), ("rate", 2, "Right", 1),
+           ("resolution", 3, "Left", 3), ("smooth", 4, "Right", 1), ("shadow", 5, "Right", 2),
+           ("texture", 0, "Left", 2))
 # Options together, from the defaults; each step keeps the ones before it.
-PAIRS = (("resolution at 30", 3, "Right", 3), ("with smooth", 4, "Right", 1), ("and 60", 2, "Right", 1),
-         ("smooth off at 60", 4, "Left", 1), ("shadow off", 5, "Left", 3), ("shadow off at 30", 2, "Left", 1),
+PAIRS = (("with smooth", 4, "Right", 1), ("and 60", 2, "Right", 1),
+         ("smooth off at 60", 4, "Left", 1), ("shadow high", 5, "Right", 3), ("shadow high at 30", 2, "Left", 1),
          ("full resolution", 3, "Left", 3), ("with smooth, full", 4, "Right", 1))
 STEP = 2.0
 SETTLE = 16.0

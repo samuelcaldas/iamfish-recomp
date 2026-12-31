@@ -39,17 +39,37 @@ class VideoOptionsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.code = (settings.SOURCE / "runtime/HandheldGraphicsSettings.cs").read_text(encoding="utf-8")
 
+    def start_values(self, device: str) -> dict[str, str]:
+        code = (settings.SOURCE / "runtime/StartValues.cs").read_text(encoding="utf-8")
+        part = code[code.index(f"> {device} = new"):]
+        return dict(re.findall(r"\{ Option\.(\w+), ([\w.]+) \}", part[:part.index("};")]))
+
+    def choice(self, choices: str, place: str) -> str:
+        part = self.code[self.code.index(f"[] {choices} ="):]
+        part = part[part.index("{") + 1:part.index("}")]
+        return [value.strip() for value in part.split(",")][int(place)]
+
     def options(self, start: str, end: str) -> set[str]:
         part = self.code[self.code.index(start):]
         return set(re.findall(r"Option\.(\w+)", part[:part.index(end)]))
 
     def test_every_offered_option_has_choices_and_an_effect(self) -> None:
-        offered = self.options("Defaults = new", "};")
+        offered = set(self.start_values("Phone"))
+        self.assertEqual(offered, set(self.start_values("Weak")))
+        self.assertEqual(offered, set(self.start_values("Docked")))
         self.assertEqual(offered, self.options("string[] GetGraphicOptions(", "default:"))
         self.assertEqual(offered, self.options("static void Apply(", "Debug.Log"))
 
     def test_phones_and_the_switch_start_at_30_frames(self) -> None:
-        self.assertIn("{ Option.targetFrameRate, FrameRates.Default }", self.code)
+        for device in ("Phone", "Weak", "Docked"):
+            self.assertEqual(self.start_values(device)["targetFrameRate"], "FrameRates.Default")
+
+    def test_the_switch_starts_with_everything_low(self) -> None:
+        start = self.start_values("Weak")
+        self.assertEqual(self.choice("Scales", start["resolution"]), "0.5f")
+        self.assertEqual(self.choice("ShadowDistances", start["shadowsCascadeCount"]), "0f")
+        self.assertEqual(self.choice("Details", start["qualityLevel"]), "0.3f")
+        self.assertIn("graphics.low", self.choice("Textures", start["textureQuality"]))
 
     def test_vertical_sync_does_not_hide_the_frame_limit(self) -> None:
         apply = self.code[self.code.index("static void Apply("):]

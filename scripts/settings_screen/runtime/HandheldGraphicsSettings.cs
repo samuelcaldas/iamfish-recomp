@@ -12,11 +12,10 @@ namespace IamFish.Settings
     /// <summary>The video options of Android and Switch. An option without choices is not shown.</summary>
     public sealed class HandheldGraphicsSettings : IGraphicsSettings
     {
-        private const string Prefix = "iamfish.handheld.";
-        private const string EarlierFrameRate = Prefix + "earlierFrameRate";
+        private static readonly string Prefix = StartValues.Prefix;
+        private static readonly string EarlierFrameRate = Prefix + "earlierFrameRate";
 
         private static readonly float[] Scales = { 1f, 0.85f, 0.7f, 0.5f };
-        private const int DockedScale = 2;
         private static readonly float[] ShadowDistances = { 0f, 15f, 30f, 50f };
         // How early objects change to their simpler versions, and the smallest ones disappear. 1 is the game on a computer.
         private static readonly float[] Details = { 0.3f, 0.5f, 1f };
@@ -39,16 +38,7 @@ namespace IamFish.Settings
         };
 
         // Used until the player changes the option.
-        private static readonly Dictionary<Option, int> Defaults = new Dictionary<Option, int>
-        {
-            { Option.resolution, 0 },
-            { Option.qualityLevel, 1 },
-            { Option.shadowsCascadeCount, 3 },
-            { Option.textureQuality, 0 },
-            { Option.antiAliasing, 0 },
-            // An even 30 looks better than a rate that jumps between 30 and 60, and keeps a phone cool.
-            { Option.targetFrameRate, FrameRates.Default }
-        };
+        private static readonly IReadOnlyDictionary<Option, int> Defaults = StartValues.OfThisDevice;
 
         private static AntialiasingMode _smooth;
 
@@ -85,10 +75,8 @@ namespace IamFish.Settings
         {
         }
 
-        /// <summary>The game calls it for each new scene. The Switch may have been docked or taken out since the last one.</summary>
         public void ApplyVolumeSettings(Volume[] sceneVolumes)
         {
-            Apply(Option.resolution, Value(Option.resolution));
         }
 
         public bool IsSettingSupported(Option setting) => Defaults.ContainsKey(setting);
@@ -157,13 +145,9 @@ namespace IamFish.Settings
         /// <summary>What the device uses and the screen shows. A stored rate that this display cannot show stays stored.</summary>
         private static int Value(Option setting)
         {
-            int stored = PlayerPrefs.GetInt(Prefix + setting, Default(setting));
+            int stored = PlayerPrefs.GetInt(Prefix + setting, Defaults[setting]);
             return setting == Option.targetFrameRate ? FrameRates.Nearest(stored, Rates) : stored;
         }
-
-        // A docked Switch draws 1080 lines, too many for its graphics chip.
-        private static int Default(Option setting) =>
-            setting == Option.resolution && Device.IsConsole && Screen.height > 720 ? DockedScale : Defaults[setting];
 
         private static void Apply(Option setting, int value)
         {
