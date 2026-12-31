@@ -170,6 +170,14 @@ Two faults of the P4 player, both fixed: the tone pass read a texture Unity neve
 
 Ruled out by test: 16-bit lighting math, the aquarium glass, the water surface, the fog, lighting and sky passes, the reflection decode factor (it is 1), and missing particle tangents.
 
+## Colours lost under zero alpha
+Found on 2026-12-31, on the roofs of level 1: about three of four tiles were white.
+
+- **Cause:** the extracted project imports pictures with `alphaIsTransparency: 1`. Unity then paints new colours wherever alpha is zero. The game packs data into all four channels, so masks and `MGO` maps (metal, gloss, occlusion) lose it.
+- **Proof:** the quadrants of `tint_mask_default` are red, green, blue and black in the extracted picture. In the package of 2026-12-31 00:51 all four are black (`scripts/read_built_texture.py`). A tile under a black mask gets no tint and stays white.
+- **Reach:** 617 pictures have pixels with zero alpha, and 448 of them store a colour there in more than 1 % of the picture. All editions, since the setting is not per platform.
+- **Fix:** `scripts/keep_hidden_colours.py` turns the setting off for those 617. The Linux and Android builds run it. Not yet seen in a build. Surfaces that looked too bright or too flat must be judged again after it.
+
 ## Player log
 
 - 23 `The referenced script (CutsceneCameraFX) on this Behaviour is missing!` lead to R8.
@@ -185,5 +193,7 @@ Ruled out by test: 16-bit lighting math, the aquarium glass, the water surface, 
 | `scripts/urp_diagnostics/census_compiled_out_scripts.py` | `generated/compiled-out-scripts.json` |
 | `scripts/urp_diagnostics/census_hidden_transparents.py` | `generated/hidden-transparents.json` |
 | `scripts/urp_diagnostics/hide_android_renderers.py` (hides objects in the OBB already on the emulator, no build) | `outputs/hide_android_renderers/<timestamp>.json` |
+| `scripts/keep_hidden_colours.py` (needs Pillow) | `generated/hidden-colours-report.json` |
+| `scripts/read_built_texture.py` (one texture of a finished package, needs UnityPy) | `outputs/read_built_texture/<timestamp>/` |
 | `scripts/urp_diagnostics/extract_original_shaders.py` | `generated/original_shaders/` |
 | `scripts/urp_diagnostics/exposure_experiment.py` | patched player in `--output` |

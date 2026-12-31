@@ -399,6 +399,15 @@ def install_editor_scripts(project: Path) -> None:
     ensure_cs_with_meta(project / "Assets/Editor/IamFishUrpSetup.cs", IAMFISH_URP_SETUP_CS)
 
 
+def keep_colours(project: Path) -> None:
+    """Colour masks and gloss maps keep what they store where alpha is zero."""
+    import keep_hidden_colours
+    try:
+        keep_hidden_colours.install_for_build(project)
+    except OSError as error:
+        raise PreconditionError(f"a texture could not be read: {error}") from error
+
+
 def install_sound(project: Path) -> None:
     """Sound player and converted sounds, because prepare_unity_project.py writes the Wwise stub again."""
     import install_game_audio
@@ -1860,6 +1869,7 @@ def main(argv: list[str] | None = None) -> int:
             cache = resolve_library_cache_dir(resolved_project, args.library_cache_dir)
             storage.preflight(resolved_project, cache, args.docker_context, args.image, args.local_editor)
             install_editor_scripts(resolved_project)
+            keep_colours(resolved_project)
             install_sound(resolved_project)
             install_effects(resolved_project)
             discard_compiled_scripts(cache)

@@ -144,6 +144,7 @@ Package of 2026-12-31 00:51, bowl in level 1, both forms in one run (`-iamfish-c
 
 - Pictures 20 seconds apart, so in different forms, look the same. With the camera at nearly the same place the mean difference is 0.6 of 255; other pairs differ more because the camera sways.
 - The Android emulator reports `[iamfish-layers] two passes`, the Switch emulator `one pass`.
+- Outdoors on the roof (second checkpoint), three views: 9 to 15 % fewer draws, 22 to 29 % fewer vertices. Surfaces look the same in both forms, and the distant simplified houses look right.
 - Not yet on a console.
 
 ### The same build on a phone

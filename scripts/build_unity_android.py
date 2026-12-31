@@ -232,6 +232,15 @@ def install_water(project: Path) -> None:
         raise PreconditionError(f"the bowl water could not be updated: {error}") from error
 
 
+def keep_colours(project: Path) -> None:
+    """Colour masks and gloss maps keep what they store where alpha is zero."""
+    import keep_hidden_colours
+    try:
+        keep_hidden_colours.install_for_build(project)
+    except OSError as error:
+        raise PreconditionError(f"a texture could not be read: {error}") from error
+
+
 def install_shaders(project: Path) -> None:
     """Shaders of a project that was migrated earlier follow their source. New ones still need the migration."""
     from urp_conversion import SHADERS, shader_source
@@ -436,6 +445,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     remove_unwritable_script_assembly_cache(cache)
     install_android_scripts(project)
     install_runtime_fixes(project)
+    keep_colours(project)
     apply_texture_plan(project)
     install_sound(project)
     install_effects(project)
