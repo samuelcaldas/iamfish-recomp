@@ -36,15 +36,27 @@ class PressTests(unittest.TestCase):
     def test_presses_and_screenshots_run_in_order_of_time(self):
         calls = []
 
-        def adb(*command, **_options):
+        def adb(*command, **options):
             calls.append(command[1])
-            return b'picture'
+            return b'picture' if options.get('binary') else 'memory'
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(runner, 'adb', adb), \
                 mock.patch.object(runner.time, 'sleep'):
             runner.timed_shots(Path(folder), [2, 9], [(5.0, runner.PRESS)])
-            self.assertEqual(sorted(path.name for path in Path(folder).iterdir()), ['shot_2.png', 'shot_9.png'])
-        self.assertEqual(calls, ['screencap', 'input', 'screencap'])
+            self.assertEqual(sorted(path.name for path in Path(folder).iterdir()), ['memory_2.txt', 'memory_9.txt', 'shot_2.png', 'shot_9.png'])
+        self.assertEqual(calls, ['screencap', 'dumpsys', 'input', 'screencap', 'dumpsys'])
+
+
+class DisplayTests(unittest.TestCase):
+    def test_a_pc_without_a_display_gets_a_virtual_one(self):
+        command = runner.emulator_command(Path('/sdk'), 4096, '')
+        self.assertEqual(command[:3], ['xvfb-run', '-a', '/sdk/emulator/emulator'])
+        self.assertEqual(command[-2:], ['-memory', '4096'])
+
+    def test_a_display_is_used_as_it_is(self):
+        command = runner.emulator_command(Path('/sdk'), 0, ':0')
+        self.assertEqual(command[0], '/sdk/emulator/emulator')
+        self.assertNotIn('-memory', command)
 
 
 class FingerTests(unittest.TestCase):

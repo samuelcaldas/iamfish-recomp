@@ -96,6 +96,14 @@ def booted() -> bool:
     return adb("shell", "getprop", "sys.boot_completed", check=False).strip() == "1"
 
 
+def emulator_command(sdk: Path, memory: int, display: str) -> list[str]:
+    """Without a display the emulator cannot draw, so it then gets a virtual one that lives as long as it does."""
+    virtual = [] if display else ["xvfb-run", "-a"]
+    sized = ["-memory", str(memory)] if memory else []
+    return [*virtual, str(sdk / "emulator/emulator"), "-avd", AVD, "-gpu", "host", "-no-audio", "-no-boot-anim",
+            "-no-snapshot", "-no-window", *sized]
+
+
 def start_emulator(output: Path, memory: int = 0) -> None:
     if booted():
         if memory:
@@ -103,8 +111,8 @@ def start_emulator(output: Path, memory: int = 0) -> None:
         return
     sdk = Path(os.environ.get("ANDROID_SDK_ROOT", Path.home() / "Android/Sdk"))
     with (output / "emulator.log").open("w") as log:
-        subprocess.Popen([str(sdk / "emulator/emulator"), "-avd", AVD, "-gpu", "host", "-no-audio", "-no-boot-anim",
-                          "-no-snapshot", "-no-window", *(["-memory", str(memory)] if memory else [])], stdout=log, stderr=log, start_new_session=True)
+        subprocess.Popen(emulator_command(sdk, memory, os.environ.get("DISPLAY", "")), stdout=log, stderr=log,
+                         start_new_session=True)
     deadline = time.monotonic() + 240
     while not booted():
         if time.monotonic() > deadline:
