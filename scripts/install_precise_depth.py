@@ -18,7 +18,7 @@ Arguments:
     --project   Unity project (default generated/unity_project)
 
 Environment:
-    UNITY_EDITOR_DATA   default ~/Unity/Hub/Editor/2020.3.9f1/Editor/Data (holds the package)
+    UNITY_EDITOR_DATA   see scripts/embedded_package.py
 
 Output:
     the state on stdout. Exit 0 when in place, 1 when pending, 2 when the package is missing or not as expected.
@@ -26,17 +26,14 @@ Output:
 from __future__ import annotations
 
 import argparse
-import os
-import shutil
 import sys
 import tarfile
-import tempfile
 from pathlib import Path
 
+from embedded_package import Change, PackageError
+
 REPO = Path(__file__).resolve().parents[1]
-EDITOR = Path(os.environ.get("UNITY_EDITOR_DATA", Path.home() / "Unity/Hub/Editor/2020.3.9f1/Editor/Data"))
 NAME = "com.unity.render-pipelines.core"
-ARCHIVE = f"Resources/PackageManager/Editor/{NAME}-10.5.0.tgz"
 TARGET = "ShaderLibrary/SpaceTransforms.hlsl"
 FIRST = "// Transforms position from object space to homogenous space\n"
 HELPER = """// I Am Fish: depth from the distance, not from its own product with the world position (install_precise_depth.py).
@@ -57,10 +54,6 @@ RETURNS = (
 )
 
 
-class PackageError(Exception):
-    """The package is missing or its text is not the one this change was written for."""
-
-
 def precise(text: str) -> str:
     """SpaceTransforms.hlsl with exact depth. Raises PackageError when a function is not where expected."""
     for wanted in (FIRST, *RETURNS):
@@ -73,28 +66,16 @@ def precise(text: str) -> str:
     return text
 
 
+CHANGE = Change(NAME, TARGET, HELPER, precise)
+
+
 def is_installed(project: Path) -> bool:
-    file = project / "Packages" / NAME / TARGET
-    return file.is_file() and HELPER in file.read_text(encoding="utf-8")
+    return CHANGE.is_installed(project)
 
 
-def install(project: Path, archive: Path = EDITOR / ARCHIVE) -> bool:
+def install(project: Path) -> bool:
     """Embed the changed package. Returns whether anything was written."""
-    if is_installed(project):
-        return False
-    if not archive.is_file():
-        raise PackageError(f"no {archive}")
-    place = project / "Packages"
-    place.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=place.resolve().parent) as folder:
-        with tarfile.open(archive) as packed:
-            packed.extractall(folder, filter="data")
-        package = Path(folder) / "package"
-        file = package / TARGET
-        file.write_text(precise(file.read_text(encoding="utf-8-sig")), encoding="utf-8")
-        shutil.rmtree(place / NAME, ignore_errors=True)
-        shutil.move(package, place / NAME)
-    return True
+    return CHANGE.install(project)
 
 
 def main(argv: list[str] | None = None) -> int:

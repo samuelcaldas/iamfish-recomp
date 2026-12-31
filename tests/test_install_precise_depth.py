@@ -37,7 +37,7 @@ class PreciseDepthTests(unittest.TestCase):
         with self.assertRaises(depth.PackageError):
             depth.precise("float4 TransformWorldToHClip(float3 positionWS) { return 0; }")
 
-    @unittest.skipUnless((depth.EDITOR / depth.ARCHIVE).is_file(), "no Unity editor")
+    @unittest.skipUnless(depth.CHANGE.archive.is_file(), "no Unity editor")
     def test_installs_the_package_once(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             project = Path(folder)

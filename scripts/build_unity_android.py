@@ -298,6 +298,16 @@ def install_depth(project: Path) -> None:
     print(f"[install_precise_depth] {'package written' if written else 'already in place'}")
 
 
+def install_edges(project: Path) -> None:
+    """Anti-aliasing that also works at a reduced resolution."""
+    import install_smooth_edges
+    try:
+        written = install_smooth_edges.CHANGE.install(project)
+    except install_smooth_edges.PackageError as error:
+        raise PreconditionError(f"the anti-aliasing correction could not be installed: {error}") from error
+    print(f"[install_smooth_edges] {'package written' if written else 'already in place'}")
+
+
 def copy_project_settings(project: Path, target: Path) -> Path:
     """Copy ProjectSettings for this build only, so Android settings never reach the shared project."""
     storage.check(target)
@@ -457,6 +467,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     install_touch(project)
     install_settings(project)
     install_depth(project)
+    install_edges(project)
     lightmaps = convert_lightmaps(project)
     settings = copy_project_settings(project, storage.check(cache.parent / "ProjectSettings-android"))
     discard_compiled_scripts(cache)

@@ -32,13 +32,16 @@ State on 2026-12-31, read from the code. "Before" is what the player found: a ch
 | Frame rate | no effect: the project turns vertical sync on, and Unity then ignores the limit (measured on 2026-12-31 in the Switch emulator: 60 with a limit of 30, 29.8 without vertical sync) | at once; 30 at first | frames per second |
 | Resolution | same | at once | picture |
 | Shadow quality | same | at once | shadow casters drawn |
-| Anti-aliasing | not shown | at once (FXAA) | picture |
+| Anti-aliasing | not shown | at once (FXAA); the pipeline's last pass is corrected, [below](#anti-aliasing-at-a-reduced-resolution) | picture |
 | Vertical sync, window mode, monitor | not shown | not shown | |
 | Fog, ambient occlusion, reflections (SSR), stop NaN | not shown, they need the original renderer | not shown | |
 
 The rows keep the order of the original screen: texture quality, quality, frame rate, resolution, anti-aliasing, shadow quality. The controller follows it and skips hidden rows.
 
 Acceptance, on both emulators: change a value, see its effect at once, wait more than 15 seconds, leave the screen, restart, and find the value and its effect again. Resolution is checked with and without anti-aliasing, and the menu text stays sharp.
+
+### Anti-aliasing at a reduced resolution
+Unity's last pass smooths edges and enlarges the picture at once, and reads whole pixels of the small picture. Seen on 2026-12-31 in the Switch emulator at 50 %: every pixel became a block, and edges looked worse than without anti-aliasing. `scripts/install_smooth_edges.py` embeds the universal render pipeline package with that read interpolated; every Android build runs it, and at 100 % the result is the same by design. Not yet seen in a build.
 
 ### Review
 Reviewed by Codex on 2026-12-31, read only: 2 blockers, 7 important, 2 minor. Points 13 to 16, the order and the acceptance answer them. Not taken: a button that restores the defaults, because the original screen has none.

@@ -21,6 +21,7 @@ from pathlib import Path
 
 import iamfish_storage as storage
 import install_precise_depth
+import install_smooth_edges
 from urp_conversion import SHADERS, SOURCE, shader_source
 
 REPO = Path(__file__).resolve().parents[1]
@@ -44,10 +45,14 @@ def prepare(project):
     (project / 'Packages/manifest.json').write_text(json.dumps({'dependencies': dependencies}))
     (project / 'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: 2020.3.9f1\n')
     install_precise_depth.install(project)
+    install_smooth_edges.CHANGE.install(project)
     shutil.copy(REPO / 'scripts/urp_diagnostics/ShaderCompileGate.cs', editor)
     sources = {f'IamFish{name}.shader': shader_source(name) for name in SHADERS}
     sources.update({path.name: path.read_text() for path in (SOURCE.parent / 'urp_fog').glob('*.shader')})
     sources.update({f'IamFish{path.name}': path.read_text() for path in (SOURCE.parent / 'vfx/shaders').glob('*.shader')})
+    # The gate compiles only shaders of the project, so the changed one of the package goes in as a copy.
+    final = project / 'Packages' / install_smooth_edges.CHANGE.name / install_smooth_edges.CHANGE.target
+    sources['IamFishFinalPost.shader'] = final.read_text().replace('"Hidden/Universal Render Pipeline/FinalPost"', '"IamFish/FinalPost"')
     for name, text in sources.items():
         (shaders / name).write_text(every_variant(text))
     (project / 'Assets/result.tsv').unlink(missing_ok=True)

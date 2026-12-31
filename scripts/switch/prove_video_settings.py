@@ -4,8 +4,9 @@
 Purpose: proof for docs/specs/settings-screen/spec.md. One change at a time: settings, Video, row, new value, back, picture of
          the menu scene. The speed probe logs counts and frame rate meanwhile. The menu loads fast and has fish, shadows and
          scenery; a level takes minutes on a busy computer, and timed buttons then miss it.
-Usage:   .venv/bin/python scripts/switch/prove_video_settings.py --sd CARD [--restart]
+Usage:   .venv/bin/python scripts/switch/prove_video_settings.py --sd CARD [--restart | --pairs]
          --restart: start again and only look at the page and the scene, to see the stored values.
+         --pairs: options together, on a card with the default values.
 Output:  the folder that run_emulator.py prints, with shot_then_<second>.png; the seconds of each change on stdout.
 """
 from __future__ import annotations
@@ -21,6 +22,10 @@ ROOT = Path(__file__).resolve().parents[2]
 CHANGES = (("quality", 1, "Left", 1), ("rate", 2, "Right", 1),
            ("resolution", 3, "Right", 3), ("smooth", 4, "Right", 1), ("shadow", 5, "Left", 2),
            ("texture", 0, "Right", 2))
+# Options together, from the defaults; each step keeps the ones before it.
+PAIRS = (("resolution at 30", 3, "Right", 3), ("with smooth", 4, "Right", 1), ("and 60", 2, "Right", 1),
+         ("smooth off at 60", 4, "Left", 1), ("shadow off", 5, "Left", 2), ("shadow off at 30", 2, "Left", 1),
+         ("full resolution", 3, "Left", 3), ("with smooth, full", 4, "Right", 1))
 STEP = 2.0
 SETTLE = 16.0
 # Shorter taps are lost at low frame rates.
@@ -34,9 +39,9 @@ def timed(presses: list[str], moment: float) -> list[str]:
     return [f"{moment + STEP * index:.1f}:{press}:{TAP}" for index, press in enumerate(presses)]
 
 
-def plan() -> tuple[list[str], list[str]]:
+def plan(changes: tuple) -> tuple[list[str], list[str]]:
     keys, shots, moment = [], [f"{FIRST - 4:.0f}"], FIRST
-    for name, row, button, times in CHANGES:
+    for name, row, button, times in changes:
         # The main menu always starts at its first entry; "Settings" is the second.
         presses = ["Down", "Z", NEXT_PAGE, *["Down"] * row, *[button] * times]
         keys += timed(presses, moment)
@@ -56,11 +61,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Prove the video settings in the Switch emulator.")
     parser.add_argument("--sd", type=Path, required=True)
     parser.add_argument("--restart", action="store_true")
+    parser.add_argument("--pairs", action="store_true")
     args = parser.parse_args()
     if not (args.sd / "switch/iamfish/package.txt").is_file():
         print(f"[prove_video_settings] no card folder: {args.sd}", file=sys.stderr)
         return 2
-    keys, shots = look() if args.restart else plan()
+    keys, shots = look() if args.restart else plan(PAIRS if args.pairs else CHANGES)
     command = [sys.executable, str(ROOT / "scripts/switch/run_emulator.py"), "--fast", "--sd", str(args.sd), "--seconds", "500",
                "--after", "Loading scene : MainMenuEnvironment", "--then-shots", ",".join(shots), "--then-keys", ",".join(keys),
                "--arguments= -iamfish-speed-probe"]
