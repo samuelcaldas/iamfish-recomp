@@ -22,6 +22,8 @@ Arguments:
                      option the script talks to emulators only. On a phone only the game's own log is read, the
                      phone's log is not cleared, and pictures are taken only while the game is in front.
                      The game is closed at the end
+    --memory MIB     memory of the emulator, for the behaviour of a small phone. Pictures and meshes on the graphics
+                     chip lie outside of it, in this computer, so a phone needs more than the emulator shows
     --skip-install   run the version already installed
     --arguments S    player arguments, such as -iamfish-player-probe
     --scenes LIST    open these scenes directly with the game's smoke runner, which quits at the end. Frames
@@ -31,7 +33,7 @@ Environment:
     ANDROID_SDK_ROOT  default ~/Android/Sdk (holds emulator/ and the AVD named `iamfish`)
 
 Output:
-    outputs/android_emulator/<timestamp>/{logcat.txt,shot_<s>.png or frame_<n>.png,report.json}; exit 1 on a crash, an
+    outputs/android_emulator/<timestamp>/{logcat.txt,shot_<s>.png and memory_<s>.txt, or frame_<n>.png,report.json}; exit 1 on a crash, an
     unmounted OBB or any managed exception.
 """
 from __future__ import annotations
@@ -94,13 +96,15 @@ def booted() -> bool:
     return adb("shell", "getprop", "sys.boot_completed", check=False).strip() == "1"
 
 
-def start_emulator(output: Path) -> None:
+def start_emulator(output: Path, memory: int = 0) -> None:
     if booted():
+        if memory:
+            raise RuntimeError("--memory needs a new start, but an emulator runs already")
         return
     sdk = Path(os.environ.get("ANDROID_SDK_ROOT", Path.home() / "Android/Sdk"))
     with (output / "emulator.log").open("w") as log:
         subprocess.Popen([str(sdk / "emulator/emulator"), "-avd", AVD, "-gpu", "host", "-no-audio", "-no-boot-anim",
-                          "-no-snapshot", "-no-window"], stdout=log, stderr=log, start_new_session=True)
+                          "-no-snapshot", "-no-window", *(["-memory", str(memory)] if memory else [])], stdout=log, stderr=log, start_new_session=True)
     deadline = time.monotonic() + 240
     while not booted():
         if time.monotonic() > deadline:
@@ -182,6 +186,7 @@ def timed_shots(output: Path, shots: list[int], steps: list[tuple[float, list[st
             adb(*step)
             continue
         (output / f"shot_{second}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+        (output / f"memory_{second}.txt").write_text(adb("shell", "dumpsys", "meminfo", PACKAGE, check=False))
 
 
 def frames_until_exit(output: Path, limit: int = 600) -> None:
@@ -249,6 +254,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--tilt", default="")
     parser.add_argument("--serial", default="")
     parser.add_argument("--arguments", default="")
+    parser.add_argument("--memory", type=int, default=0)
     parser.add_argument("--skip-install", action="store_true")
     parser.add_argument("--scenes", default="")
     return parser.parse_args(argv)
@@ -261,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     output.mkdir(parents=True)
     os.environ["ANDROID_SERIAL"] = args.serial or emulator_serial()
     if not args.serial:
-        start_emulator(output)
+        start_emulator(output, args.memory)
     if not args.skip_install:
         install(args.build)
     steps = [(float(value), PRESS) for value in args.press.split(",") if value]
