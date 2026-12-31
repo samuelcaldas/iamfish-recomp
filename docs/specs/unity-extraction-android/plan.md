@@ -56,7 +56,7 @@ Readiness findings, ranked blockers and open decisions: [Android Runtime Readine
 
 ### 5.1 Commands
 - Prerequisites, read only (no Unity, no storage lock, no directories created): `python3 scripts/build_unity_android.py --check-only`. Writes `generated/android-prerequisites-report.json`; exit `0` only when `PREFLIGHT_PASSED`.
-- Build (after the check passes): `python3 scripts/build_unity_android.py --max-obb-gib 12`. The default limit is `2` GiB, the Google Play expansion-file limit, so the full ~10.6 GiB payload is blocked without the override. Use the override only for sideload and emulator tests.
+- Build (after the check passes): `python3 scripts/build_unity_android.py --scenes test --max-obb-gib 12`. `--scenes` has no default for a build: `test` holds the menu and the levels of the speed tests, `all` the whole game (4.66 GB on 2026-12-31, which the Switch card packer refuses because of its Zip64 entries). The default limit is `2` GiB, the Google Play expansion-file limit, so the full ~10.6 GiB payload is blocked without the override. Use the override only for sideload and emulator tests.
 - Output: `~/source/iamfish-runtime/builds/android/<run-id>/IAmFish.apk` and `main.1.com.example.iamfishport.obb`; `builds/android/current` points at the last passing run. Report: `generated/android-build-report.json`; log: `generated/logs/unity_android_build.log`.
 
 ### 5.2 Build settings (`scripts/unity_android/IamFishAndroidBuild.cs`)

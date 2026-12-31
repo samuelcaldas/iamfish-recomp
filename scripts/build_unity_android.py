@@ -21,7 +21,8 @@ Args:
     --project-dir PATH    Unity project (default: IAMFISH_UNITY_PROJECT_DIR or generated/unity_project).
     --output-root PATH    Managed output root (default: <storage root>/builds/android).
     --license-file PATH   Unity .ulf licence (default: UNITY_LICENSE_FILE or ~/.local/share/unity3d/Unity/Unity_lic.ulf).
-    --scenes SPEC         `all` (default) or comma-separated indices into the enabled Build Settings scenes.
+    --scenes SPEC         needed for a build: `test` (menu and the levels of the speed tests, about 1.1 GiB), `all` (about
+                          4.4 GiB, more than a FAT32 card takes) or comma-separated indices into the enabled scenes.
     --compare-joined      also keep the single objects, for `-iamfish-cycle=single` (docs/specs/switch-performance/spec.md).
     --kind KIND           `development` (default; names of timers, watermark) or `release` (full speed, few timers).
     --max-obb-gib FLOAT   OBB size limit in GiB (default: 2). A sideload-only test build may raise it.
@@ -45,7 +46,7 @@ Exit codes: 0 PASSED or PREFLIGHT_PASSED, 2 BLOCKED (missing prerequisite or siz
 
 Example:
     python3 scripts/build_unity_android.py --check-only
-    python3 scripts/build_unity_android.py --project-dir /home/samuelcaldas/source/repos/iamfish/generated/unity_project
+    python3 scripts/build_unity_android.py --kind release --scenes test --max-obb-gib 12
 """
 
 from __future__ import annotations
@@ -110,6 +111,8 @@ ANDROID_FAILURE_MARKERS = (
 )
 
 LONGEST_PHYSICS_SECONDS = 0.05
+# The scenes of every package used for speed tests, so that packages stay comparable.
+TEST_SCENES = "0,1,2,3,4,6,15,20"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -117,7 +120,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--project-dir", type=Path, default=None)
     parser.add_argument("--output-root", type=Path, default=OUTPUT_ROOT)
     parser.add_argument("--license-file", type=Path, default=None)
-    parser.add_argument("--scenes", default="all")
+    parser.add_argument("--scenes", default=None)
     parser.add_argument("--compare-joined", action="store_true")
     parser.add_argument("--kind", choices=("development", "release"), default="development")
     parser.add_argument("--max-obb-gib", type=float, default=2.0)
@@ -127,8 +130,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.max_obb_gib <= 0 or args.build_timeout <= 0:
         parser.error("--max-obb-gib and --build-timeout must be positive")
+    if args.scenes is None and not args.check_only:
+        parser.error("a build needs --scenes: test, all or comma-separated indices")
+    args.scenes = {None: "all", "test": TEST_SCENES}.get(args.scenes, args.scenes)
     if args.scenes != "all" and not re.fullmatch(r"\d+(,\d+)*", args.scenes):
-        parser.error("--scenes must be 'all' or comma-separated indices")
+        parser.error("--scenes must be 'test', 'all' or comma-separated indices")
     return args
 
 

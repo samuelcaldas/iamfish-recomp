@@ -33,7 +33,7 @@ IMAGE_TAG = "iamfish-switch:latest"
 JOBS = "4"
 DEFAULT_SD = Path.home() / "source/iamfish-runtime/switch/sd"
 VENV_PYTHON = ROOT / ".venv" / "bin" / "python"
-ANDROID_BUILD = [sys.executable, str(ROOT / "scripts/build_unity_android.py"), "--max-obb-gib", "16",
+ANDROID_BUILD = [sys.executable, str(ROOT / "scripts/build_unity_android.py"), "--scenes", "all", "--max-obb-gib", "16",
                  "--build-timeout", "43200"]
 
 

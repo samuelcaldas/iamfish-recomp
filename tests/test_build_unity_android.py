@@ -94,10 +94,15 @@ GOOD_APK_ENTRIES = ["lib/arm64-v8a/libunity.so", "lib/arm64-v8a/libil2cpp.so", "
 
 class ArgumentsTests(unittest.TestCase):
     def test_defaults_match_the_size_policy(self) -> None:
-        args = android.parse_args([])
+        args = android.parse_args(["--check-only"])
         self.assertEqual(args.scenes, "all")
         self.assertEqual(args.max_obb_gib, 2.0)
-        self.assertFalse(args.check_only)
+
+    def test_a_build_needs_a_choice_of_scenes(self) -> None:
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            android.parse_args(["--kind", "release"])
+        self.assertEqual(android.parse_args(["--scenes", "test"]).scenes, android.TEST_SCENES)
+        self.assertEqual(android.parse_args(["--scenes", "all"]).scenes, "all")
 
     def test_rejects_non_positive_limits(self) -> None:
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
