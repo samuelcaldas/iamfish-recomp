@@ -290,3 +290,17 @@ Raising clocks beyond what the system gives to games.
 The level loads and nothing crashes. The saving comes from the low textures and from the joined meshes, which are no longer held twice; the two parts were not measured apart. Not measured yet: the console, a phone, the dock.
 
 **Open: too bright without shadows.** The sun then shines through the walls, and the first room of level 1 is overexposed. The owner chooses between no shadows with a weaker sun and low shadows, with pictures of the same view.
+
+### Package H on Android
+
+- Android emulator with 4 GB: level 1 loads, no crash before the test closes the game. The crash at that exit is inside the emulator's ARM translator (`libndk_translation`). The smoke summary says FAILED only because it refuses a software graphics renderer. Memory of the level was not measured: the test ends seconds after the load (1.53 GB PSS in the menu).
+- Moto G30 (3.8 GB): level 1 is playable about a minute after the start, where package G crashed while loading it. Watched for 2 minutes. Memory not measured (the phone tool shows none, the app log was empty). Battery 32.6 to 37.5 °C in about 7 minutes. The picture is overexposed as in the Switch emulator, and the control hints are white shapes.
+
+## Where the work stopped (2026-12-31)
+
+The owner ended the round after these tests. Next, in this order:
+
+1. Owner's choice on the brightness: no shadows with a weaker sun, or low shadows; show both, and full beside half resolution.
+2. Console (V2): copy package H and the new program, set the stored video options to the light values in the menu, measure loading time and frames per second in the same still view; dock if possible; check one start by the home menu shortcut.
+3. Dock values in the Switch emulator (`run_emulator.py --docked`).
+4. Debug build with the frame counter; a guard so that a failed sound does not crash; a plan with the cost of each part of a frame before more speed work.
