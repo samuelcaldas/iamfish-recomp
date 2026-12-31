@@ -25,6 +25,7 @@
 #include "android_libc.h"
 #include "android_libc_runtime.h"
 #include "android_log.h"
+#include "android_memory_meter.h"
 #include "android_pthread.h"
 #include "android_pthread_sync.h"
 #include "android_read_meter.h"

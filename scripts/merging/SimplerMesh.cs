@@ -125,6 +125,7 @@ internal sealed class SimplerMesh
         mesh.bounds = _before.bounds;
         MeshUtility.Optimize(mesh);
         mesh.UploadMeshData(false);
+        JoinedMesh.KeepOneCopy(mesh);
         return mesh;
     }
 

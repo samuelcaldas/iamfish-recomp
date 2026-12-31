@@ -9,6 +9,7 @@
 
 #include "android_errno.h"
 #include "android_libc_runtime.h"
+#include "android_memory_meter.h"
 #include "iamfish_exports.h"
 
 #define SIGNAL_COUNT 64
@@ -163,7 +164,7 @@ int android_posix_memalign(void **out, size_t alignment, size_t size)
     if (alignment < sizeof(void *) || (alignment & (alignment - 1)) != 0) {
         return ANDROID_ERR_INVAL;
     }
-    memory = memalign(alignment, size);
+    memory = android_counted_memalign(alignment, size);
     if (memory == NULL) {
         return ANDROID_ERR_NOMEM;
     }

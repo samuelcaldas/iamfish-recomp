@@ -21,6 +21,7 @@ Every level holds 30 frames per second on a console in handheld mode (1280x720 s
 - `-iamfish-speed-probe`: Unity's own timers; `[iamfish-clock]` times each step of the main thread and counts the physics steps of a frame (an optimised package has no markers for them). Check `time x1.0` and the pictures: a dead fish or an open menu stops the game and looks faster.
 - `scripts/switch/run_emulator.py` runs in handheld mode; `--docked` for the other.
 
+- Frame counter, in debug builds only and on by itself: frames per second, the average since the level loaded, the slowest frame, memory, and graphics time when the system gives it. It is in the upper left corner and, every 5 s, in the log after `[iamfish-frames]`. `-iamfish-no-frame-counter` turns it off. A release package has none, so speed is still judged by the probes. Unity gives no graphics time while the player setting for frame timing is off, as it is now.
 - `-iamfish-console-report`: every 5 s the Switch layer logs frame times, how busy each core, each thread and the graphics chip are, the clocks and the temperature. It also keeps the console from sleeping while it measures (a console slept after ten minutes without a button and cut a run short). Each start also logs, without any argument, the system version, the memory, the cores allowed and the clocks.
 - `scripts/switch/console_card.py`: puts a package on a console over USB and brings back `iamfish.log` and the new crash reports.
 
@@ -137,6 +138,12 @@ The variants in one still view, the screen after the fish died: the camera stand
 | layered surfaces in two passes | 92 ms | costs 8 ms more, so the single pass is worth it |
 
 Not measured: temperature (the report cannot read it), the roof, a whole level.
+
+### Who holds the memory
+The heap holds everything, so its total alone does not say what to make smaller. At each new peak the log now has a line with the requests of the game by size, the pages of Unity, and the rest (`android_memory_meter.c`), and lines with the pictures and buffers that the game created through OpenGL (`game_gl_formats.c`). In the Switch emulator, level 1 of package G: 2407 MiB, of which 71 MiB are requests of the game, 829 MiB pages of Unity, and 1505 MiB the graphics driver, the libraries and this layer.
+
+The joined meshes of a level (109 MiB in level 1) were marked as readable by scripts, so Unity kept them twice. They no longer are; `scripts/switch/census_textures.py` prints the readable part of each file. Not yet measured in a package.
+
 
 ### The simpler meshes, in the emulator
 Same buttons and same view in level 1, old package against the package of 2026-12-30 23:41, average of the first 25 seconds after the skipped cutscene. Counts only; the emulator's speed says nothing about the console.

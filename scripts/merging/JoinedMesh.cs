@@ -168,6 +168,18 @@ internal sealed class JoinedMesh
         mesh.bounds = _bounds;
         MeshUtility.Optimize(mesh);
         mesh.UploadMeshData(false);
+        KeepOneCopy(mesh);
         return mesh;
+    }
+
+    /// <summary>
+    /// A new mesh may be read by scripts, and then the player holds it twice: once for the graphics chip and once for the
+    /// scripts. No script reads these. UploadMeshData(true) is no way here: it empties the mesh before the scene is saved.
+    /// </summary>
+    internal static void KeepOneCopy(Mesh mesh)
+    {
+        var stored = new SerializedObject(mesh);
+        stored.FindProperty("m_IsReadable").boolValue = false;
+        stored.ApplyModifiedPropertiesWithoutUndo();
     }
 }

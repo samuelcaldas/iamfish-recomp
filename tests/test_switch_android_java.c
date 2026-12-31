@@ -15,6 +15,7 @@
 #include "android_java_proxy.h"
 #include "android_jni_calls.h"
 #include "android_package.h"
+#include "android_memory_meter.h"
 #include "android_parts.h"
 #include "android_read_cache.h"
 #include "android_read_heads.h"
@@ -256,6 +257,27 @@ static void test_file_in_pieces(void)
     android_parts_close(&parts);
     CHECK(android_locate_file(path, mapped, sizeof mapped) == 0 && strcmp(mapped, path) == 0);
     android_archives_forget();
+}
+
+/* What is freed leaves the count exactly, also when the size class changes on the way. */
+static void test_memory_meter(void)
+{
+    android_memory_totals before = android_memory_meter_now();
+    android_memory_totals now;
+    char *memory = android_counted_malloc(100);
+    char *other = android_counted_calloc(3, 40000);
+    void *aligned = android_counted_memalign(4096, 5000);
+    memory = android_counted_realloc(memory, 3u << 20);
+    now = android_memory_meter_now();
+    CHECK(now.large - before.large >= 3u << 20 && now.medium - before.medium >= 120000);
+    CHECK(now.small - before.small >= 5000 && now.small - before.small < 20000);
+    CHECK(((uintptr_t)aligned & 4095) == 0 && other[119999] == 0);
+    android_counted_free(memory);
+    android_counted_free(other);
+    android_counted_free(aligned);
+    android_counted_free(NULL);
+    now = android_memory_meter_now();
+    CHECK(now.small == before.small && now.medium == before.medium && now.large == before.large);
 }
 
 /* The engine opens the same archive for almost every asset: only the first time may cost a request to the card. */
@@ -521,6 +543,7 @@ int main(void)
     test_player_arguments();
     test_system_files();
     test_file_in_pieces();
+    test_memory_meter();
     test_archive_opens_once();
     test_read_ahead();
     test_message_queue();
