@@ -37,7 +37,7 @@ While the homebrew menu sphaira is on the screen, its FTP server carries files. 
 - Read after a run: `/switch/iamfish/iamfish.log`, and after a crash the newest file of `/atmosphere/crash_reports`. `scripts/switch/symbolize.py` names its addresses.
 - A change of the player arguments needs no build: send a new `/switch/iamfish/arguments.txt`. The tool sends only `.nro` files, so use `curl -T` for this one.
 - `iamfish.log` keeps earlier runs: read from the last `new session` line.
-- `scripts/switch/console_remote.sh` does all of this for this game: `send-program`, `send-arguments`, `get-log`, `press`, `watch`, and `idle SECONDS`, which waits and presses a harmless button every 4 minutes so that the console does not sleep.
+- `scripts/switch/console_remote.sh` does all of this for this game: `send-package NEW OLD` (only the files that differ; sizes are compared), `send-program`, `send-arguments`, `get-log`, `press`, `watch`, and `idle SECONDS`, which waits and presses a harmless button every 4 minutes so that the console does not sleep.
 - `python3 scripts/switch/read_speed_log.py LOG` turns the log of a run with `-iamfish-cycle` into a table of what each variant saves.
 - Never commit the console's address.
 
