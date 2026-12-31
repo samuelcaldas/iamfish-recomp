@@ -52,6 +52,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.example.iamfishport"
 ACTIVITY = f"{PACKAGE}/com.unity3d.player.UnityPlayerActivity"
 AVD = "iamfish"
+SETTLE_SECONDS = 30
+SCENE_LOADED = "SceneSuccessfullyLoaded"
 DEFAULT_BUILD = Path.home() / "source/iamfish-runtime/builds/android/current"
 OBB_DIR = f"/data/media/0/Android/obb/{PACKAGE}"
 OBB_NAME = f"main.1.{PACKAGE}.obb"
@@ -104,6 +106,8 @@ def start_emulator(output: Path) -> None:
         if time.monotonic() > deadline:
             raise RuntimeError(f"emulator did not boot; see {output / 'emulator.log'}")
         time.sleep(3)
+    # Android starts its own apps now and loses a game that is opened in the first seconds.
+    time.sleep(SETTLE_SECONDS)
 
 
 def install_data_on_phone(obb: Path) -> None:
@@ -229,7 +233,8 @@ def summarize(text: str, alive: bool, own_log_only: bool = False) -> dict:
     text = before_exit(text)
     exceptions = collections.Counter(match.strip() for match in EXCEPTION.findall(text))
     crashes = [line for line in text.splitlines() if CRASH.search(line) and PACKAGE in line]
-    mounted = OBB_NAME in text or (None if own_log_only else False)
+    # A release build does not log the mounted file; a loaded scene comes out of it.
+    mounted = OBB_NAME in text or SCENE_LOADED in text or (None if own_log_only else False)
     passed = alive and mounted is not False and not exceptions and not crashes
     return {"status": "PASSED" if passed else "FAILED", "alive": alive, "obb_mounted": mounted,
             "crashes": crashes[:20], "exceptions": dict(exceptions.most_common(40))}

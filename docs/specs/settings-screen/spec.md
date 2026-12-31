@@ -43,7 +43,21 @@ Acceptance, on both emulators: change a value, see its effect at once, wait more
 ### Anti-aliasing at a reduced resolution
 Unity's last pass smooths edges and enlarges the picture at once, deciding for each pixel of the screen. Seen on 2026-12-31 in the Switch emulator at 50 %: blocks at the edges, worse than without anti-aliasing. Two corrections were tried and did not work: interpolated reads in the shader (package F: still blocks, because OpenGL ES ignores the sampler a shader names) and also a bilinear filter on the picture (a changed copy of F: no blocks, but dotted edges).
 
-The order is the cause. `scripts/install_smooth_edges.py` embeds the universal render pipeline package so that the small picture is smoothed first and then enlarged, at the cost of one more pass in the small size, only with both options in use. `scripts/urp_diagnostics/simulate_edges.py` compares the orders on a capture; it reproduces both failures, and shows clean edges for this one. Every Android build runs the change. Not yet seen in a build.
+The order is the cause. `scripts/install_smooth_edges.py` embeds the universal render pipeline package so that the small picture is smoothed first and then enlarged, at the cost of one more pass in the small size, only with both options in use. `scripts/urp_diagnostics/simulate_edges.py` compares the orders on a capture; it reproduces both failures, and shows clean edges for this one. Every Android build runs the change. Seen on 2026-12-31 in package G, at 50 %, on both emulators: clean edges.
+
+### Proof
+Package G, 2026-12-31, main menu, by the controller on the Switch emulator and by touch on the Android emulator:
+
+| | Switch emulator | Android emulator |
+|---|---|---|
+| Frame rate 30 / 60 | about 29 / 55 to 58 | not measurable, the emulator draws about 4 frames per second |
+| Resolution 50 %, with and without anti-aliasing | clean | clean with it |
+| Shadows off | casters 36 to 0 | not tried |
+| Quality low / medium / high, level 1, on the roof, changed in the pause menu | 1,390 / 1,480 / 1,530 draws; 3.40 / 3.44 / 3.76 million triangles. Inside the shop there is no difference | not tried |
+| Values after a restart | all six (package E) | resolution, anti-aliasing |
+| Old stored 60 becomes 30 | yes (package D) | starts at 30 |
+
+Not proved: a phone or a console, and texture quality by memory or picture.
 
 ### Review
 Reviewed by Codex on 2026-12-31, read only: 2 blockers, 7 important, 2 minor. Points 13 to 16, the order and the acceptance answer them. Not taken: a button that restores the defaults, because the original screen has none.

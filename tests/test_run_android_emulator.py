@@ -78,6 +78,9 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(runner.summarize("", True, own_log_only=True)["status"], "PASSED")
         self.assertEqual(runner.summarize("", False, own_log_only=True)["status"], "FAILED")
 
+    def test_a_loaded_scene_proves_the_data_of_a_release_build(self):
+        self.assertEqual(runner.summarize("I/Unity (1): SceneSuccessfullyLoaded", True)["status"], "PASSED")
+
 
 if __name__ == '__main__':
     unittest.main()
