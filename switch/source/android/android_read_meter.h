@@ -12,6 +12,8 @@ typedef struct {
     unsigned reads;
     unsigned card_reads; /* of archives only */
     uint64_t card_bytes;
+    unsigned opens;
+    uint64_t open_nanoseconds;
 } android_read_totals;
 
 /* `read` with the count. */
@@ -20,6 +22,9 @@ ssize_t android_read(int fd, void *buffer, size_t size);
 /* Time now, to give to android_read_meter_add when the read is over. */
 uint64_t android_read_meter_begin(void);
 void android_read_meter_add(uint64_t begun, size_t bytes);
+
+/* Counts one opened file, from the time that android_read_meter_begin gave. */
+void android_read_meter_open(uint64_t begun);
 
 /* Counts one request that reached the card through the archive reader (android_parts.c). */
 void android_read_meter_card(size_t bytes);

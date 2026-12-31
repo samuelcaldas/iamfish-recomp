@@ -175,6 +175,7 @@ static void log_reads(void)
     iamfish_log("console: files: %.1f MiB in %u reads, threads waited %.0f ms; archives: %.1f MiB in %u reads of the card",
                 (double)totals.bytes / (1 << 20), totals.reads, (double)totals.nanoseconds / 1e6,
                 (double)totals.card_bytes / (1 << 20), totals.card_reads);
+    iamfish_log("console: opened %u files in %.0f ms", totals.opens, (double)totals.open_nanoseconds / 1e6);
 }
 
 static void log_frames(void)

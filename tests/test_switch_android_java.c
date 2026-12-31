@@ -17,6 +17,7 @@
 #include "android_package.h"
 #include "android_parts.h"
 #include "android_read_cache.h"
+#include "android_read_heads.h"
 #include "android_read_meter.h"
 #include "android_system_files.h"
 #include "game_bridge.h"
@@ -238,6 +239,9 @@ static void test_file_in_pieces(void)
     CHECK(android_parts_seek(&parts, -2, SEEK_END) == 10);
     CHECK(android_parts_seek(&parts, -20, SEEK_CUR) == -1);
     android_parts_close(&parts);
+    CHECK(android_parts_open(&parts, path) == 0 && android_parts_size(path) == 12);
+    CHECK(android_locate_file(path, mapped, sizeof mapped) == 0 && strncmp(mapped, "parts:", 6) == 0);
+    android_archives_forget();
     write_piece(root, "a.obb.part001", "56"); /* the copy to the card stopped half way */
     CHECK(android_parts_open(&parts, path) == -1);
     write_piece(root, "a.obb", "whole");
@@ -250,6 +254,35 @@ static void test_file_in_pieces(void)
     CHECK(android_parts_size(path) == 5 && android_parts_open(&parts, path) == 0);
     CHECK(android_parts_read(&parts, text, 32) == 5 && memcmp(text, "whole", 5) == 0);
     android_parts_close(&parts);
+    CHECK(android_locate_file(path, mapped, sizeof mapped) == 0 && strcmp(mapped, path) == 0);
+    android_archives_forget();
+}
+
+/* The engine opens the same archive for almost every asset: only the first time may cost a request to the card. */
+static void test_archive_opens_once(void)
+{
+    char root[] = "/tmp/iamfish-once-XXXXXX";
+    char path[128];
+    char text[64] = "";
+    android_parts first;
+    android_parts second;
+    CHECK(mkdtemp(root) != NULL);
+    snprintf(path, sizeof path, "%s/c.apk", root);
+    write_piece(root, "c.apk", "0123456789012345678901234567890123456789");
+    CHECK(android_parts_open(&first, path) == 0 && remove(path) == 0);
+    CHECK(android_parts_open(&second, path) == 0 && second.archive == first.archive);
+    CHECK(android_parts_size(path) == 40);
+    CHECK(android_parts_seek(&first, 5, SEEK_SET) == 5 && android_parts_read(&second, text, 2) == 2);
+    CHECK(memcmp(text, "01", 2) == 0 && first.position == 5); /* each open file has its own place */
+    (void)android_read_meter_take();
+    CHECK(android_parts_read(&first, text, ANDROID_READ_HEAD_SIZE) == ANDROID_READ_HEAD_SIZE && text[0] == '5');
+    CHECK(android_parts_seek(&second, 5, SEEK_SET) == 5);
+    text[0] = '?';
+    CHECK(android_parts_read(&second, text, ANDROID_READ_HEAD_SIZE) == ANDROID_READ_HEAD_SIZE);
+    CHECK(text[0] == '5' && text[29] == '4' && second.position == 35);
+    CHECK(android_parts_read(&second, text, ANDROID_READ_HEAD_SIZE) == 5); /* the end cuts it: not kept */
+    CHECK(!android_read_head_get(second.archive->number, 35, text));
+    android_archives_forget();
 }
 
 typedef struct {
@@ -322,7 +355,7 @@ static void test_read_ahead(void)
             file = fopen(name, "wb");
             CHECK(file != NULL && fwrite(all + start, 1, length, file) == length && fclose(file) == 0);
         }
-        CHECK(android_parts_open(&parts, path) == 0 && parts.count == (whole ? 1 : 3));
+        CHECK(android_parts_open(&parts, path) == 0 && parts.archive->count == (whole ? 1 : 3));
         for (int round = 0; round < 4000; round++) {
             size_t size = 0;
             size_t left = 0;
@@ -341,6 +374,7 @@ static void test_read_ahead(void)
         }
         android_parts_close(&parts);
         check_threads(path, all, SIZE);
+        android_archives_forget();
     }
     CHECK(android_read_cache_block(0) == ANDROID_READ_CACHE_FIRST);
     CHECK(android_read_cache_block(1) == 2 * ANDROID_READ_CACHE_FIRST);
@@ -487,6 +521,7 @@ int main(void)
     test_player_arguments();
     test_system_files();
     test_file_in_pieces();
+    test_archive_opens_once();
     test_read_ahead();
     test_message_queue();
     test_audio_device();

@@ -22,6 +22,7 @@ INCLUDE = ROOT / "switch" / "include"
 # Modules that need no libnx or newlib: everything except threads, libc and libandroid glue.
 PURE_SOURCES = [
     "../game/game_pad_android.c",
+    "android_archive.c",
     "android_boot.c",
     "android_dl.c",
     "android_errno.c",
@@ -45,6 +46,7 @@ PURE_SOURCES = [
     "android_package.c",
     "android_parts.c",
     "android_read_cache.c",
+    "android_read_heads.c",
     "android_read_meter.c",
     "android_read_trace.c",
     "android_paths.c",

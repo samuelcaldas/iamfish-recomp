@@ -14,6 +14,7 @@
 #include "android_errno.h"
 #include "android_libc.h"
 #include "android_parts.h"
+#include "android_read_meter.h"
 #include "android_pthread.h"
 #include "android_stat.h"
 
@@ -65,6 +66,7 @@ int android_open(const char *path, int flags, ...)
     char mapped[PATH_CAPACITY];
     int mode = 0;
     int fd = -1;
+    uint64_t begun = android_read_meter_begin();
     va_list args;
     if (map_or_fail(path, mapped) != 0) {
         return -1;
@@ -78,6 +80,7 @@ int android_open(const char *path, int flags, ...)
         va_end(args);
     }
     fd = open(mapped, android_open_flags_to_newlib(flags), mode);
+    android_read_meter_open(begun);
     return fd < 0 ? fail_with_errno() : fd;
 }
 
@@ -85,6 +88,7 @@ void *android_fopen(const char *path, const char *mode)
 {
     char mapped[PATH_CAPACITY];
     void *file = NULL;
+    uint64_t begun = android_read_meter_begin();
     if (map_or_fail(path, mapped) != 0) {
         return NULL;
     }
@@ -92,6 +96,7 @@ void *android_fopen(const char *path, const char *mode)
         android_read_ahead_path(mapped, sizeof mapped);
     }
     file = fopen(mapped, mode);
+    android_read_meter_open(begun);
     if (file == NULL) {
         fail_with_errno();
     }

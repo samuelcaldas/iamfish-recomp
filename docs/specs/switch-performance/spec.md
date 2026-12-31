@@ -119,7 +119,24 @@ The drawing thread by `-iamfish-gl-probe` (frame of 113 ms late in the run, 98 m
 - The uploads came from this port's own bowl water (`scripts/urp_vehicle_water.py`): two textures for each bowl at each physics step. Now they are sent once per frame and only for water in view. Not yet measured; part of the 23 ms may turn into waiting.
 - Loading level 1 took about 100 s. While it reads, requests are about 16 KiB each, 10 MB/s in all, and threads wait for them about 60 % of the time. The file layer now reads ahead ([android-layer](../switch-port/android-layer.md#waiting-and-system-files)). The first try on the console changed nothing (still about 100 s), because it covered `open` and the engine opens its archive with `fopen`; now both are covered.
 - The console report counts requests of the game and reads that reach the card. In the emulator, from the start to level 1: 56 851 requests, 12 107 reads of the card, but 1491 MiB read for 589 MiB asked. Where the game read a few bytes at scattered places, almost every request still reached the card and brought 64 KiB, and every open file had its own buffer, with hundreds of opened files.
-- So the block sizes come from a record of one run (`-iamfish-read-trace`, `scripts/switch/replay_reads.py`): 51 114 reads for 588 MiB. The replay gives 11 984 reads and 762 MiB with 8 blocks for all files that start at 16 KiB and double while reads follow; the first version gives 11 666 and 1418 MiB. Waiting for several reads in sequence before the block grows gave more reads and saved nothing. The emulator agrees with the replay: 56 009 requests for 589 MiB, 11 971 reads of the card, 765 MiB, and level 1 looks right. Not yet measured on a console.
+- So the block sizes come from a record of one run (`-iamfish-read-trace`, `scripts/switch/replay_reads.py`): 51 114 reads for 588 MiB. The replay gives 11 984 reads and 762 MiB with 8 blocks for all files that start at 16 KiB and double while reads follow; the first version gives 11 666 and 1418 MiB. Waiting for several reads in sequence before the block grows gave more reads and saved nothing. The emulator agrees with the replay: 56 009 requests for 589 MiB, 11 971 reads of the card, 765 MiB, and level 1 looks right.
+- On the console (2026-12-31) that saved little: 95 s with the read-ahead, 87 to 89 s with package G. For about half of the time the three cores were nearly idle: about 680 reads of 30 bytes in 5 s, 1.2 s inside the reads, and the rest not counted anywhere.
+- Cause, by the record: the engine opens the archive again for almost every asset and reads the 30 bytes before the file in it. Each open asked the card several times (`stat`, pieces, `open`), and the meter did not count opens. 12 632 of the 51 114 reads are such headers, at only 4697 places.
+- So an archive is now opened once and stays open (`android_archive.c`), and the headers are remembered (`android_read_heads.c`, 768 KiB). The report has a new line, `opened N files in M ms`: in the emulator about 8100 opens up to level 1, 0.2 s in all. The time on a console is not yet measured.
+
+### Package G on the console
+2026-12-31, handheld, 384 MHz, level 1, no crash. 8.8 to 9.6 frames per second at the start of the level (7.9 before). The graphics chip is 96.6 % busy, no core is full.
+
+The variants in one still view, the screen after the fish died: the camera stands still there. In the bowl it does not: the bowl rolls away without any input and the fish dies within three minutes, so a comparison there is not valid.
+
+| Variant | Frame | Saves |
+|---|---|---|
+| usual, 699 draws, 1.59 million triangles | 84 ms | |
+| without shadows, 395 draws, 1.05 million triangles | 68 ms | 16 ms |
+| half resolution (640x360) | 50 ms | 34 ms |
+| layered surfaces in two passes | 92 ms | costs 8 ms more, so the single pass is worth it |
+
+Not measured: temperature (the report cannot read it), the roof, a whole level.
 
 ### The simpler meshes, in the emulator
 Same buttons and same view in level 1, old package against the package of 2026-12-30 23:41, average of the first 25 seconds after the skipped cutscene. Counts only; the emulator's speed says nothing about the console.

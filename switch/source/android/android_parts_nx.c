@@ -61,7 +61,7 @@ static void describe(struct stat *out, int64_t size)
 static int fstat_parts(struct _reent *r, void *file, struct stat *out)
 {
     (void)r;
-    describe(out, ((const android_parts *)file)->size);
+    describe(out, ((const android_parts *)file)->archive->size);
     return 0;
 }
 

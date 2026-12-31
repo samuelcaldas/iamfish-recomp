@@ -11,18 +11,15 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#include "android_archive.h"
+
 #define ANDROID_PARTS_DEVICE "parts"
-#define ANDROID_PARTS_MAX 32
 
 typedef struct {
-    int files[ANDROID_PARTS_MAX];
-    int count;
-    int64_t piece_size;
-    int64_t size;
+    android_archive *archive; /* shared by every open file of it */
     int64_t position;
     int64_t expected; /* where the last request ended */
     unsigned run;     /* requests that followed one another up to now */
-    uint64_t archive; /* the same for every open file of one archive */
 } android_parts;
 
 /* path is the name without ".partNNN"; a whole file of that name comes first. Returns 0, or -1 with errno set. */
