@@ -232,6 +232,13 @@ def install_water(project: Path) -> None:
         raise PreconditionError(f"the bowl water could not be updated: {error}") from error
 
 
+def install_smoke_test(project: Path) -> None:
+    """The start test of a project that was prepared earlier must know the classes that this edition uses."""
+    import prepare_unity_project
+    path = project / "Assets/Scripts/Assembly-CSharp/IAmFish/Core/Bootstrap/LinuxSmokeTestRunner.cs"
+    path.write_text(prepare_unity_project.LINUX_SMOKE_TEST_RUNNER_CS, encoding="utf-8")
+
+
 def install_icon(project: Path) -> None:
     """The game's own icon; the editor class puts it into the player settings."""
     command = [str(ROOT / ".venv/bin/python"), str(ROOT / "scripts/extract_game_icon.py"),
@@ -423,6 +430,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     install_labels(project)
     install_icon(project)
     install_water(project)
+    install_smoke_test(project)
     install_touch(project)
     install_settings(project)
     install_depth(project)

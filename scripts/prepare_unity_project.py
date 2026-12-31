@@ -3401,7 +3401,9 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t}
 \t\t\tFieldInfo field = typeof(GraphicsService).GetField("_graphicsSettings", BindingFlags.NonPublic | BindingFlags.Instance);
 \t\t\tobject impl = field != null ? field.GetValue(Shell.Instance.GraphicsService) : null;
-\t\t\tif (!(impl is FallbackGraphicsSettings) || Shell.Instance.GraphicsService.GetPCSettings() != null)
+\t\t\t// Android and Switch have their own settings and input classes, installed after this file (hence the names).
+\t\t\tbool known = impl is FallbackGraphicsSettings || (impl != null && impl.GetType().Name == "HandheldGraphicsSettings");
+\t\t\tif (!known || Shell.Instance.GraphicsService.GetPCSettings() != null)
 \t\t\t{
 \t\t\t\treturn false;
 \t\t\t}
@@ -3414,8 +3416,11 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\tGraphicsService.SettingOption.qualityLevel,
 \t\t\t\tGraphicsService.SettingOption.shadowsCascadeCount
 \t\t\t};
+\t\t\tint supported = 0;
 \t\t\tforeach (GraphicsService.SettingOption setting in dropdownSettings)
 \t\t\t{
+\t\t\t\tif (!Shell.Instance.GraphicsService.IsSettingSupported(setting)) continue;
+\t\t\t\tsupported++;
 \t\t\t\tstring[] options = Shell.Instance.GraphicsService.GetGraphicOptions(setting);
 \t\t\t\tif (options == null || options.Length == 0)
 \t\t\t\t{
@@ -3424,7 +3429,7 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t}
 \t\t\t}
 \t\t\tbool navigationOk = CheckGraphicsOptionNavigation();
-\t\t\tDebug.Log("[SmokeTest] GRAPHICS_OPTIONS supportedDropdowns=" + dropdownSettings.Length + " navigation=" + (navigationOk ? "OK" : "FAIL"));
+\t\t\tDebug.Log("[SmokeTest] GRAPHICS_OPTIONS supportedDropdowns=" + supported + " navigation=" + (navigationOk ? "OK" : "FAIL"));
 \t\t\treturn navigationOk;
 \t\t}
 
@@ -3482,8 +3487,12 @@ namespace IAmFish.Core.Bootstrap
 \t\t\t\t&& ReInput.players.GetPlayer(0) != null
 \t\t\t\t&& Shell.Instance != null
 \t\t\t\t&& Shell.Instance.InputService != null
-\t\t\t\t&& Shell.Instance.InputService.InputSystem is RewiredInputSystem;
+\t\t\t\t&& IsKnownInput(Shell.Instance.InputService.InputSystem);
 \t\t}
+
+\t\t// The touch controls stand in front of Rewired on Android and Switch.
+\t\tprivate static bool IsKnownInput(object input) =>
+\t\t\tinput is RewiredInputSystem || (input != null && input.GetType().Name == "TouchInputSystem");
 
 \t\tprivate static bool IsValidTmpFontAsset(TMP_FontAsset fontAsset, out string reason)
 \t\t{
