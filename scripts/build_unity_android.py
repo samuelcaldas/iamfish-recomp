@@ -232,6 +232,18 @@ def install_water(project: Path) -> None:
         raise PreconditionError(f"the bowl water could not be updated: {error}") from error
 
 
+def install_shaders(project: Path) -> None:
+    """Shaders of a project that was migrated earlier follow their source. New ones still need the migration."""
+    from urp_conversion import SHADERS, shader_source
+    for name in SHADERS:
+        path = project / f"Assets/Shader/IamFish{name}.shader"
+        if not path.is_file():
+            raise PreconditionError(f"no {path}: run scripts/migrate_hdrp_to_urp.py")
+        source = shader_source(name)
+        if path.read_text(encoding="utf-8") != source:
+            path.write_text(source, encoding="utf-8")
+
+
 def install_smoke_test(project: Path) -> None:
     """The start test of a project that was prepared earlier must know the classes that this edition uses."""
     import prepare_unity_project
@@ -431,6 +443,7 @@ def prepare_project(project: Path, license_file: Path) -> tuple[Path, Path, Path
     install_icon(project)
     install_water(project)
     install_smoke_test(project)
+    install_shaders(project)
     install_touch(project)
     install_settings(project)
     install_depth(project)

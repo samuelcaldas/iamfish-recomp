@@ -14,7 +14,7 @@ namespace IamFish.Effects
     /// noparticles, sort (opaque objects by material, not by distance), shortshadow (half the distance), bakedshadow (objects with baked light cast no
     /// live shadow), shadow30 and shadow60 (nor do objects smaller than 30 or 60 cm), half (render scale 0.5), lod (LOD bias halved), near (far plane 60),
     /// norender (the camera sees nothing), nophysics (bodies stand still),
-    /// allparticles (see <see cref="FarParticles"/>), single (see <see cref="JoinRecord"/>).
+    /// twopass (see <see cref="LayeredPasses"/>), allparticles (see <see cref="FarParticles"/>), single (see <see cref="JoinRecord"/>).
     /// </summary>
     internal sealed class SpeedTrials
     {
@@ -79,6 +79,7 @@ namespace IamFish.Effects
             switch (name)
             {
                 case "noshadow": Set(() => pipeline.shadowDistance, value => pipeline.shadowDistance = value, 0f); break;
+                case "twopass": Set(() => Shader.globalMaximumLOD, value => Shader.globalMaximumLOD = value, LayeredPasses.TwoPassLevel); break;
                 case "noopaque": Set(() => pipeline.supportsCameraOpaqueTexture, value => pipeline.supportsCameraOpaqueTexture = value, false); break;
                 case "nodepth": Set(() => pipeline.supportsCameraDepthTexture, value => pipeline.supportsCameraDepthTexture = value, false); break;
                 case "nobatcher": Set(() => pipeline.useSRPBatcher, value => pipeline.useSRPBatcher = value, false); break;

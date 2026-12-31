@@ -14,6 +14,7 @@ VARIANTS = ('LIGHTMAP_ON', 'DIRLIGHTMAP_COMBINED', 'SHADOWS_SHADOWMASK', 'LIGHTM
             '_MAIN_LIGHT_SHADOWS_CASCADE', '_ADDITIONAL_LIGHTS', '_ADDITIONAL_LIGHT_SHADOWS', '_SHADOWS_SOFT')
 
 LIT_FAMILIES = (*OPAQUE_FAMILIES, *WATER_FAMILIES, *PROP_FAMILIES)
+LAYERED_PASSES = Path(__file__).resolve().parents[1] / 'scripts/vfx/runtime/LayeredPasses.cs'
 UNLIT = (*UNLIT_FAMILIES, *GLOW_FAMILIES)
 
 
@@ -160,8 +161,14 @@ class RelatedFamiliesTest(unittest.TestCase):
         source = shader_source('Layered')
         self.assertEqual(source.count('{'), source.count('}'))
         desktop, small = source.split('    SubShader {')[1:]
-        self.assertEqual(desktop.count('#pragma exclude_renderers gles3'), desktop.count('HLSLPROGRAM'))
-        self.assertNotIn('exclude_renderers', small)
+        self.assertNotIn('exclude_renderers', source)
+        # The first form reads every map at once; the limit set on phones must lie between it and all other shaders.
+        for layer in range(4):
+            self.assertIn(f'SAMPLE_TEXTURE2D(_lyr0{layer}BaseColour', desktop)
+        limit = int(re.search(r'TwoPassLevel = (\d+);', LAYERED_PASSES.read_text(encoding='utf-8')).group(1))
+        level = int(re.search(r'LOD (\d+)', desktop).group(1))
+        self.assertTrue(400 < limit < level)
+        self.assertNotIn('LOD ', small)
         bottom, top = small.split('Name "UpperLayers"')
         self.assertNotIn('SAMPLE_TEXTURE2D(_lyr02', bottom)
         for name in ('BaseColour', 'TintMask', 'MGOE', 'NormalMap', 'VBMM'):

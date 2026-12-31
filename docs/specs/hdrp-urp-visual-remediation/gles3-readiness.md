@@ -20,7 +20,7 @@ Limits are the OpenGL ES 3.0 minimums: 16 fragment texture units, 16 vertex text
 
 | # | Blocker | Count | Severity | Status |
 |---|---|---|---|---|
-| 1 | Layered family had 25 textures in one program | 136 materials, 128 use the upper layers | resolved | split in two passes on GLES3, at most 16 each |
+| 1 | Layered family had 25 textures in one program | 136 materials, 128 use the upper layers | resolved | one pass on Switch; two passes on phones, at most 16 each |
 | 2 | Sky and height-fog full-screen pass ran only on Vulkan | 1 pass | resolved | runs on GLES3, not yet seen on a device |
 | 3 | C# compute use with no `supportsComputeShaders` check | 23 files | hard | allow-listed; fix below |
 | 4 | Terrain/Lit forward pass: 18 certain (13 splat and control, 5 URP); audit upper bound 22 | 3 materials | hard | allow-listed; fix below |
@@ -44,11 +44,11 @@ Measured in the 136 materials: 81 use layers 1 to 3, 22 use only layer 1, 11 use
 
 Built, with every map kept:
 
-1. Desktop draws all layers in one pass, compiled only when the keyword `_UPPER_LAYERS_ON` is set.
-2. GLES3 has its own SubShader. The first pass draws layers 0 and 1 (15 textures). The second pass, `IamFishUpperLayers`, draws layers 2 and 3 (16 textures) over the same depth and blends by their coverage. The mix happens after lighting instead of before, so highlights can differ slightly. One step of the renderer (`InstallUpperLayers` in the editor setup) draws the second passes of all objects together. Until 2026-12-30 each object drew both passes in turn, which cost 360 of 433 program changes in the first room of Gold_1.
+1. Desktop and Switch draw all layers in one pass, compiled only when the keyword `_UPPER_LAYERS_ON` is set. This SubShader has level 2000.
+2. Phones use the second SubShader: `LayeredPasses.cs` limits the level of shaders to 1000 there at the start, and the log line `[iamfish-layers]` tells the choice. The first pass draws layers 0 and 1 (15 textures). The second pass, `IamFishUpperLayers`, draws layers 2 and 3 (16 textures) over the same depth and blends by their coverage. The mix happens after lighting instead of before, so highlights can differ slightly. One step of the renderer (`InstallUpperLayers` in the editor setup) draws the second passes of all objects together. Until 2026-12-30 each object drew both passes in turn, which cost 360 of 433 program changes in the first room of Gold_1.
 3. The migration switches the second pass off for the 30 materials that use neither layer 2 nor layer 3.
 
-Tegra X1 with switch-mesa offers more texture units, but it runs the same GLES3 shaders.
+The Switch reports 32 texture units for fragments (`gl fragment texture units` in its log), so it needs no second pass. `-iamfish-cycle=twopass` with `-iamfish-speed-probe` shows both forms at the same place in one run.
 
 ## Terrain Lit
 

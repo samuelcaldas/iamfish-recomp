@@ -219,16 +219,20 @@ def top_layers(body, weights):
 
 
 UPPER_LAYERS_PASS = 'IamFishUpperLayers'
+# Higher than every other shader of the game (at most 400), so that a limit between them changes only this family.
+ALL_LAYERS_LEVEL = 2000
 
 
 def with_gles_layers(desktop, bottom, top):
     """GLES3 promises 16 textures, so it draws layers 2 and 3 in a second pass over the same depth.
 
+    The first SubShader draws all layers at once and needs 25 textures. The computer and the Switch, whose chip offers 32,
+    use it. Phones ask for less: LayeredPasses.cs limits the level of shaders there, and Unity takes the next SubShader.
+
     The pass has a name of its own. With a name that the pipeline draws by itself, every object would change between the
     two programs, and nothing would be drawn in groups. IamFishUrpSetup adds one step that draws all second passes.
     """
     head, _, rest = desktop.partition('    SubShader {')
-    rest = rest.replace('HLSLPROGRAM', 'HLSLPROGRAM\n            #pragma exclude_renderers gles3')
     small = bottom.partition('    SubShader {')[2]
     # Unity prepends an HLSLINCLUDE block to every later program of the file, so it appears once.
     small = small[:small.index('        HLSLINCLUDE')] + small.partition('ENDHLSL\n')[2]
@@ -241,7 +245,7 @@ def with_gles_layers(desktop, bottom, top):
                             'Blend SrcAlpha OneMinusSrcAlpha, Zero One ZWrite Off ZTest Equal', 1)
     cut = small.index('        Pass {', small.index('        Pass {') + 1)
     desktop_body = rest[:rest.rindex('}')]
-    return head + '    SubShader {' + desktop_body + '    SubShader {' + small[:cut] + second + small[cut:]
+    return head + f'    SubShader {{\n        LOD {ALL_LAYERS_LEVEL}' + desktop_body + '    SubShader {' + small[:cut] + second + small[cut:]
 
 
 OBJECT_UV = 'ObjectUV(uv0, _UVs, float2(_enableAutoUVOffsetU, _enableAutoUVOffsetV), _autoUVOffsetSpeed, objectOffset)'

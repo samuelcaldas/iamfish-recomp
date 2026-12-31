@@ -38,7 +38,9 @@ def prepare(project):
     shaders = project / 'Assets/Shader'
     for path in (editor, shaders, project / 'Packages', project / 'ProjectSettings', LOGS):
         path.mkdir(parents=True, exist_ok=True)
-    dependencies = {PACKAGE: '10.5.0', **{f'com.unity.modules.{name}': '1.0.0' for name in MODULES}}
+    # The embedded core package brings its tests, and they compile only with the test framework.
+    dependencies = {PACKAGE: '10.5.0', 'com.unity.test-framework': '1.1.24',
+                    **{f'com.unity.modules.{name}': '1.0.0' for name in MODULES}}
     (project / 'Packages/manifest.json').write_text(json.dumps({'dependencies': dependencies}))
     (project / 'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: 2020.3.9f1\n')
     install_precise_depth.install(project)
