@@ -133,6 +133,19 @@ Same buttons and same view in level 1, old package against the package of 2026-1
 - The houses look the same in the cutscene, where they fill the picture. The water surface shows and tilts with the bowl. Not looked at: the houses from outdoors, and a bowl that comes into view later.
 - The start test reports PASSED for the first time on this edition.
 
+### Layered family drawn once
+Package of 2026-12-31 00:51, bowl in level 1, both forms in one run (`-iamfish-cycle=twopass`), emulator, counts only:
+
+| | Two passes | One pass |
+|---|---|---|
+| draws | 1219 | 1088 (11 % fewer) |
+| triangles | 2.56 million | 2.09 million (18 % fewer) |
+| vertices | 3.66 million | 2.71 million (26 % fewer) |
+
+- Pictures 20 seconds apart, so in different forms, look the same. With the camera at nearly the same place the mean difference is 0.6 of 255; other pairs differ more because the camera sways.
+- The Android emulator reports `[iamfish-layers] two passes`, the Switch emulator `one pass`.
+- Not yet on a console.
+
 ### The same build on a phone
 Galaxy S23, Android 17, 2340x1080, 2026-12-30, about 4 minutes: menu 60 frames per second, level 1 from 54 down to 37, no crash. A second run (`scripts/measure_phone_heat.py`, same still place for 6 minutes) shows that **heat causes the fall**: 46 to 50 frames per second for almost three minutes, then 29 to 40 once Android reports thermal status 2 and the skin passes 42 degrees. Memory stays at 2.8 GiB.
 
@@ -214,7 +227,7 @@ Measured in the emulator with the package of 2026-12-30 23:41, bowl in level 1, 
 
 Without shadows 2.02 million triangles are drawn, but the visible objects have only 1.41 million. Most of the difference fits the family `Layered` (0.54 million in 116 objects), which is drawn twice on OpenGL ES ([why](../hdrp-urp-visual-remediation/gles3-readiness.md#layered)). Most promising first:
 
-0. **Draw `Layered` once on Switch.** The second pass exists because OpenGL ES promises only 16 textures and the family needs 25. The log of a console gives the limit of its chip (`fragment texture units`). Estimate for the bowl's picture: about 100 draws and up to 0.5 million triangles fewer, and light worked out once instead of twice for these surfaces. The layers would mix before lighting, as in the original, so the picture may change slightly, towards the original. Unity compiles it for OpenGL ES (`check_urp_shaders.py`, 2026-12-31). Phones keep two passes. Built, not yet measured.
+0. **Draw `Layered` once on Switch.** The second pass exists because OpenGL ES promises only 16 textures and the family needs 25. The log of a console gives the limit of its chip (`fragment texture units`). Estimate for the bowl's picture: about 100 draws and up to 0.5 million triangles fewer, and light worked out once instead of twice for these surfaces. The layers would mix before lighting, as in the original, so the picture may change slightly, towards the original. Unity compiles it for OpenGL ES (`check_urp_shaders.py`, 2026-12-31). Phones keep two passes. Done, see [below](#layered-family-drawn-once).
 1. **Shadows of objects with levels of detail.** They keep their own shadow draws, because joining leaves them out. All shadows together are 314 draws, so that is the limit; leaving out small objects saves only 17 to 52. Joining the shadows of the simplest level would save perhaps 100 to 150 (a guess: how many of the 314 belong to such objects is not counted).
 2. **Join objects of different materials.** The material alone keeps most still objects apart: 1282 joined draws would be 734 without it. Needs textures put together in arrays for the family `Layered`, or one material with the values in the vertices. The largest gain and the most work.
 3. **Hide small far objects sooner.** 140 to 190 of the objects in view are the shop's small things.
