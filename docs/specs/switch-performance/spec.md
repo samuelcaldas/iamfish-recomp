@@ -200,7 +200,7 @@ Read from the logs and `generated/merging-survey.json`, nothing built. The bowl'
 Not worth work: equal materials under different names. 836 of 2998 repeat another, but nearly all belong to effects, not to the levels.
 
 ## Distant scenery
-Status: tried in the editor, not yet on a console. In level 1, `vista_island_houses_01` goes from 794 265 to 491 708 vertices; `_2` stayed, because parts of it are 195 m from places in the level. Both numbers are from one tolerance for each whole object; with a tolerance for each vertex it has not been tried yet. The shadow meshes go from 1 337 777 to 410 154 triangles.
+Status: tried in the editor, not yet on a console. In level 1, `vista_island_houses_01` goes from 794 265 to 418 794 vertices (511 to 1394 m away) and `_2` from 686 365 to 459 305 (195 to 1042 m); together 41 % fewer. With one tolerance for each whole object, `_01` kept 491 708 and `_2` all of its vertices. Pictures have not been compared yet. The shadow meshes go from 1 337 777 to 410 154 triangles.
 
 - The Android build gives objects named `vista_*` with 5000 vertices or more a simpler mesh while it writes a level (`scripts/merging/IamFishSimplifyVistas.cs`). The project's scenes do not change. The editor argument `-iamfishNoSimplify` leaves them.
 - The tolerance is one pixel of the Switch screen (720 lines, 60 degrees), for each vertex at its own distance to the nearest body of the level, with at least 20 m of room around each body. A part that near a body stays as it is, while far parts of the same object get simpler. Tolerances go in steps of 1.25; vertices at one place have one distance, so they stay together.
