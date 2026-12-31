@@ -29,7 +29,7 @@ State on 2026-12-31, read from the code. "Before" is what the player found: a ch
 |---|---|---|---|
 | Quality | worked after Y and the question | at once | triangles drawn |
 | Texture quality | same | at once | memory of textures, picture |
-| Frame rate | same; 60 at first on phones | at once; 30 at first | frames per second |
+| Frame rate | no effect: the project turns vertical sync on, and Unity then ignores the limit (measured on 2026-12-31 in the Switch emulator: 60 with a limit of 30, 29.8 without vertical sync) | at once; 30 at first | frames per second |
 | Resolution | same | at once | picture |
 | Shadow quality | same | at once | shadow casters drawn |
 | Anti-aliasing | not shown | at once (FXAA) | picture |

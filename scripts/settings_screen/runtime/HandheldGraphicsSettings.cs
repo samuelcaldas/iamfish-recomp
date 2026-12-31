@@ -185,6 +185,8 @@ namespace IamFish.Settings
                     _smooth = value != 0 ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
                     break;
                 case Option.targetFrameRate:
+                    // With vertical sync on, Unity ignores the limit and draws at the speed of the display.
+                    QualitySettings.vSyncCount = 0;
                     Application.targetFrameRate = value;
                     break;
             }

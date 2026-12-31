@@ -51,6 +51,11 @@ class VideoOptionsTest(unittest.TestCase):
     def test_phones_and_the_switch_start_at_30_frames(self) -> None:
         self.assertIn("{ Option.targetFrameRate, FrameRates.Default }", self.code)
 
+    def test_vertical_sync_does_not_hide_the_frame_limit(self) -> None:
+        apply = self.code[self.code.index("static void Apply("):]
+        case = apply[apply.index("case Option.targetFrameRate:"):]
+        self.assertIn("QualitySettings.vSyncCount = 0;", case[:case.index("break;")])
+
     def test_an_old_frame_rate_is_set_aside_before_the_settings_load(self) -> None:
         start = self.code[self.code.index("public void Initialise()"):]
         self.assertLess(start.index("SetAsideOldFrameRate();"), start.index("LoadGraphicsSettings();"))
