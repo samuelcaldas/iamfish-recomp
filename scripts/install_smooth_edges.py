@@ -4,7 +4,8 @@
 Purpose:
     Unity's last pass smooths edges and enlarges the picture to the screen at once. It reads whole pixels of the small
     picture, so at 50 % each one becomes a block and edges look worse than without anti-aliasing. This embeds Unity's
-    own universal render pipeline package with that read interpolated. At full resolution the result is the same.
+    own universal render pipeline package with that read interpolated. The shader alone is not enough: OpenGL ES ignores
+    the sampler that a shader names and uses the filter of the texture, so the picture before the last pass gets one.
     Android builds run it; running it again changes nothing. Design: docs/specs/settings-screen/spec.md#video-options.
 
 Usage:
@@ -28,10 +29,12 @@ import sys
 import tarfile
 from pathlib import Path
 
-from embedded_package import Change, PackageError
+from embedded_package import Change, FileChange, PackageError
 
 REPO = Path(__file__).resolve().parents[1]
 MARKER = "// I Am Fish: interpolated (install_smooth_edges.py).\n"
+POINT = "cmd.GetTemporaryRT(m_Destination.id, desc, FilterMode.Point);"
+BILINEAR = "cmd.GetTemporaryRT(m_Destination.id, desc, FilterMode.Bilinear);"
 CENTRE = "half3 color = Load(positionSS, 0, 0).xyz;"
 CORNER = "= Load(positionSS, {}, {});"
 CORNERS = (("-1", "-1"), (" 1", "-1"), ("-1", " 1"), (" 1", " 1"))
@@ -49,7 +52,16 @@ def smooth(text: str) -> str:
     return text
 
 
-CHANGE = Change("com.unity.render-pipelines.universal", "Shaders/PostProcessing/FinalPost.shader", MARKER, smooth)
+def filtered(text: str) -> str:
+    """PostProcessPass.cs whose result can be interpolated. Raises PackageError when the line is not there once."""
+    if text.count(POINT) != 1:
+        raise PackageError(f"PostProcessPass.cs does not have exactly one: {POINT}")
+    return text.replace(POINT, BILINEAR)
+
+
+SHADER = FileChange("Shaders/PostProcessing/FinalPost.shader", MARKER, smooth)
+PICTURE = FileChange("Runtime/Passes/PostProcessPass.cs", BILINEAR, filtered)
+CHANGE = Change("com.unity.render-pipelines.universal", (SHADER, PICTURE))
 
 
 def main(argv: list[str] | None = None) -> int:

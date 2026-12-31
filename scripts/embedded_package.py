@@ -1,4 +1,4 @@
-"""Embed one of Unity's own packages in a project, with one file changed.
+"""Embed one of Unity's own packages in a project, with some files changed.
 
 Purpose: shared by install_precise_depth.py and install_smooth_edges.py; not a program.
 Environment: UNITY_EDITOR_DATA, default ~/Unity/Hub/Editor/2020.3.9f1/Editor/Data (holds the packages).
@@ -21,21 +21,35 @@ class PackageError(Exception):
 
 
 @dataclass(frozen=True)
-class Change:
-    """One changed file of a package. `marker` is text that only the changed file has."""
+class FileChange:
+    """One changed file. `marker` is text that only the changed file has."""
 
-    name: str
     target: str
     marker: str
     rewrite: Callable[[str], str]
+
+    def is_made(self, package: Path) -> bool:
+        file = package / self.target
+        return file.is_file() and self.marker in file.read_text(encoding="utf-8")
+
+    def make(self, package: Path) -> None:
+        file = package / self.target
+        file.write_text(self.rewrite(file.read_text(encoding="utf-8-sig")), encoding="utf-8")
+
+
+@dataclass(frozen=True)
+class Change:
+    """A package and all its changed files."""
+
+    name: str
+    files: tuple[FileChange, ...]
 
     @property
     def archive(self) -> Path:
         return EDITOR / f"Resources/PackageManager/Editor/{self.name}-10.5.0.tgz"
 
     def is_installed(self, project: Path) -> bool:
-        file = project / "Packages" / self.name / self.target
-        return file.is_file() and self.marker in file.read_text(encoding="utf-8")
+        return all(file.is_made(project / "Packages" / self.name) for file in self.files)
 
     def install(self, project: Path) -> bool:
         """Embed the changed package. Returns whether anything was written."""
@@ -49,8 +63,8 @@ class Change:
             with tarfile.open(self.archive) as packed:
                 packed.extractall(folder, filter="data")
             package = Path(folder) / "package"
-            file = package / self.target
-            file.write_text(self.rewrite(file.read_text(encoding="utf-8-sig")), encoding="utf-8")
+            for file in self.files:
+                file.make(package)
             shutil.rmtree(place / self.name, ignore_errors=True)
             shutil.move(package, place / self.name)
         return True

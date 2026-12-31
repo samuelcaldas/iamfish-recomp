@@ -24,7 +24,7 @@ CHANGES = (("quality", 1, "Left", 1), ("rate", 2, "Right", 1),
            ("texture", 0, "Right", 2))
 # Options together, from the defaults; each step keeps the ones before it.
 PAIRS = (("resolution at 30", 3, "Right", 3), ("with smooth", 4, "Right", 1), ("and 60", 2, "Right", 1),
-         ("smooth off at 60", 4, "Left", 1), ("shadow off", 5, "Left", 2), ("shadow off at 30", 2, "Left", 1),
+         ("smooth off at 60", 4, "Left", 1), ("shadow off", 5, "Left", 3), ("shadow off at 30", 2, "Left", 1),
          ("full resolution", 3, "Left", 3), ("with smooth, full", 4, "Right", 1))
 STEP = 2.0
 SETTLE = 16.0

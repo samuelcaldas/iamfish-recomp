@@ -23,9 +23,21 @@ class SmoothEdgesTests(unittest.TestCase):
             project = Path(folder)
             self.assertTrue(edges.CHANGE.install(project))
             self.assertFalse(edges.CHANGE.install(project))
-            text = (project / "Packages" / edges.CHANGE.name / edges.CHANGE.target).read_text()
+            package = project / "Packages" / edges.CHANGE.name
+            text = (package / edges.SHADER.target).read_text()
             self.assertNotIn("Load(positionSS", text)
             self.assertEqual(text.count("Fetch(positionNDC"), 9)
+
+    @unittest.skipUnless(edges.CHANGE.archive.is_file(), "no Unity editor")
+    def test_repairs_a_package_that_has_only_the_shader(self) -> None:
+        """OpenGL ES takes the filter from the texture, so package F with only the shader changed still had blocks."""
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            edges.CHANGE.install(project)
+            script = project / "Packages" / edges.CHANGE.name / edges.PICTURE.target
+            script.write_text(script.read_text().replace(edges.BILINEAR, edges.POINT))
+            self.assertTrue(edges.CHANGE.install(project))
+            self.assertIn(edges.BILINEAR, script.read_text())
 
     def test_android_build_and_shader_check_install_it(self) -> None:
         for script, call in (("build_unity_android.py", "\n    install_edges(project)\n"),

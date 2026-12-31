@@ -30,7 +30,7 @@ import sys
 import tarfile
 from pathlib import Path
 
-from embedded_package import Change, PackageError
+from embedded_package import Change, FileChange, PackageError
 
 REPO = Path(__file__).resolve().parents[1]
 NAME = "com.unity.render-pipelines.core"
@@ -66,7 +66,7 @@ def precise(text: str) -> str:
     return text
 
 
-CHANGE = Change(NAME, TARGET, HELPER, precise)
+CHANGE = Change(NAME, (FileChange(TARGET, HELPER, precise),))
 
 
 def is_installed(project: Path) -> bool:
