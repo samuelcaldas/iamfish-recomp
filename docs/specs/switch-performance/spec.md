@@ -121,6 +121,18 @@ The drawing thread by `-iamfish-gl-probe` (frame of 113 ms late in the run, 98 m
 - The console report counts requests of the game and reads that reach the card. In the emulator, from the start to level 1: 56 851 requests, 12 107 reads of the card, but 1491 MiB read for 589 MiB asked. Where the game read a few bytes at scattered places, almost every request still reached the card and brought 64 KiB, and every open file had its own buffer, with hundreds of opened files.
 - So the block sizes come from a record of one run (`-iamfish-read-trace`, `scripts/switch/replay_reads.py`): 51 114 reads for 588 MiB. The replay gives 11 984 reads and 762 MiB with 8 blocks for all files that start at 16 KiB and double while reads follow; the first version gives 11 666 and 1418 MiB. Waiting for several reads in sequence before the block grows gave more reads and saved nothing. The emulator agrees with the replay: 56 009 requests for 589 MiB, 11 971 reads of the card, 765 MiB, and level 1 looks right. Not yet measured on a console.
 
+### The simpler meshes, in the emulator
+Same buttons and same view in level 1, old package against the package of 2026-12-30 23:41, average of the first 25 seconds after the skipped cutscene. Counts only; the emulator's speed says nothing about the console.
+
+| | Before | After |
+|---|---|---|
+| draws | 1000 | 1014 |
+| triangles | 2.95 million | 2.26 million (23 % fewer) |
+| vertices | 4.01 million | 3.31 million (17 % fewer) |
+
+- The houses look the same in the cutscene, where they fill the picture. The water surface shows and tilts with the bowl. Not looked at: the houses from outdoors, and a bowl that comes into view later.
+- The start test reports PASSED for the first time on this edition.
+
 ### The same build on a phone
 Galaxy S23, Android 17, 2340x1080, 2026-12-30, about 4 minutes: menu 60 frames per second, level 1 from 54 down to 37, no crash. A second run (`scripts/measure_phone_heat.py`, same still place for 6 minutes) shows that **heat causes the fall**: 46 to 50 frames per second for almost three minutes, then 29 to 40 once Android reports thermal status 2 and the skin passes 42 degrees. Memory stays at 2.8 GiB.
 
@@ -200,7 +212,7 @@ Read from the logs and `generated/merging-survey.json`, nothing built. The bowl'
 Not worth work: equal materials under different names. 836 of 2998 repeat another, but nearly all belong to effects, not to the levels.
 
 ## Distant scenery
-Status: tried in the editor, not yet on a console. In level 1, `vista_island_houses_01` goes from 794 265 to 418 794 vertices (511 to 1394 m away) and `_2` from 686 365 to 459 305 (195 to 1042 m); together 41 % fewer. With one tolerance for each whole object, `_01` kept 491 708 and `_2` all of its vertices. Pictures have not been compared yet. The shadow meshes go from 1 337 777 to 410 154 triangles.
+Status: seen in the emulator, not yet on a console. In level 1, `vista_island_houses_01` goes from 794 265 to 418 794 vertices (511 to 1394 m away) and `_2` from 686 365 to 459 305 (195 to 1042 m); together 41 % fewer. With one tolerance for each whole object, `_01` kept 491 708 and `_2` all of its vertices. The shadow meshes go from 1 337 777 to 410 154 triangles.
 
 - The Android build gives objects named `vista_*` with 5000 vertices or more a simpler mesh while it writes a level (`scripts/merging/IamFishSimplifyVistas.cs`). The project's scenes do not change. The editor argument `-iamfishNoSimplify` leaves them.
 - The tolerance is one pixel of the Switch screen (720 lines, 60 degrees), for each vertex at its own distance to the nearest body of the level, with at least 20 m of room around each body. A part that near a body stays as it is, while far parts of the same object get simpler. Tolerances go in steps of 1.25; vertices at one place have one distance, so they stay together.
