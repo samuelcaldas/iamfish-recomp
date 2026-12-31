@@ -23,6 +23,8 @@ KEEP_AWAKE_SECONDS=240
 mkdir -p "$out"
 
 agent() { (cd "$devlink" && .venv/bin/python spikes/phase0/host/spike.py --usb "$@"); }
+# No limit on the whole time: a console behind a laptop gets about 1.7 MB/s. Gives up when nothing moves for 2 minutes.
+transfer() { curl -sS --connect-timeout 30 --speed-limit 1 --speed-time 120 "$@"; }
 remote() { echo "ftp://${NXDL_FTP_HOST:?console address}:${NXDL_FTP_PORT:-5000}$1"; }
 
 picture() {
@@ -61,18 +63,18 @@ idle() {
 # Sends a file, reads it back and compares.
 send() {
     mkdir -p "$folder"
-    curl -sS -m 60 -o "$folder/before-$(basename "$2")" "$(remote "$2")" || true
-    curl -sS -m 180 -T "$1" "$(remote "$2")"
-    curl -sS -m 180 -o "$folder/after-$(basename "$2")" "$(remote "$2")"
+    transfer -o "$folder/before-$(basename "$2")" "$(remote "$2")" || true
+    transfer -T "$1" "$(remote "$2")"
+    transfer -o "$folder/after-$(basename "$2")" "$(remote "$2")"
     cmp "$1" "$folder/after-$(basename "$2")"
     echo "sent and compared: $2 (the earlier one is in $folder)"
 }
 
-size_on_card() { curl -sS -m 60 -I "$(remote "$1")" | tr -d '\r' | awk 'tolower($1) == "content-length:" {print $2}'; }
+size_on_card() { transfer -I "$(remote "$1")" | tr -d '\r' | awk 'tolower($1) == "content-length:" {print $2}'; }
 
 # Too large to read back over the network: the size must agree.
 send_large() {
-    curl -sS -m 3600 -T "$1" "$(remote "$2")"
+    transfer -T "$1" "$(remote "$2")"
     [[ "$(size_on_card "$2")" == "$(stat -c %s "$1")" ]] || { echo "not whole on the card: $2" >&2; return 1; }
     echo "$(date +%T) sent, size agrees: $2"
 }
@@ -98,7 +100,7 @@ send_arguments() {
 
 get_log() {
     mkdir -p "$folder"
-    curl -sS -m 120 -o "$folder/iamfish.log" "$(remote /switch/iamfish/iamfish.log)"
+    transfer -o "$folder/iamfish.log" "$(remote /switch/iamfish/iamfish.log)"
     echo "$folder/iamfish.log"
 }
 

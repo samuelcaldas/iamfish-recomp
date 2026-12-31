@@ -57,5 +57,11 @@ class SendPackageTests(unittest.TestCase):
         self.assertFalse((self.card / "switch/iamfish/package.txt").exists())
 
 
+    def test_a_slow_copy_has_no_limit_on_the_whole_time(self) -> None:
+        text = (Path(__file__).resolve().parents[1] / "scripts/switch/console_remote.sh").read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"curl [^\n]*(-m|--max-time) ")
+        self.assertIn("--speed-time", text)
+
+
 if __name__ == "__main__":
     unittest.main()
