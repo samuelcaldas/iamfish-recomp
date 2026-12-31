@@ -50,9 +50,6 @@ def prepare(project):
     sources = {f'IamFish{name}.shader': shader_source(name) for name in SHADERS}
     sources.update({path.name: path.read_text() for path in (SOURCE.parent / 'urp_fog').glob('*.shader')})
     sources.update({f'IamFish{path.name}': path.read_text() for path in (SOURCE.parent / 'vfx/shaders').glob('*.shader')})
-    # The gate compiles only shaders of the project, so the changed one of the package goes in as a copy.
-    final = project / 'Packages' / install_smooth_edges.CHANGE.name / install_smooth_edges.SHADER.target
-    sources['IamFishFinalPost.shader'] = final.read_text().replace('"Hidden/Universal Render Pipeline/FinalPost"', '"IamFish/FinalPost"')
     for name, text in sources.items():
         (shaders / name).write_text(every_variant(text))
     (project / 'Assets/result.tsv').unlink(missing_ok=True)
