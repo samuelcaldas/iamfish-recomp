@@ -276,3 +276,17 @@ Status: seen in the emulator, not yet on a console. In level 1, `vista_island_ho
 
 ## Out of scope
 Raising clocks beyond what the system gives to games.
+
+## Package H in the emulator
+
+2026-12-31, release build with `--scenes test`, start values of the Switch in the hand (half resolution, low, no shadows, low textures), `run_emulator.py --fast`, level 1 loaded:
+
+| | Package G | Package H |
+|---|---|---|
+| Memory in use | 2407 MiB | 1541 MiB |
+| Graphics and libraries | about 1505 MiB | 749 MiB |
+| Unity's pages | 829 MiB | 721 MiB |
+
+The level loads and nothing crashes. The saving comes from the low textures and from the joined meshes, which are no longer held twice; the two parts were not measured apart. Not measured yet: the console, a phone, the dock.
+
+**Open: too bright without shadows.** The sun then shines through the walls, and the first room of level 1 is overexposed. The owner chooses between no shadows with a weaker sun and low shadows, with pictures of the same view.
